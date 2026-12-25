@@ -271,7 +271,7 @@ struct Args {
 uint32_t savedata_op(PPUContext& c, GuestMemory& m, const Args& a) {
     std::unique_lock<std::mutex> lk(g_lock, std::try_to_lock);
     if (!lk) return CELL_SAVEDATA_ERROR_BUSY;
-    if (!a.set_buf || !a.func_stat) return CELL_SAVEDATA_ERROR_PARAM;
+    if (!a.set_buf) return CELL_SAVEDATA_ERROR_PARAM;
     const Context& x = context(m);
     fsys::path base;
     if (!vfs().resolve("/dev_hdd0/home/00000001/savedata", base)) return CELL_SAVEDATA_ERROR_ACCESS_ERROR;
@@ -369,6 +369,8 @@ uint32_t savedata_op(PPUContext& c, GuestMemory& m, const Args& a) {
     }
 
     // ---- stat
+    // Checked only here: the game lists its saves without this callback, to add up their sizes.
+    if (!a.func_stat) return CELL_SAVEDATA_ERROR_PARAM;
     const fsys::path path = base / dir;
     Sfo sfo = load_sfo(path / "PARAM.SFO");
     const bool is_new = sfo.empty();
