@@ -87,9 +87,10 @@ void set_fi_fr(PPUContext& c, bool fi, bool fr) {
     if (fi) raise(c, fpscr::XX);
 }
 
-// MXCSR: rounding control in bits 13-14, exception flags in bits 0-5 (the same values as
-// the FE_* flags of x86 <cfenv>).
+// MXCSR: rounding control in bits 13-14, exception flags in bits 0-5. The FE_* flags of
+// <cfenv> have other values with the UCRT (LLVM MinGW: FE_INEXACT is 1).
 constexpr unsigned kCsrRound = 0x6000, kCsrFlags = 0x3F;
+constexpr int kDivByZero = 0x04, kOverflow = 0x08, kInexact = 0x20;
 unsigned csr_round(int mode) {
     switch (mode) {
         case FE_DOWNWARD: return 0x2000;
@@ -228,16 +229,16 @@ void arith(PPUContext& c, uint32_t frt, uint64_t A, uint64_t B, uint64_t C, Arit
         const HostResult h = mode == FE_TOWARDZERO ? z : run_host(k, a, b, cc, mode);
         res = h.value;
         flags = h.flags;
-        if (flags & FE_INEXACT) fr = std::fabs(res) != std::fabs(z.value);
+        if (flags & kInexact) fr = std::fabs(res) != std::fabs(z.value);
     } else {
         // Toward zero in double, made odd, then a single rounding to float. An exact zero
         // takes its sign from the real rounding mode (x - x is -0 when rounding down).
-        double odd = make_odd(z.value, z.flags & FE_INEXACT);
-        if (z.value == 0 && !(z.flags & FE_INEXACT)) odd = run_host(k, a, b, cc, mode).value;
+        double odd = make_odd(z.value, z.flags & kInexact);
+        if (z.value == 0 && !(z.flags & kInexact)) odd = run_host(k, a, b, cc, mode).value;
         volatile double vo = odd;
         Mxcsr csr(mode);
         volatile float f = static_cast<float>(vo);
-        flags = csr.flags() | (z.flags & (FE_INEXACT | FE_DIVBYZERO));
+        flags = csr.flags() | (z.flags & (kInexact | kDivByZero));
         csr.round(FE_TOWARDZERO);
         volatile float fz = static_cast<float>(vo);
         res = static_cast<double>(f);
@@ -248,14 +249,14 @@ void arith(PPUContext& c, uint32_t frt, uint64_t A, uint64_t B, uint64_t C, Arit
 
     const double min_normal = single ? 1.17549435082228750797e-38 : 2.2250738585072014e-308;
     // nonzero exact result (truncation can reach 0 only when inexact) below 2^Emin
-    const bool tiny = (z.value != 0 || (z.flags & FE_INEXACT)) && std::fabs(z.value) < min_normal;
+    const bool tiny = (z.value != 0 || (z.flags & kInexact)) && std::fabs(z.value) < min_normal;
     u32 exc = 0;
-    if (flags & FE_DIVBYZERO) exc |= fpscr::ZX;
-    if (flags & FE_OVERFLOW) exc |= fpscr::OX;
-    if (tiny && (flags & FE_INEXACT)) exc |= fpscr::UX;
+    if (flags & kDivByZero) exc |= fpscr::ZX;
+    if (flags & kOverflow) exc |= fpscr::OX;
+    if (tiny && (flags & kInexact)) exc |= fpscr::UX;
     raise(c, exc);
     c.fpr[frt] = bits(res);
-    set_fi_fr(c, flags & FE_INEXACT, fr && (flags & FE_INEXACT));
+    set_fi_fr(c, flags & kInexact, fr && (flags & kInexact));
     set_fprf(c, fprf_of(bits(res), single));
     recompute_summary(c);
 }
@@ -292,13 +293,13 @@ void frsp(PPUContext& c, uint32_t frt, uint64_t B) {
         csr.round(FE_TOWARDZERO);
         volatile float fz = static_cast<float>(vb);
         u32 exc = 0;
-        if (fl & FE_OVERFLOW) exc |= fpscr::OX;
+        if (fl & kOverflow) exc |= fpscr::OX;
         // tiny before rounding (see arith): the input itself is the exact value
         const double mag = std::fabs(dbl(B));
-        if (mag != 0 && mag < 1.17549435082228750797e-38 && (fl & FE_INEXACT)) exc |= fpscr::UX;
+        if (mag != 0 && mag < 1.17549435082228750797e-38 && (fl & kInexact)) exc |= fpscr::UX;
         raise(c, exc);
         c.set_f(frt, static_cast<double>(f));
-        set_fi_fr(c, fl & FE_INEXACT, (fl & FE_INEXACT) && std::fabs(f) != std::fabs(fz));
+        set_fi_fr(c, fl & kInexact, (fl & kInexact) && std::fabs(f) != std::fabs(fz));
         set_fprf(c, fprf_of(c.fpr[frt], true));
     }
     recompute_summary(c);
@@ -312,7 +313,7 @@ void fcfid(PPUContext& c, uint32_t frt, uint64_t B) {
     csr.round(FE_TOWARDZERO);
     volatile double rz = static_cast<double>(v);
     c.set_f(frt, r);
-    set_fi_fr(c, fl & FE_INEXACT, (fl & FE_INEXACT) && std::fabs(r) != std::fabs(rz));
+    set_fi_fr(c, fl & kInexact, (fl & kInexact) && std::fabs(r) != std::fabs(rz));
     set_fprf(c, fprf_of(c.fpr[frt], false));
     recompute_summary(c);
 }
