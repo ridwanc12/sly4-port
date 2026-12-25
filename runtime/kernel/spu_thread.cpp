@@ -412,6 +412,11 @@ void spu_profile_start() {
     }).detach();
 }
 
+void spu_profile_reset() {
+    std::lock_guard<std::mutex> g(g_profile_lock);
+    g_profile.clear();
+}
+
 void spu_profile_print() {
     if (const uint64_t late = g_waits_late.load())
         SLY4_INFO("SPU: %" PRIu64 " esperas de canal acordadas, %" PRIu64

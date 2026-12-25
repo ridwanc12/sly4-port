@@ -2,6 +2,7 @@
 
 #include "core/log.h"
 #include "kernel/kernel.h"
+#include "kernel/spu_thread.h"
 
 #include <algorithm>
 #include <bit>
@@ -10,6 +11,11 @@
 #include <cstring>
 #include <deque>
 #include <map>
+#include <string>
+
+#include <windows.h>
+
+#include <tlhelp32.h>
 
 namespace sly4 {
 namespace {
@@ -83,6 +89,38 @@ int find_job(GuestMemory& m, uint32_t jobs, uint32_t count, const std::string& w
     return -1;
 }
 
+// Processor time of each host thread since the last call, in percent of one core.
+void log_threads(double seconds) {
+    static std::map<DWORD, uint64_t> before;
+    std::map<DWORD, uint64_t> now_used;
+    std::string line;
+    const HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
+    THREADENTRY32 e{};
+    e.dwSize = sizeof(e);
+    for (BOOL ok = Thread32First(snap, &e); ok; ok = Thread32Next(snap, &e)) {
+        if (e.th32OwnerProcessID != GetCurrentProcessId()) continue;
+        const HANDLE h = OpenThread(THREAD_QUERY_LIMITED_INFORMATION, FALSE, e.th32ThreadID);
+        FILETIME created, exited, kernel_time, user;
+        if (h && GetThreadTimes(h, &created, &exited, &kernel_time, &user)) {
+            const auto ticks = [](const FILETIME& f) { return uint64_t(f.dwHighDateTime) << 32 | f.dwLowDateTime; };
+            const uint64_t used = now_used[e.th32ThreadID] = ticks(kernel_time) + ticks(user);
+            const int percent = int(double(used - before[e.th32ThreadID]) / (seconds * 1e5));
+            if (percent >= 5) {
+                PWSTR name = nullptr;
+                GetThreadDescription(h, &name);
+                std::string text;
+                for (PWSTR p = name; p && *p; ++p) text += char(*p);
+                LocalFree(name);
+                line += (text.empty() ? "?" : text) + " " + std::to_string(percent) + "%, ";
+            }
+        }
+        if (h) CloseHandle(h);
+    }
+    CloseHandle(snap);
+    before = std::move(now_used);
+    SLY4_INFO("dev: threads: %s", line.c_str());
+}
+
 }  // namespace
 
 bool dev_warp(const std::string& spec) {
@@ -117,6 +155,8 @@ void dev_tick(PPUContext& c, GuestMemory& m) {
     if (g_log && t - fps_from >= 5) {
         SLY4_INFO("dev: %.1f s %.1f fps, slowest frame %.0f ms, game clock %.3f x real time", t, frames / (t - fps_from),
                   worst * 1000, game_time / (t - fps_from));
+        log_threads(t - fps_from);
+        if (game_time < 0.9 * (t - fps_from)) spu_profile_reset();  // loading: keep the play that follows
         game_time = 0;
         fps_from = t;
         frames = 0;

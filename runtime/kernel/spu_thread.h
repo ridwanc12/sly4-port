@@ -103,5 +103,6 @@ void spu_profile_start();
 // --rsx-timeline: SPUs log when they wake up after waiting more than 1 ms.
 void spu_timeline(bool on);
 void spu_profile_print();
+void spu_profile_reset();  // drops the samples so far
 
 }  // namespace sly4
