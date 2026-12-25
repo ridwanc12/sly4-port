@@ -10,6 +10,8 @@
 #include <cmath>
 #include <limits>
 
+#include <immintrin.h>
+
 namespace sly4::sem {
 
 namespace vmx {
@@ -66,18 +68,7 @@ struct Flt {
     static float quiet(float x) { return bf(fb(x) | 0x00400000); }
 };
 
-// Lane-wise float ops with NaN propagation (first NaN of the operands, quieted).
-template <class F>
-inline Vec128 fmap2(const PPUContext& c, const Vec128& A, const Vec128& B, F f) {
-    const Flt fl{(c.vscr & vscr::NJ) != 0};
-    return map2<u32>(A, B, [&](u32 x, u32 y) {
-        const float p = fl.in(bf(x)), q = fl.in(bf(y));
-        if (std::isnan(p)) return fb(Flt::quiet(p));
-        if (std::isnan(q)) return fb(Flt::quiet(q));
-        const float r = f(p, q);
-        return std::isnan(r) ? kDefaultNaN : fb(fl.out(r));
-    });
-}
+// Lane-wise float op, for the rare estimates and roundings.
 template <class F>
 inline Vec128 fmap1(const PPUContext& c, const Vec128& B, F f) {
     const Flt fl{(c.vscr & vscr::NJ) != 0};
@@ -90,18 +81,6 @@ inline Vec128 fmap1(const PPUContext& c, const Vec128& B, F f) {
     }
     return put(x);
 }
-// Compare result to vD; Rc sets CR6 (all true: 8, all false: 2).
-inline void compare(PPUContext& c, const Insn& in, const Vec128& res, u32 elem_size) {
-    c.vr[in.rd()] = res;
-    if (in.vc_rc()) {
-        bool all = true, none = true;
-        for (u32 i = 0; i < 16; i += elem_size) {
-            if (res.b[i]) none = false;
-            else all = false;
-        }
-        c.set_crf(6, (all ? 8u : 0u) | (none ? 2u : 0u));
-    }
-}
 template <class T>
 inline T float_to_int_sat(float x, u32 scale, bool& sat) {
     if (std::isnan(x)) return 0;
@@ -112,6 +91,64 @@ inline T float_to_int_sat(float x, u32 scale, bool& sat) {
     return T(v);
 }
 inline GuestAddr ea(const PPUContext& c, const Insn& in) { return ea_x(c, in); }
+
+// The frequent operations work on the host vector, elements in reverse order. As loops over
+// lanes they cost 50 to 400 host instructions each when Clang builds the generated code.
+// tests/vectorcheck compares them with the lane by lane reference.
+inline __m128i vi(const Vec128& x) { return _mm_loadu_si128(reinterpret_cast<const __m128i*>(x.b)); }
+inline Vec128 iv(__m128i v) {
+    Vec128 x;
+    _mm_storeu_si128(reinterpret_cast<__m128i*>(x.b), v);
+    return x;
+}
+inline __m128i set1(u32 v) { return _mm_set1_epi32(int(v)); }
+inline __m128 fv(__m128i v) { return _mm_castsi128_ps(v); }
+inline __m128i vf(__m128 v) { return _mm_castps_si128(v); }
+inline __m128i pick(__m128i no, __m128i yes, __m128i mask) { return _mm_blendv_epi8(no, yes, mask); }
+// Exponent 0 keeps only the sign.
+inline __m128i flush(__m128i v) {
+    const __m128i zero = _mm_cmpeq_epi32(_mm_and_si128(v, set1(0x7F800000u)), _mm_setzero_si128());
+    return _mm_andnot_si128(_mm_and_si128(zero, set1(0x7FFFFFFFu)), v);
+}
+inline __m128i finput(const PPUContext& c, const Vec128& x) { return (c.vscr & vscr::NJ) ? flush(vi(x)) : vi(x); }
+// A NaN result becomes the default NaN, or the first NaN of the operands (given last to first), quieted.
+template <class... V>
+inline Vec128 fresult(const PPUContext& c, __m128 r, V... operands) {
+    const __m128 nan = _mm_cmpunord_ps(r, r);
+    __m128i v = (c.vscr & vscr::NJ) ? flush(vf(r)) : vf(r);
+    if (_mm_movemask_ps(nan)) [[unlikely]] {
+        v = pick(v, set1(kDefaultNaN), vf(nan));
+        ((v = pick(v, _mm_or_si128(operands, set1(0x00400000u)), vf(_mm_cmpunord_ps(fv(operands), fv(operands))))), ...);
+    }
+    return iv(v);
+}
+// A quadword of guest memory: the byte order is reversed (see Vec128).
+inline __m128i reverse_bytes(__m128i v) {
+    return _mm_shuffle_epi8(v, _mm_setr_epi8(15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0));
+}
+inline __m128i load(const GuestMemory& mem, GuestAddr e) {
+    return reverse_bytes(_mm_loadu_si128(reinterpret_cast<const __m128i*>(mem.host(e))));
+}
+inline void store(GuestMemory& mem, GuestAddr e, const Vec128& x) {
+    _mm_storeu_si128(reinterpret_cast<__m128i*>(mem.host(e)), reverse_bytes(vi(x)));
+}
+// pshufb masks for shifts by whole bytes.
+alignas(16) inline constexpr u8 kByteShift[48] = {
+    0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80,
+    0,    1,    2,    3,    4,    5,    6,    7,    8,    9,    10,   11,   12,   13,   14,   15,
+    0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80};
+// Toward guest element 0 by `n` bytes (-16 to 16), zero fill.
+inline __m128i shift_bytes(__m128i v, int n) {
+    return _mm_shuffle_epi8(v, _mm_loadu_si128(reinterpret_cast<const __m128i*>(kByteShift + 16 - n)));
+}
+// Compare result (each element all ones or zero) to vD; Rc sets CR6 (all true: 8, all false: 2).
+inline void compare(PPUContext& c, const Insn& in, const Vec128& res) {
+    c.vr[in.rd()] = res;
+    if (in.vc_rc()) {
+        const int mask = _mm_movemask_epi8(vi(res));
+        c.set_crf(6, (mask == 0xFFFF ? 8u : 0u) | (mask == 0 ? 2u : 0u));
+    }
+}
 
 }  // namespace vmx
 
@@ -133,13 +170,13 @@ inline GuestAddr ea(const PPUContext& c, const Insn& in) { return ea_x(c, in); }
 
 // ---------------- loads / stores
 // element loads read the whole aligned quadword, as the hardware does (RPCS3)
-SLY4_VSEM(lvx, v[d] = mem.read128(ea(c, in) & ~15u))
-SLY4_VSEM(lvxl, v[d] = mem.read128(ea(c, in) & ~15u))
-SLY4_VSEM(lvebx, v[d] = mem.read128(ea(c, in) & ~15u))
-SLY4_VSEM(lvehx, v[d] = mem.read128(ea(c, in) & ~15u))
-SLY4_VSEM(lvewx, v[d] = mem.read128(ea(c, in) & ~15u))
-SLY4_VSEM(stvx, mem.write128(ea(c, in) & ~15u, v[d]))
-SLY4_VSEM(stvxl, mem.write128(ea(c, in) & ~15u, v[d]))
+SLY4_VSEM(lvx, v[d] = iv(load(mem, ea(c, in) & ~15u)))
+SLY4_VSEM(lvxl, v[d] = iv(load(mem, ea(c, in) & ~15u)))
+SLY4_VSEM(lvebx, v[d] = iv(load(mem, ea(c, in) & ~15u)))
+SLY4_VSEM(lvehx, v[d] = iv(load(mem, ea(c, in) & ~15u)))
+SLY4_VSEM(lvewx, v[d] = iv(load(mem, ea(c, in) & ~15u)))
+SLY4_VSEM(stvx, store(mem, ea(c, in) & ~15u, v[d]))
+SLY4_VSEM(stvxl, store(mem, ea(c, in) & ~15u, v[d]))
 SLY4_VSEM(stvebx, const GuestAddr e = ea(c, in); mem.write<u8>(e, get<u8>(v[d])[e & 15]))
 SLY4_VSEM(stvehx, const GuestAddr e = ea(c, in) & ~1u; mem.write<u16>(e, get<u16>(v[d])[(e & 15) / 2]))
 SLY4_VSEM(stvewx, const GuestAddr e = ea(c, in) & ~3u; mem.write<u32>(e, get<u32>(v[d])[(e & 15) / 4]))
@@ -150,11 +187,11 @@ SLY4_VSEM(lvsr, const u32 sh = ea(c, in) & 15; Lanes<u8> r; for (int i = 0; i < 
 // Cell: bytes from EA to the end of its block, left-justified / from the block start up
 // to EA, right-justified; zero fill.
 #define SLY4_LVLX(name)                                                                          \
-    SLY4_VSEM(name, const GuestAddr e = ea(c, in), off = e & 15; Lanes<u8> r{};                 \
-              for (u32 i = 0; i < 16 - off; ++i) r[i] = mem.read<u8>(e + i); v[d] = put(r))
+    SLY4_VSEM(name, const GuestAddr e = ea(c, in);                                               \
+              v[d] = iv(shift_bytes(load(mem, e & ~15u), int(e & 15))))
 #define SLY4_LVRX(name)                                                                          \
-    SLY4_VSEM(name, const GuestAddr e = ea(c, in), off = e & 15, blk = e & ~15u; Lanes<u8> r{};  \
-              for (u32 i = 0; i < off; ++i) r[16 - off + i] = mem.read<u8>(blk + i); v[d] = put(r))
+    SLY4_VSEM(name, const GuestAddr e = ea(c, in);                                               \
+              v[d] = iv(shift_bytes(load(mem, e & ~15u), int(e & 15) - 16)))
 #define SLY4_STVLX(name)                                                                         \
     SLY4_VSEM(name, const GuestAddr e = ea(c, in), off = e & 15; const Lanes<u8> s = get<u8>(v[d]); \
               for (u32 i = 0; i < 16 - off; ++i) mem.write<u8>(e + i, s[i]))
@@ -180,24 +217,23 @@ SLY4_VSEM(mfvscr, Lanes<u32> r{}; r[3] = c.vscr; v[d] = put(r))
 SLY4_VSEM(mtvscr, c.vscr = get<u32>(B)[3] & (vscr::NJ | vscr::SAT))
 
 // ---------------- logical, select, permute
-SLY4_VSEM(vand, Vec128 r; for (int i = 0; i < 16; ++i) r.b[i] = u8(A.b[i] & B.b[i]); v[d] = r)
-SLY4_VSEM(vandc, Vec128 r; for (int i = 0; i < 16; ++i) r.b[i] = u8(A.b[i] & ~B.b[i]); v[d] = r)
-SLY4_VSEM(vor, Vec128 r; for (int i = 0; i < 16; ++i) r.b[i] = u8(A.b[i] | B.b[i]); v[d] = r)
-SLY4_VSEM(vxor, Vec128 r; for (int i = 0; i < 16; ++i) r.b[i] = u8(A.b[i] ^ B.b[i]); v[d] = r)
-SLY4_VSEM(vnor, Vec128 r; for (int i = 0; i < 16; ++i) r.b[i] = u8(~(A.b[i] | B.b[i])); v[d] = r)
-SLY4_VSEM(vsel, Vec128 r; for (int i = 0; i < 16; ++i) r.b[i] = u8((B.b[i] & C.b[i]) | (A.b[i] & ~C.b[i])); v[d] = r)
-SLY4_VSEM(vperm, const Lanes<u8> x = get<u8>(A), y = get<u8>(B), s = get<u8>(C); Lanes<u8> r;
-          for (int i = 0; i < 16; ++i) { const u32 k = s[i] & 31; r[i] = k < 16 ? x[k] : y[k - 16]; } v[d] = put(r))
-SLY4_VSEM(vsldoi, const Lanes<u8> x = get<u8>(A), y = get<u8>(B); Lanes<u8> r; const u32 sh = in.vshb();
-          for (u32 i = 0; i < 16; ++i) r[i] = i + sh < 16 ? x[i + sh] : y[i + sh - 16]; v[d] = put(r))
+SLY4_VSEM(vand, v[d] = iv(_mm_and_si128(vi(A), vi(B))))
+SLY4_VSEM(vandc, v[d] = iv(_mm_andnot_si128(vi(B), vi(A))))
+SLY4_VSEM(vor, v[d] = iv(_mm_or_si128(vi(A), vi(B))))
+SLY4_VSEM(vxor, v[d] = iv(_mm_xor_si128(vi(A), vi(B))))
+SLY4_VSEM(vnor, v[d] = iv(_mm_xor_si128(_mm_or_si128(vi(A), vi(B)), set1(~0u))))
+SLY4_VSEM(vsel, v[d] = iv(_mm_or_si128(_mm_and_si128(vi(C), vi(B)), _mm_andnot_si128(vi(C), vi(A)))))
+SLY4_VSEM(vperm, const __m128i s = vi(C), k = _mm_xor_si128(_mm_and_si128(s, _mm_set1_epi8(15)), _mm_set1_epi8(15));
+          v[d] = iv(pick(_mm_shuffle_epi8(vi(A), k), _mm_shuffle_epi8(vi(B), k), _mm_slli_epi16(s, 3))))
+SLY4_VSEM(vsldoi, v[d] = iv(_mm_or_si128(shift_bytes(vi(A), int(in.vshb())), shift_bytes(vi(B), int(in.vshb()) - 16))))
 
 // ---------------- integer add/sub (modulo, carry, saturating)
-SLY4_VSEM(vaddubm, v[d] = map2<u8>(A, B, [](u8 x, u8 y) { return u8(x + y); }))
-SLY4_VSEM(vadduhm, v[d] = map2<u16>(A, B, [](u16 x, u16 y) { return u16(x + y); }))
-SLY4_VSEM(vadduwm, v[d] = map2<u32>(A, B, [](u32 x, u32 y) { return x + y; }))
-SLY4_VSEM(vsububm, v[d] = map2<u8>(A, B, [](u8 x, u8 y) { return u8(x - y); }))
-SLY4_VSEM(vsubuhm, v[d] = map2<u16>(A, B, [](u16 x, u16 y) { return u16(x - y); }))
-SLY4_VSEM(vsubuwm, v[d] = map2<u32>(A, B, [](u32 x, u32 y) { return x - y; }))
+SLY4_VSEM(vaddubm, v[d] = iv(_mm_add_epi8(vi(A), vi(B))))
+SLY4_VSEM(vadduhm, v[d] = iv(_mm_add_epi16(vi(A), vi(B))))
+SLY4_VSEM(vadduwm, v[d] = iv(_mm_add_epi32(vi(A), vi(B))))
+SLY4_VSEM(vsububm, v[d] = iv(_mm_sub_epi8(vi(A), vi(B))))
+SLY4_VSEM(vsubuhm, v[d] = iv(_mm_sub_epi16(vi(A), vi(B))))
+SLY4_VSEM(vsubuwm, v[d] = iv(_mm_sub_epi32(vi(A), vi(B))))
 SLY4_VSEM(vaddcuw, v[d] = map2<u32>(A, B, [](u32 x, u32 y) { return u32((u64(x) + y) >> 32); }))
 SLY4_VSEM(vsubcuw, v[d] = map2<u32>(A, B, [](u32 x, u32 y) { return u32(x >= y); }))
 SLY4_VSEM(vaddubs, v[d] = map2<u8>(A, B, [&](u8 x, u8 y) { return saturate<u8>(s64(x) + y, sat); }))
@@ -214,18 +250,18 @@ SLY4_VSEM(vsubshs, v[d] = map2<u16>(A, B, [&](u16 x, u16 y) { return u16(saturat
 SLY4_VSEM(vsubsws, v[d] = map2<u32>(A, B, [&](u32 x, u32 y) { return u32(saturate<s32>(s64(s32(x)) - s32(y), sat)); }))
 
 // ---------------- max / min / average
-SLY4_VSEM(vmaxub, v[d] = map2<u8>(A, B, [](u8 x, u8 y) { return x > y ? x : y; }))
+SLY4_VSEM(vmaxub, v[d] = iv(_mm_max_epu8(vi(A), vi(B))))
 SLY4_VSEM(vmaxuh, v[d] = map2<u16>(A, B, [](u16 x, u16 y) { return x > y ? x : y; }))
-SLY4_VSEM(vmaxuw, v[d] = map2<u32>(A, B, [](u32 x, u32 y) { return x > y ? x : y; }))
+SLY4_VSEM(vmaxuw, v[d] = iv(_mm_max_epu32(vi(A), vi(B))))
 SLY4_VSEM(vmaxsb, v[d] = map2<u8>(A, B, [](u8 x, u8 y) { return s8(x) > s8(y) ? x : y; }))
-SLY4_VSEM(vmaxsh, v[d] = map2<u16>(A, B, [](u16 x, u16 y) { return s16(x) > s16(y) ? x : y; }))
-SLY4_VSEM(vmaxsw, v[d] = map2<u32>(A, B, [](u32 x, u32 y) { return s32(x) > s32(y) ? x : y; }))
-SLY4_VSEM(vminub, v[d] = map2<u8>(A, B, [](u8 x, u8 y) { return x < y ? x : y; }))
+SLY4_VSEM(vmaxsh, v[d] = iv(_mm_max_epi16(vi(A), vi(B))))
+SLY4_VSEM(vmaxsw, v[d] = iv(_mm_max_epi32(vi(A), vi(B))))
+SLY4_VSEM(vminub, v[d] = iv(_mm_min_epu8(vi(A), vi(B))))
 SLY4_VSEM(vminuh, v[d] = map2<u16>(A, B, [](u16 x, u16 y) { return x < y ? x : y; }))
-SLY4_VSEM(vminuw, v[d] = map2<u32>(A, B, [](u32 x, u32 y) { return x < y ? x : y; }))
+SLY4_VSEM(vminuw, v[d] = iv(_mm_min_epu32(vi(A), vi(B))))
 SLY4_VSEM(vminsb, v[d] = map2<u8>(A, B, [](u8 x, u8 y) { return s8(x) < s8(y) ? x : y; }))
-SLY4_VSEM(vminsh, v[d] = map2<u16>(A, B, [](u16 x, u16 y) { return s16(x) < s16(y) ? x : y; }))
-SLY4_VSEM(vminsw, v[d] = map2<u32>(A, B, [](u32 x, u32 y) { return s32(x) < s32(y) ? x : y; }))
+SLY4_VSEM(vminsh, v[d] = iv(_mm_min_epi16(vi(A), vi(B))))
+SLY4_VSEM(vminsw, v[d] = iv(_mm_min_epi32(vi(A), vi(B))))
 SLY4_VSEM(vavgub, v[d] = map2<u8>(A, B, [](u8 x, u8 y) { return u8((u32(x) + y + 1) >> 1); }))
 SLY4_VSEM(vavguh, v[d] = map2<u16>(A, B, [](u16 x, u16 y) { return u16((u32(x) + y + 1) >> 1); }))
 SLY4_VSEM(vavguw, v[d] = map2<u32>(A, B, [](u32 x, u32 y) { return u32((u64(x) + y + 1) >> 1); }))
@@ -234,54 +270,51 @@ SLY4_VSEM(vavgsh, v[d] = map2<u16>(A, B, [](u16 x, u16 y) { return u16((s32(s16(
 SLY4_VSEM(vavgsw, v[d] = map2<u32>(A, B, [](u32 x, u32 y) { return u32((s64(s32(x)) + s32(y) + 1) >> 1); }))
 
 // ---------------- shifts and rotates (element-wise, count modulo element width)
+// One count for all elements (a splat) is the usual case.
+template <class V, class F>
+inline Vec128 shift32(const Vec128& A, const Vec128& B, V all, F each) {
+    using namespace vmx;
+    const __m128i n = _mm_and_si128(vi(B), set1(31));
+    if (_mm_movemask_epi8(_mm_cmpeq_epi32(n, _mm_shuffle_epi32(n, 0))) == 0xFFFF) [[likely]]
+        return iv(all(vi(A), _mm_cvtsi32_si128(_mm_cvtsi128_si32(n))));
+    return map2<u32>(A, B, each);
+}
 SLY4_VSEM(vrlb, v[d] = map2<u8>(A, B, [](u8 x, u8 y) { const u32 n = y & 7; return u8((x << n) | (x >> ((8 - n) & 7))); }))
 SLY4_VSEM(vrlh, v[d] = map2<u16>(A, B, [](u16 x, u16 y) { const u32 n = y & 15; return u16((x << n) | (x >> ((16 - n) & 15))); }))
 SLY4_VSEM(vrlw, v[d] = map2<u32>(A, B, [](u32 x, u32 y) { const u32 n = y & 31; return n ? (x << n) | (x >> (32 - n)) : x; }))
 SLY4_VSEM(vslb, v[d] = map2<u8>(A, B, [](u8 x, u8 y) { return u8(x << (y & 7)); }))
 SLY4_VSEM(vslh, v[d] = map2<u16>(A, B, [](u16 x, u16 y) { return u16(x << (y & 15)); }))
-SLY4_VSEM(vslw, v[d] = map2<u32>(A, B, [](u32 x, u32 y) { return x << (y & 31); }))
+SLY4_VSEM(vslw, v[d] = shift32(A, B, [](__m128i x, __m128i n) { return _mm_sll_epi32(x, n); },
+                                [](u32 x, u32 y) { return x << (y & 31); }))
 SLY4_VSEM(vsrb, v[d] = map2<u8>(A, B, [](u8 x, u8 y) { return u8(x >> (y & 7)); }))
 SLY4_VSEM(vsrh, v[d] = map2<u16>(A, B, [](u16 x, u16 y) { return u16(x >> (y & 15)); }))
-SLY4_VSEM(vsrw, v[d] = map2<u32>(A, B, [](u32 x, u32 y) { return x >> (y & 31); }))
+SLY4_VSEM(vsrw, v[d] = shift32(A, B, [](__m128i x, __m128i n) { return _mm_srl_epi32(x, n); },
+                                [](u32 x, u32 y) { return x >> (y & 31); }))
 SLY4_VSEM(vsrab, v[d] = map2<u8>(A, B, [](u8 x, u8 y) { return u8(s8(x) >> (y & 7)); }))
 SLY4_VSEM(vsrah, v[d] = map2<u16>(A, B, [](u16 x, u16 y) { return u16(s16(x) >> (y & 15)); }))
-SLY4_VSEM(vsraw, v[d] = map2<u32>(A, B, [](u32 x, u32 y) { return u32(s32(x) >> (y & 31)); }))
+SLY4_VSEM(vsraw, v[d] = shift32(A, B, [](__m128i x, __m128i n) { return _mm_sra_epi32(x, n); },
+                                [](u32 x, u32 y) { return u32(s32(x) >> (y & 31)); }))
 // whole-register shifts: by 0..7 bits (vsl/vsr) or by octets (vslo/vsro), from vB's last byte
 SLY4_VSEM(vsl, const u32 n = get<u8>(B)[15] & 7; const Lanes<u8> x = get<u8>(A); Lanes<u8> r;
           for (int i = 0; i < 16; ++i) r[i] = u8((x[i] << n) | (i < 15 && n ? x[i + 1] >> (8 - n) : 0)); v[d] = put(r))
 SLY4_VSEM(vsr, const u32 n = get<u8>(B)[15] & 7; const Lanes<u8> x = get<u8>(A); Lanes<u8> r;
           for (int i = 0; i < 16; ++i) r[i] = u8((x[i] >> n) | (i > 0 && n ? x[i - 1] << (8 - n) : 0)); v[d] = put(r))
-SLY4_VSEM(vslo, const u32 n = (get<u8>(B)[15] >> 3) & 15; const Lanes<u8> x = get<u8>(A); Lanes<u8> r{};
-          for (u32 i = 0; i < 16; ++i) r[i] = i + n < 16 ? x[i + n] : 0; v[d] = put(r))
-SLY4_VSEM(vsro, const u32 n = (get<u8>(B)[15] >> 3) & 15; const Lanes<u8> x = get<u8>(A); Lanes<u8> r{};
-          for (u32 i = 0; i < 16; ++i) r[i] = i >= n ? x[i - n] : 0; v[d] = put(r))
+SLY4_VSEM(vslo, v[d] = iv(shift_bytes(vi(A), int((B.b[0] >> 3) & 15))))
+SLY4_VSEM(vsro, v[d] = iv(shift_bytes(vi(A), -int((B.b[0] >> 3) & 15))))
 
 // ---------------- merge, splat, pack, unpack
-template <class T>
-inline Vec128 merge(const Vec128& A, const Vec128& B, bool high) {
-    using namespace vmx;
-    const Lanes<T> x = get<T>(A), y = get<T>(B);
-    constexpr int H = Lanes<T>::N / 2;
-    const int base = high ? 0 : H;
-    Lanes<T> r;
-    for (int i = 0; i < H; ++i) {
-        r[2 * i] = x[base + i];
-        r[2 * i + 1] = y[base + i];
-    }
-    return put(r);
-}
-SLY4_VSEM(vmrghb, v[d] = merge<u8>(A, B, true))
-SLY4_VSEM(vmrglb, v[d] = merge<u8>(A, B, false))
-SLY4_VSEM(vmrghh, v[d] = merge<u16>(A, B, true))
-SLY4_VSEM(vmrglh, v[d] = merge<u16>(A, B, false))
-SLY4_VSEM(vmrghw, v[d] = merge<u32>(A, B, true))
-SLY4_VSEM(vmrglw, v[d] = merge<u32>(A, B, false))
-SLY4_VSEM(vspltb, const u8 e = get<u8>(B)[in.vuimm() & 15]; Lanes<u8> r; for (int i = 0; i < 16; ++i) r[i] = e; v[d] = put(r))
-SLY4_VSEM(vsplth, const u16 e = get<u16>(B)[in.vuimm() & 7]; Lanes<u16> r; for (int i = 0; i < 8; ++i) r[i] = e; v[d] = put(r))
-SLY4_VSEM(vspltw, const u32 e = get<u32>(B)[in.vuimm() & 3]; Lanes<u32> r; for (int i = 0; i < 4; ++i) r[i] = e; v[d] = put(r))
-SLY4_VSEM(vspltisb, Lanes<u8> r; for (int i = 0; i < 16; ++i) r[i] = u8(in.vsimm()); v[d] = put(r))
-SLY4_VSEM(vspltish, Lanes<u16> r; for (int i = 0; i < 8; ++i) r[i] = u16(in.vsimm()); v[d] = put(r))
-SLY4_VSEM(vspltisw, Lanes<u32> r; for (int i = 0; i < 4; ++i) r[i] = u32(in.vsimm()); v[d] = put(r))
+SLY4_VSEM(vmrghb, v[d] = iv(_mm_unpackhi_epi8(vi(B), vi(A))))
+SLY4_VSEM(vmrglb, v[d] = iv(_mm_unpacklo_epi8(vi(B), vi(A))))
+SLY4_VSEM(vmrghh, v[d] = iv(_mm_unpackhi_epi16(vi(B), vi(A))))
+SLY4_VSEM(vmrglh, v[d] = iv(_mm_unpacklo_epi16(vi(B), vi(A))))
+SLY4_VSEM(vmrghw, v[d] = iv(_mm_unpackhi_epi32(vi(B), vi(A))))
+SLY4_VSEM(vmrglw, v[d] = iv(_mm_unpacklo_epi32(vi(B), vi(A))))
+SLY4_VSEM(vspltb, v[d] = iv(_mm_set1_epi8(char(B.b[15 - (in.vuimm() & 15)]))))
+SLY4_VSEM(vsplth, u16 e; std::memcpy(&e, B.b + 14 - 2 * (in.vuimm() & 7), 2); v[d] = iv(_mm_set1_epi16(short(e))))
+SLY4_VSEM(vspltw, u32 e; std::memcpy(&e, B.b + 12 - 4 * (in.vuimm() & 3), 4); v[d] = iv(set1(e)))
+SLY4_VSEM(vspltisb, v[d] = iv(_mm_set1_epi8(char(in.vsimm()))))
+SLY4_VSEM(vspltish, v[d] = iv(_mm_set1_epi16(short(in.vsimm()))))
+SLY4_VSEM(vspltisw, v[d] = iv(_mm_set1_epi32(in.vsimm())))
 
 // pack halfwords -> bytes: kind 0 modulo, 1 unsigned sat, 2 signed->unsigned sat, 3 signed sat
 inline Vec128 pack16(const Vec128& A, const Vec128& B, int kind, bool& sat) {
@@ -408,69 +441,58 @@ SLY4_VSEM(vsumsws, const Lanes<u32> x = get<u32>(A), y = get<u32>(B); Lanes<u32>
           for (int i = 0; i < 4; ++i) s += s32(x[i]); r[3] = u32(saturate<s32>(s, sat)); v[d] = put(r))
 
 // ---------------- integer compares
-SLY4_VSEM(vcmpequb, compare(c, in, map2<u8>(A, B, [](u8 x, u8 y) { return u8(x == y ? 0xFF : 0); }), 1))
-SLY4_VSEM(vcmpequh, compare(c, in, map2<u16>(A, B, [](u16 x, u16 y) { return u16(x == y ? 0xFFFF : 0); }), 2))
-SLY4_VSEM(vcmpequw, compare(c, in, map2<u32>(A, B, [](u32 x, u32 y) { return x == y ? ~0u : 0u; }), 4))
-SLY4_VSEM(vcmpgtub, compare(c, in, map2<u8>(A, B, [](u8 x, u8 y) { return u8(x > y ? 0xFF : 0); }), 1))
-SLY4_VSEM(vcmpgtuh, compare(c, in, map2<u16>(A, B, [](u16 x, u16 y) { return u16(x > y ? 0xFFFF : 0); }), 2))
-SLY4_VSEM(vcmpgtuw, compare(c, in, map2<u32>(A, B, [](u32 x, u32 y) { return x > y ? ~0u : 0u; }), 4))
-SLY4_VSEM(vcmpgtsb, compare(c, in, map2<u8>(A, B, [](u8 x, u8 y) { return u8(s8(x) > s8(y) ? 0xFF : 0); }), 1))
-SLY4_VSEM(vcmpgtsh, compare(c, in, map2<u16>(A, B, [](u16 x, u16 y) { return u16(s16(x) > s16(y) ? 0xFFFF : 0); }), 2))
-SLY4_VSEM(vcmpgtsw, compare(c, in, map2<u32>(A, B, [](u32 x, u32 y) { return s32(x) > s32(y) ? ~0u : 0u; }), 4))
+SLY4_VSEM(vcmpequb, compare(c, in, iv(_mm_cmpeq_epi8(vi(A), vi(B)))))
+SLY4_VSEM(vcmpequh, compare(c, in, iv(_mm_cmpeq_epi16(vi(A), vi(B)))))
+SLY4_VSEM(vcmpequw, compare(c, in, iv(_mm_cmpeq_epi32(vi(A), vi(B)))))
+SLY4_VSEM(vcmpgtub, const __m128i top = _mm_set1_epi8(char(0x80));
+          compare(c, in, iv(_mm_cmpgt_epi8(_mm_xor_si128(vi(A), top), _mm_xor_si128(vi(B), top)))))
+SLY4_VSEM(vcmpgtuh, const __m128i top = _mm_set1_epi16(short(0x8000));
+          compare(c, in, iv(_mm_cmpgt_epi16(_mm_xor_si128(vi(A), top), _mm_xor_si128(vi(B), top)))))
+SLY4_VSEM(vcmpgtuw, const __m128i top = set1(0x80000000u);
+          compare(c, in, iv(_mm_cmpgt_epi32(_mm_xor_si128(vi(A), top), _mm_xor_si128(vi(B), top)))))
+SLY4_VSEM(vcmpgtsb, compare(c, in, iv(_mm_cmpgt_epi8(vi(A), vi(B)))))
+SLY4_VSEM(vcmpgtsh, compare(c, in, iv(_mm_cmpgt_epi16(vi(A), vi(B)))))
+SLY4_VSEM(vcmpgtsw, compare(c, in, iv(_mm_cmpgt_epi32(vi(A), vi(B)))))
 
 // ---------------- floating point
-SLY4_VSEM(vaddfp, v[d] = fmap2(c, A, B, [](float x, float y) { return x + y; }))
-SLY4_VSEM(vsubfp, v[d] = fmap2(c, A, B, [](float x, float y) { return x - y; }))
-SLY4_VSEM(vmaxfp, v[d] = fmap2(c, A, B, [](float x, float y) {
-              return (x > y || (x == 0 && y == 0 && !std::signbit(x))) ? x : y; }))
-SLY4_VSEM(vminfp, v[d] = fmap2(c, A, B, [](float x, float y) {
-              return (x < y || (x == 0 && y == 0 && std::signbit(x))) ? x : y; }))
-inline Vec128 madd(const PPUContext& c, const Vec128& A, const Vec128& B, const Vec128& C, bool negate_sub) {
+SLY4_VSEM(vaddfp, const __m128i x = finput(c, A), y = finput(c, B); v[d] = fresult(c, _mm_add_ps(fv(x), fv(y)), y, x))
+SLY4_VSEM(vsubfp, const __m128i x = finput(c, A), y = finput(c, B); v[d] = fresult(c, _mm_sub_ps(fv(x), fv(y)), y, x))
+// Equal operands differ at most in the sign of zero: max keeps +0, min keeps -0.
+inline Vec128 fminmax(const PPUContext& c, const Vec128& A, const Vec128& B, bool max) {
     using namespace vmx;
-    const Flt fl{(c.vscr & vscr::NJ) != 0};
-    const Lanes<u32> x = get<u32>(A), y = get<u32>(B), z = get<u32>(C);
-    Lanes<u32> r;
-    for (int i = 0; i < 4; ++i) {
-        const float p = fl.in(bf(x[i])), q = fl.in(bf(y[i])), s = fl.in(bf(z[i]));
-        if (std::isnan(p) || std::isnan(q) || std::isnan(s)) {
-            r[i] = fb(Flt::quiet(std::isnan(p) ? p : std::isnan(q) ? q : s));
-            continue;
-        }
-        const float res = negate_sub ? -std::fmaf(p, s, -q) : std::fmaf(p, s, q);
-        r[i] = std::isnan(res) ? kDefaultNaN : fb(fl.out(res));
-    }
-    return put(r);
+    const __m128i x = finput(c, A), y = finput(c, B);
+    const __m128i first = vf(max ? _mm_cmpgt_ps(fv(x), fv(y)) : _mm_cmplt_ps(fv(x), fv(y)));
+    const __m128i same = max ? _mm_and_si128(x, y) : _mm_or_si128(x, y);
+    const __m128i r = pick(pick(y, x, first), same, vf(_mm_cmpeq_ps(fv(x), fv(y))));
+    const __m128i nan = vf(_mm_cmpunord_ps(fv(x), fv(y)));
+    return fresult(c, fv(_mm_or_si128(r, _mm_and_si128(nan, set1(kDefaultNaN)))), y, x);
 }
-SLY4_VSEM(vmaddfp, v[d] = madd(c, A, B, C, false))
-SLY4_VSEM(vnmsubfp, v[d] = madd(c, A, B, C, true))
-SLY4_VSEM(vrefp, v[d] = fmap1(c, B, [](float x) { return 1.0f / x; }))
-SLY4_VSEM(vrsqrtefp, v[d] = fmap1(c, B, [](float x) { return 1.0f / std::sqrt(x); }))
+SLY4_VSEM(vmaxfp, v[d] = fminmax(c, A, B, true))
+SLY4_VSEM(vminfp, v[d] = fminmax(c, A, B, false))
+SLY4_VSEM(vmaddfp, const __m128i x = finput(c, A), y = finput(c, B), z = finput(c, C);
+          v[d] = fresult(c, _mm_fmadd_ps(fv(x), fv(z), fv(y)), z, y, x))
+SLY4_VSEM(vnmsubfp, const __m128i x = finput(c, A), y = finput(c, B), z = finput(c, C);
+          v[d] = fresult(c, _mm_xor_ps(_mm_fmsub_ps(fv(x), fv(z), fv(y)), fv(set1(0x80000000u))), z, y, x))
+SLY4_VSEM(vrefp, const __m128i y = finput(c, B); v[d] = fresult(c, _mm_div_ps(_mm_set1_ps(1.0f), fv(y)), y))
+SLY4_VSEM(vrsqrtefp, const __m128i y = finput(c, B);
+          v[d] = fresult(c, _mm_div_ps(_mm_set1_ps(1.0f), _mm_sqrt_ps(fv(y))), y))
 SLY4_VSEM(vexptefp, v[d] = fmap1(c, B, [](float x) { return std::exp2(x); }))
 SLY4_VSEM(vlogefp, v[d] = fmap1(c, B, [](float x) { return std::log2(x); }))
 SLY4_VSEM(vrfin, v[d] = fmap1(c, B, [](float x) { return std::nearbyint(x); }))
 SLY4_VSEM(vrfiz, v[d] = fmap1(c, B, [](float x) { return std::trunc(x); }))
 SLY4_VSEM(vrfip, v[d] = fmap1(c, B, [](float x) { return std::ceil(x); }))
 SLY4_VSEM(vrfim, v[d] = fmap1(c, B, [](float x) { return std::floor(x); }))
-SLY4_VSEM(vcfux, Lanes<u32> x = get<u32>(B);
-          for (int i = 0; i < 4; ++i) x[i] = fb(float(std::ldexp(double(x[i]), -int(in.vuimm())))); v[d] = put(x))
-SLY4_VSEM(vcfsx, Lanes<u32> x = get<u32>(B);
-          for (int i = 0; i < 4; ++i) x[i] = fb(float(std::ldexp(double(s32(x[i])), -int(in.vuimm())))); v[d] = put(x))
+SLY4_VSEM(vcfux, const __m128i hi = _mm_srli_epi32(vi(B), 16), lo = _mm_and_si128(vi(B), set1(0xFFFF));  // both exact: one rounding
+          const __m128 sum = _mm_add_ps(_mm_mul_ps(_mm_cvtepi32_ps(hi), _mm_set1_ps(65536.0f)), _mm_cvtepi32_ps(lo));
+          v[d] = iv(vf(_mm_mul_ps(sum, fv(set1((127 - in.vuimm()) << 23))))))
+SLY4_VSEM(vcfsx, v[d] = iv(vf(_mm_mul_ps(_mm_cvtepi32_ps(vi(B)), fv(set1((127 - in.vuimm()) << 23))))))
 SLY4_VSEM(vctuxs, const Flt fl{(c.vscr & vscr::NJ) != 0}; Lanes<u32> x = get<u32>(B);
           for (int i = 0; i < 4; ++i) x[i] = float_to_int_sat<u32>(fl.in(bf(x[i])), in.vuimm(), sat); v[d] = put(x))
 SLY4_VSEM(vctsxs, const Flt fl{(c.vscr & vscr::NJ) != 0}; Lanes<u32> x = get<u32>(B);
           for (int i = 0; i < 4; ++i) x[i] = u32(float_to_int_sat<s32>(fl.in(bf(x[i])), in.vuimm(), sat)); v[d] = put(x))
-inline Vec128 fcompare(const PPUContext& c, const Vec128& A, const Vec128& B, int kind) {
-    using namespace vmx;
-    const Flt fl{(c.vscr & vscr::NJ) != 0};
-    return map2<u32>(A, B, [&](u32 x, u32 y) {
-        const float p = fl.in(bf(x)), q = fl.in(bf(y));
-        const bool t = kind == 0 ? p == q : kind == 1 ? p >= q : p > q;
-        return t ? ~0u : 0u;
-    });
-}
-SLY4_VSEM(vcmpeqfp, compare(c, in, fcompare(c, A, B, 0), 4))
-SLY4_VSEM(vcmpgefp, compare(c, in, fcompare(c, A, B, 1), 4))
-SLY4_VSEM(vcmpgtfp, compare(c, in, fcompare(c, A, B, 2), 4))
+SLY4_VSEM(vcmpeqfp, compare(c, in, iv(vf(_mm_cmpeq_ps(fv(finput(c, A)), fv(finput(c, B)))))))
+SLY4_VSEM(vcmpgefp, compare(c, in, iv(vf(_mm_cmpge_ps(fv(finput(c, A)), fv(finput(c, B)))))))
+SLY4_VSEM(vcmpgtfp, compare(c, in, iv(vf(_mm_cmpgt_ps(fv(finput(c, A)), fv(finput(c, B)))))))
 SLY4_VSEM(vcmpbfp, const Flt fl{(c.vscr & vscr::NJ) != 0};
           const Vec128 res = map2<u32>(A, B, [&](u32 x, u32 y) {
               const float p = fl.in(bf(x)), q = fl.in(bf(y));
