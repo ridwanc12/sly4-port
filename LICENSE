@@ -1,0 +1,35 @@
+MIT License
+
+Copyright (c) 2026 Matheus Vieira
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+---------------------------------------------------------------------------
+Escopo desta licença
+
+Esta licença cobre apenas o trabalho original deste repositório: o código-fonte,
+os scripts, os arquivos de compilação e a documentação escritos para este
+projeto.
+
+Ela não cobre, e não concede nenhum direito sobre, Sly Cooper: Thieves in Time
+ou qualquer outro material da Sony Interactive Entertainment, da Sanzaru Games
+ou de seus licenciadores, incluindo o executável, os dados, os assets e o
+firmware do jogo, além de qualquer código gerado ou arquivo extraído da cópia
+do próprio usuário. Nenhum desses materiais está incluído neste repositório.
+Veja o DISCLAIMER.md.
