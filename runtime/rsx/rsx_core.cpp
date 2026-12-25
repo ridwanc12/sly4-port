@@ -6,6 +6,7 @@
 #include <chrono>
 #include <cinttypes>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <iterator>
 #include <map>
@@ -288,7 +289,8 @@ void Processor::end_draw() {
     g_count.draws.fetch_add(1, std::memory_order_relaxed);
     g_count.vertices.fetch_add(draw_.kind == DrawCommand::Kind::Inline ? draw_.inline_data.size() : draw_.vertex_count(),
                                std::memory_order_relaxed);
-    if (g_backend) {
+    static const bool no_draw = std::getenv("SLY4_SKIP_DRAWS") != nullptr;
+    if (g_backend && !no_draw) {
         Span sp{g_count.t_draw};
         g_backend->draw(m_, s_, draw_);
     }
@@ -396,6 +398,8 @@ void capture_image(const char* what, GuestMemory& m, GuestAddr ea, uint32_t pitc
 void Processor::scaled_blit() {
     using namespace nv3089;
     g_count.blits.fetch_add(1, std::memory_order_relaxed);
+    static const bool no_blit = std::getenv("SLY4_SKIP_COPIES") != nullptr;
+    if (no_blit) return;
     const uint32_t in_fmt = s_.reg(ImageInFormat);
     const uint32_t src_pitch = in_fmt & 0xFFFF;
     const uint32_t in_w = s_.reg(ImageInSize) & 0xFFFF, in_h = s_.reg(ImageInSize) >> 16;

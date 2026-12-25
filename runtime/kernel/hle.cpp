@@ -237,6 +237,11 @@ void HleTable::trace_lle(PPUContext& c, uint32_t target) {
     const char* name = it->second.name.c_str();
     if (call_hook_) call_hook_(c, *mem_, name);
     PpuThread* t = current_thread();
+    static const char* n = std::getenv("SLY4_SPURS2_SPUS");
+    if (n && std::strstr(name, "_cellSpursAttributeInitialize") && c.gpr[6] == 1) {
+        SLY4_INFO("dev: second SPURS group with %s SPUs", n);
+        c.gpr[6] = std::strtoul(n, nullptr, 0);
+    }
     if (t) {
         t->last_call = name;
         t->last_lr = uint32_t(c.lr) & ~3u;
