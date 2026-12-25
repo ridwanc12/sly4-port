@@ -32,6 +32,9 @@ struct PPUContext {
     bool xer_so = false, xer_ov = false, xer_ca = false;
     uint8_t xer_count = 0;  // XER[57:63], used by lswx/stswx (unused by the game)
     uint32_t fpscr = 0;
+    // FPSCR[RN] for which the inline float forms run (ppu_fpu_fast.h): 0 in the game's
+    // threads; a value RN never has keeps every operation exact, status bits included.
+    uint32_t fast_rn = ~0u;
     uint32_t vscr = vscr::NJ;
     uint32_t vrsave = 0;
     uint32_t cia = 0;  // address of the instruction being executed

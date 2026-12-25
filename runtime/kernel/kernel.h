@@ -52,7 +52,7 @@ struct ThreadExit {
 struct PpuThread {
     uint64_t id = 0;
     std::string name;
-    PPUContext ctx;
+    PPUContext ctx{.fast_rn = 0};
     GuestAddr entry = 0;       // function address (from the entry descriptor)
     GuestAddr stack_addr = 0;  // lowest committed byte
     uint32_t stack_size = 0;
