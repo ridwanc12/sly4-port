@@ -6,6 +6,7 @@
 #include <fstream>
 #include <map>
 #include <set>
+#include <string>
 
 #include "core/endian.h"
 #include "spu/spu_decoder.h"
@@ -18,6 +19,7 @@ using spu::Op;
 namespace {
 
 constexpr size_t kBlocksPerFile = 400;
+constexpr size_t kCutAfterBytes = 32 * 4, kCutMatchBytes = 32;
 
 std::string block_name(uint32_t pc, size_t index) {
     char b[32];
@@ -97,8 +99,23 @@ bool emit_spu_blocks(const std::vector<SpuCachedBlock>& in_blocks, const std::st
         return false;
     }
     // Same order on every run: by address, then by code.
+    // Blocks that start inside one another repeat its tail: a long block ends where the next one
+    // with the same code begins, and the run goes on there.
+    std::map<std::pair<uint32_t, std::string>, const SpuCachedBlock*> starts;
+    const auto key = [](uint32_t pc, const uint8_t* code) {
+        return std::make_pair(pc, std::string(reinterpret_cast<const char*>(code), kCutMatchBytes));
+    };
+    for (const SpuCachedBlock& b : in_blocks)
+        if (b.code.size() >= kCutMatchBytes) starts.emplace(key(b.pc, b.code.data()), &b);
+    std::vector<SpuCachedBlock> cut(in_blocks.begin(), in_blocks.end());
+    for (SpuCachedBlock& b : cut)
+        for (size_t at = kCutAfterBytes; at + kCutMatchBytes <= b.code.size(); at += 4)
+            if (starts.count(key(b.pc + uint32_t(at), b.code.data() + at))) {
+                b.code.resize(at);
+                break;
+            }
     std::vector<const SpuCachedBlock*> blocks;
-    for (const SpuCachedBlock& b : in_blocks) blocks.push_back(&b);
+    for (const SpuCachedBlock& b : cut) blocks.push_back(&b);
     std::sort(blocks.begin(), blocks.end(), [](const SpuCachedBlock* a, const SpuCachedBlock* b) {
         return a->pc != b->pc ? a->pc < b->pc : a->code < b->code;
     });
