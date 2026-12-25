@@ -70,19 +70,17 @@ void copy_state(const Run& from, Run& to) {
     to.io.next = from.io.next;
 }
 
-// The interpreter from the block's entry until it leaves the straight line (or reaches
-// the end of a cut block), counting as spu_run_blocks does.
-void interpret(Run& r, const SpuBlockEntry& e) {
-    const uint32_t end = (e.pc + e.size) & kSpuLsMask;
-    for (uint32_t i = 0; i <= e.size / 4; ++i) {
+// The interpreter for as many instructions as the compiled block ran, loops included,
+// counting as spu_run_blocks does.
+void interpret(Run& r, const Run& gen) {
+    while (r.n < gen.n) {
         r.st = spu_step(r.c);
-        if (r.st == SpuStep::Ok || r.st == SpuStep::Branch || r.st == SpuStep::Stop || r.st == SpuStep::Halt) ++r.n;
-        if (r.st != SpuStep::Ok) return;
-        if (r.c.pc == end) {
-            r.st = SpuStep::Branch;  // what a cut block returns
-            return;
-        }
+        if (r.st != SpuStep::Ok && r.st != SpuStep::Branch && r.st != SpuStep::Stop && r.st != SpuStep::Halt) return;
+        ++r.n;
+        if (r.st == SpuStep::Stop || r.st == SpuStep::Halt) return;
     }
+    if (gen.st == SpuStep::Wait || gen.st == SpuStep::Invalid) r.st = spu_step(r.c);  // these are not counted
+    else if (r.st == SpuStep::Ok) r.st = SpuStep::Branch;  // what a cut block returns
 }
 
 const char* diff(const Run& a, const Run& b) {
@@ -139,12 +137,12 @@ int blocks(int argc, char** argv) {
             copy_state(start, ref);
             copy_state(start, gen);
             ref.n = gen.n = 0;
-            interpret(ref, e);
+            gen.st = e.fn(gen.c, gen.n);
+            interpret(ref, gen);
             if (std::memcmp(ref.ls->data + e.pc, e.code, e.size) != 0) {  // the block rewrote itself
                 ++skipped_cases;
                 continue;
             }
-            gen.st = e.fn(gen.c, gen.n);
             ++compared;
             if (const char* what = diff(ref, gen)) {
                 ++different;

@@ -6,6 +6,7 @@
 #include <fstream>
 #include <map>
 #include <set>
+#include <set>
 #include <string>
 
 #include "core/endian.h"
@@ -41,15 +42,50 @@ void write_block(std::ostream& o, const SpuCachedBlock& b, size_t index, SpuEmit
         o << h;
     }
     o << "\n};\n";
-    o << "SpuStep " << name << "(SPUContext& c, uint64_t& n) {\n    SpuStep st;\n";
+    // Branches to another instruction of the block stay in the function. Going back asks
+    // spu_block_again first, as the block could be rewritten or an interrupt be due.
+    // The local store is not part of the context: __restrict keeps registers in host
+    // registers across stores.
+    std::set<uint32_t> labels;
+    const auto inside = [&](const Insn& in, uint32_t i, uint32_t& target_word) {
+        uint32_t target = 0;
+        if (in.op == Op::brsl || !spu::direct_target(in, b.pc + 4 * i, target)) return false;
+        if (target < b.pc || target >= b.pc + 4 * words) return false;
+        target_word = (target - b.pc) / 4;
+        return true;
+    };
+    bool loops = false;
+    for (uint32_t i = 0, j; i < words; ++i) {
+        const Insn in = spu::decode(load_be<uint32_t>(b.code.data() + 4 * i));
+        if (inside(in, i, j)) {
+            labels.insert(j);
+            loops |= j <= i;
+        }
+        if (spu::ends_block(in.op)) break;
+    }
+    o << "SpuStep " << name << "(SPUContext& __restrict c, uint64_t& __restrict n) {\n    SpuStep st;\n";
+    if (loops) {
+        char line[128];
+        std::snprintf(line, sizeof(line), "    SpuBlockGuard guard(c, %u, %u);\n", b.pc >> 12, (b.pc + 4 * words - 1) >> 12);
+        o << line;
+    }
     bool ended = false;
     for (uint32_t i = 0; i < words; ++i) {
         const uint32_t ip = b.pc + 4 * i;
         const Insn in = spu::decode(load_be<uint32_t>(b.code.data() + 4 * i));
         char line[160];
         std::snprintf(line, sizeof(line), "    // %05X  %s\n", ip, spu::disasm(in, ip).c_str());
+        if (labels.count(i)) o << "L_" << i << ":\n";
         o << line;
         ++stats.instructions;
+        uint32_t to = 0;
+        const bool stays = inside(in, i, to);
+        std::string stay;
+        if (stays) {
+            char text[128];
+            std::snprintf(text, sizeof(text), "{ n += uint64_t(int64_t(%d)); goto L_%u; }", int(i) + 1 - int(to), to);
+            stay = to <= i ? std::string("if (guard.again(c)) ") + text : std::string(text);
+        }
         if (in.op == Op::invalid) {
             std::snprintf(line, sizeof(line), "    c.pc = 0x%05Xu;\n    return spu_block_leave(SpuStep::Invalid, n, %u);\n",
                           ip, i);
@@ -61,11 +97,21 @@ void write_block(std::ostream& o, const SpuCachedBlock& b, size_t index, SpuEmit
         std::snprintf(call, sizeof(call), "op<Op::%s>(c, Insn{Op::%s, 0x%08Xu})", spu::enum_name(in.op),
                       spu::enum_name(in.op), in.w);
         if (spu::ends_block(in.op)) {
-            std::snprintf(line, sizeof(line), "    c.pc = 0x%05Xu;\n    return spu_block_leave(%s, n, %u);\n", ip,
-                          call, i);
-            o << line;
+            if (stays) {
+                std::snprintf(line, sizeof(line), "    c.pc = 0x%05Xu;\n    st = %s;\n", ip, call);
+                o << line << "    " << stay << "\n    return spu_block_leave(st, n, " << i << ");\n";
+            } else {
+                std::snprintf(line, sizeof(line), "    c.pc = 0x%05Xu;\n    return spu_block_leave(%s, n, %u);\n", ip,
+                              call, i);
+                o << line;
+            }
             ended = true;
             break;
+        }
+        if (stays) {
+            std::snprintf(line, sizeof(line), "    c.pc = 0x%05Xu;\n    if ((st = %s) != SpuStep::Ok) {\n        ", ip, call);
+            o << line << stay << "\n        return spu_block_leave(st, n, " << i << ");\n    }\n";
+            continue;
         }
         if (spu::may_leave(in.op)) {
             std::snprintf(line, sizeof(line),
@@ -108,12 +154,22 @@ bool emit_spu_blocks(const std::vector<SpuCachedBlock>& in_blocks, const std::st
     for (const SpuCachedBlock& b : in_blocks)
         if (b.code.size() >= kCutMatchBytes) starts.emplace(key(b.pc, b.code.data()), &b);
     std::vector<SpuCachedBlock> cut(in_blocks.begin(), in_blocks.end());
-    for (SpuCachedBlock& b : cut)
+    for (SpuCachedBlock& b : cut) {
+        // A loop stays whole: no cut between a backward branch and its target.
+        std::vector<bool> in_loop(b.code.size() / 4 + 1);
+        for (uint32_t i = 0; i < b.code.size() / 4; ++i) {
+            uint32_t target = 0;
+            const Insn in = spu::decode(load_be<uint32_t>(b.code.data() + 4 * i));
+            if (in.op == Op::brsl || !spu::direct_target(in, b.pc + 4 * i, target)) continue;
+            if (target < b.pc || target > b.pc + 4 * i) continue;
+            for (uint32_t k = (target - b.pc) / 4 + 1; k <= i; ++k) in_loop[k] = true;
+        }
         for (size_t at = kCutAfterBytes; at + kCutMatchBytes <= b.code.size(); at += 4)
-            if (starts.count(key(b.pc + uint32_t(at), b.code.data() + at))) {
+            if (!in_loop[at / 4] && starts.count(key(b.pc + uint32_t(at), b.code.data() + at))) {
                 b.code.resize(at);
                 break;
             }
+    }
     std::vector<const SpuCachedBlock*> blocks;
     for (const SpuCachedBlock& b : cut) blocks.push_back(&b);
     std::sort(blocks.begin(), blocks.end(), [](const SpuCachedBlock* a, const SpuCachedBlock* b) {

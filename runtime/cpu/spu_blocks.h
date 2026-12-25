@@ -33,6 +33,20 @@ inline SpuStep spu_block_leave(SpuStep st, uint64_t& executed, uint64_t before) 
     return st;
 }
 
+// For generated blocks with a loop inside: another turn without going back to the
+// dispatcher, while the code is unchanged, no interrupt is due and not too often in a row.
+class SpuBlockGuard {
+public:
+    SLY4_SPU_INLINE SpuBlockGuard(const SPUContext& c, uint32_t page0, uint32_t page1)
+        : page0_(page0), page1_(page1), epoch0_(c.ls_epoch[page0]), epoch1_(c.ls_epoch[page1]) {}
+    SLY4_SPU_INLINE bool again(const SPUContext& c) {
+        return --turns_ && !c.irq && c.ls_epoch[page0_] == epoch0_ && c.ls_epoch[page1_] == epoch1_;
+    }
+
+private:
+    uint32_t page0_, page1_, epoch0_, epoch1_, turns_ = 1000;
+};
+
 struct SpuBlockEntry {
     uint32_t pc;
     uint32_t size;        // bytes of code
