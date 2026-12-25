@@ -9,6 +9,7 @@
 // through the generated code; all registers and the touched memory (EBOOT data, stack,
 // scratch) must end up identical. Cases where either side faults (bad address, trap) or
 // runs too long are set aside, not compared.
+#include <csetjmp>
 #include <algorithm>
 #include <cfenv>
 #include <cstdio>
@@ -46,7 +47,7 @@ struct Region {
     uint32_t addr, size;
 };
 
-void* g_jmp[5];
+jmp_buf g_jmp;  // a null frame: longjmp restores the registers without unwinding the generated code
 volatile int g_armed = 0;
 const char* g_why = "";
 
@@ -54,14 +55,14 @@ LONG CALLBACK on_exception(EXCEPTION_POINTERS* e) {
     if (g_armed && e->ExceptionRecord->ExceptionCode == EXCEPTION_ACCESS_VIOLATION) {
         g_armed = 0;
         g_why = "acesso inválido";
-        __builtin_longjmp(g_jmp, 1);
+        longjmp(g_jmp, 1);
     }
     return EXCEPTION_CONTINUE_SEARCH;
 }
 void on_fault(PPUContext&, GuestMemory&, const char* what) {
     g_armed = 0;
     g_why = what;
-    __builtin_longjmp(g_jmp, 1);
+    longjmp(g_jmp, 1);
 }
 void on_syscall(PPUContext& c, GuestMemory&) { c.gpr[3] = 0; }
 int g_lr_mismatch = 0;
@@ -80,7 +81,7 @@ uint64_t fixed_timebase() { return 0x123456789ull; }
 // Runs f with faults turned into a false return.
 template <class F>
 __attribute__((noinline)) bool guarded(F&& f) {
-    if (__builtin_setjmp(g_jmp)) {
+    if (_setjmp(g_jmp, nullptr)) {
         std::fesetround(FE_TONEAREST);
         return false;
     }
@@ -153,11 +154,13 @@ int main(int argc, char** argv) {
     int cases = 8, examples = 3;
     uint64_t seed = 1;
     std::vector<uint32_t> only;
+    size_t shard = 0, shards = 1;  // --shard K,N: every Nth function from K
     for (int i = 1; i + 1 < argc; i += 2) {
         if (!std::strcmp(argv[i], "--eboot")) eboot = argv[i + 1];
         else if (!std::strcmp(argv[i], "--cases")) cases = std::atoi(argv[i + 1]);
         else if (!std::strcmp(argv[i], "--seed")) seed = std::strtoull(argv[i + 1], nullptr, 0);
         else if (!std::strcmp(argv[i], "--examples")) examples = std::atoi(argv[i + 1]);
+        else if (!std::strcmp(argv[i], "--shard")) std::sscanf(argv[i + 1], "%zu,%zu", &shard, &shards);
         else if (!std::strcmp(argv[i], "--only")) only.push_back(uint32_t(std::strtoul(argv[i + 1], nullptr, 0)));
     }
     if (eboot.empty()) {
@@ -199,7 +202,7 @@ int main(int argc, char** argv) {
     std::map<std::string, size_t> aside_reasons;
     std::vector<std::string> failures;
     std::map<uint32_t, int> failing_functions;
-    for (size_t fi = 0; fi < nfn; ++fi) {
+    for (size_t fi = shard; fi < nfn; fi += shards) {
         if (!only.empty() && std::find(only.begin(), only.end(), table[fi].addr) == only.end()) continue;
         for (int k = 0; k < cases; ++k) {
             PPUContext s;
