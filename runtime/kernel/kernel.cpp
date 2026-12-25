@@ -430,6 +430,7 @@ std::map<std::string, uint32_t> g_host_threads;  // name_host_thread (under g_pr
 }  // namespace
 
 void name_host_thread(const std::string& name) {
+    SetThreadDescription(GetCurrentThread(), std::wstring(name.begin(), name.end()).c_str());
     std::lock_guard<std::mutex> g(g_prof_lock);
     g_host_threads[name] = GetCurrentThreadId();
 }
