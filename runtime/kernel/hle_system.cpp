@@ -6,6 +6,7 @@
 #include <mutex>
 #include <set>
 
+#include "kernel/dev_tools.h"
 #include "core/log.h"
 #include "kernel/hle.h"
 #include "kernel/kernel.h"
@@ -48,7 +49,10 @@ void cellSysutilUnregisterCallback(PPUContext& c, GuestMemory&) {
     c.gpr[3] = CELL_OK;
 }
 // No system events yet (XMB, exit request...): nothing to deliver.
-void cellSysutilCheckCallback(PPUContext& c, GuestMemory&) { c.gpr[3] = CELL_OK; }
+void cellSysutilCheckCallback(PPUContext& c, GuestMemory& m) {
+    dev_tick(c, m);
+    c.gpr[3] = CELL_OK;
+}
 
 void cellSysutilGetSystemParamInt(PPUContext& c, GuestMemory& m) {
     int32_t v;

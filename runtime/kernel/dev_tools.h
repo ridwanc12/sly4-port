@@ -1,0 +1,19 @@
+#pragma once
+// Developer tools that drive the game through its own functions: jump to a job and log the
+// job and goal states. Addresses are those of the USA disc (BCUS98247 1.02).
+#include <string>
+
+#include "cpu/ppu_context.h"
+#include "memory/guest_memory.h"
+
+namespace sly4 {
+
+// "JOB@SECONDS" starts a job by name or index, ":GOAL@SECONDS" goes to a goal (number or h_hash of its name) of the job that runs.
+// Several items are separated by commas, in order of time.
+bool dev_warp(const std::string& spec);
+void dev_goal_log(bool on);  // logs every job, goal and level change
+
+// Called by the game's main thread once per frame (cellSysutilCheckCallback).
+void dev_tick(PPUContext& c, GuestMemory& m);
+
+}  // namespace sly4

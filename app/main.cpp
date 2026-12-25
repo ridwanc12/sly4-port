@@ -61,6 +61,7 @@
 #include "cpu/spu_blocks.h"
 #include "gpu/rsx_vk.h"
 #include "gpu/vulkan_context.h"
+#include "kernel/dev_tools.h"
 #include "kernel/hle.h"
 #include "kernel/kernel.h"
 #include "kernel/spu_thread.h"
@@ -151,6 +152,11 @@ bool parse_args(int argc, char** argv, Args& out) {
             ok = value(out.watch_write);
         } else if (std::strcmp(argv[i], "--watch-line") == 0) {
             ok = value(out.watch_line);
+        } else if (std::strcmp(argv[i], "--warp") == 0) {
+            std::string spec;
+            ok = value(spec) && sly4::dev_warp(spec);
+        } else if (std::strcmp(argv[i], "--goal-log") == 0) {
+            sly4::dev_goal_log(true);
         } else if (std::strcmp(argv[i], "--no-window") == 0) {
             out.window = false;
         } else if (std::strcmp(argv[i], "--no-run") == 0) {

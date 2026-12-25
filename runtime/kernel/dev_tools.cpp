@@ -1,0 +1,180 @@
+#include "kernel/dev_tools.h"
+
+#include "core/log.h"
+#include "kernel/kernel.h"
+
+#include <algorithm>
+#include <bit>
+#include <chrono>
+#include <cstdlib>
+#include <cstring>
+#include <deque>
+#include <map>
+
+namespace sly4 {
+namespace {
+
+constexpr GuestAddr kEpisodeManager = 0xF64C20;  // pointer
+constexpr GuestAddr kGame = 0xF65CA0;            // pointer
+constexpr GuestAddr kFrameTime = 0x11DE098;       // float, seconds: the step of the current frame
+constexpr GuestAddr kStartJob = 0x2E0930;        // (manager, job, goal, hub, hideout, 0, 0, 0, 1)
+constexpr GuestAddr kTeleportToGoal = 0x2E0498;  // (manager, goal, 1, 0)
+constexpr GuestAddr kToc = 0xF50800;
+constexpr uint32_t kJobSize = 536;
+constexpr uint32_t kGoalName = 0xA00;  // hash of the goal's name
+
+struct Warp {
+    std::string job;
+    int goal = -1;       // by number
+    uint32_t hash = 0;   // or by the hash of its name
+    double at = -1;
+};
+std::deque<Warp> g_warps;  // in order of time
+bool g_log = false;
+bool g_listed = false;
+int g_job_running = -1;
+uint32_t g_level = 0;
+std::map<uint32_t, uint8_t> g_goal_states;
+
+double now() {
+    static const auto t0 = std::chrono::steady_clock::now();
+    return std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+}
+
+uint32_t rd(GuestMemory& m, uint32_t at) { return m.is_committed(at, 4) ? m.read<uint32_t>(at) : 0; }
+
+std::string text(GuestMemory& m, uint32_t at, uint32_t max = 64) {
+    std::string s;
+    while (at && s.size() < max && m.is_committed(at, 1)) {
+        const char ch = char(m.read<uint8_t>(at++));
+        if (ch < 32 || ch > 126) break;
+        s += ch;
+    }
+    return s;
+}
+
+// The game calls this function only directly, so it has no descriptor: one is made in the
+// free stack below the frame call_guest uses.
+uint32_t call(PPUContext& c, GuestMemory& m, GuestAddr fn, std::initializer_list<uint64_t> args) {
+    const PPUContext saved = c;
+    const uint32_t opd = uint32_t(c.gpr[1]) - 0x140;
+    m.write<uint32_t>(opd, fn);
+    m.write<uint32_t>(opd + 4, kToc);
+    c.gpr[1] = (c.gpr[1] - 0x300) & ~uint64_t(0xF);
+    m.write<uint64_t>(uint32_t(c.gpr[1]), saved.gpr[1]);
+    int r = 3;
+    size_t i = 0;
+    for (uint64_t v : args) {
+        if (i++ < 8) c.gpr[r++] = v;
+        else m.write<uint64_t>(uint32_t(((c.gpr[1] - 0x200) & ~uint64_t(0xF))) + 0x70, v);  // the ninth argument
+    }
+    call_guest(c, m, opd);
+    const uint32_t result = uint32_t(c.gpr[3]);
+    c = saved;
+    return result;
+}
+
+int find_job(GuestMemory& m, uint32_t jobs, uint32_t count, const std::string& want) {
+    char* end = nullptr;
+    const long n = std::strtol(want.c_str(), &end, 10);
+    if (end && !*end) return n >= 0 && uint32_t(n) < count ? int(n) : -1;
+    for (uint32_t i = 0; i < count; ++i)
+        if (_stricmp(text(m, jobs + i * kJobSize).c_str(), want.c_str()) == 0) return int(i);
+    return -1;
+}
+
+}  // namespace
+
+bool dev_warp(const std::string& spec) {
+    for (size_t first = 0; first <= spec.size();) {
+        const size_t end = std::min(spec.find(',', first), spec.size());
+        const std::string item = spec.substr(first, end - first);
+        const size_t at = item.find('@'), colon = item.find(':');
+        if (at == std::string::npos) return false;
+        Warp w;
+        w.job = item.substr(0, std::min(at, colon));
+        if (colon < at && item.compare(colon + 1, 2, "h_") == 0) w.hash = uint32_t(std::strtoul(item.c_str() + colon + 3, nullptr, 16));
+        else if (colon < at) w.goal = std::atoi(item.c_str() + colon + 1);
+        w.at = std::strtod(item.c_str() + at + 1, nullptr);
+        if (w.at < 0 || (!g_warps.empty() && w.at < g_warps.back().at)) return false;
+        g_warps.push_back(w);
+        first = end + 1;
+    }
+    return !g_warps.empty();
+}
+
+void dev_goal_log(bool on) { g_log = on; }
+
+void dev_tick(PPUContext& c, GuestMemory& m) {
+    if (!g_log && g_warps.empty()) return;
+    const double t = now();
+    static double fps_from = t, worst = 0, last = t, game_time = 0;
+    static int frames = 0;
+    ++frames;
+    worst = std::max(worst, t - last);
+    last = t;
+    game_time += std::bit_cast<float>(rd(m, kFrameTime));
+    if (g_log && t - fps_from >= 5) {
+        SLY4_INFO("dev: %.1f s %.1f fps, slowest frame %.0f ms, game clock %.3f x real time", t, frames / (t - fps_from),
+                  worst * 1000, game_time / (t - fps_from));
+        game_time = 0;
+        fps_from = t;
+        frames = 0;
+        worst = 0;
+    }
+    const uint32_t mgr = rd(m, kEpisodeManager), game = rd(m, kGame);
+    if (!mgr || !game) return;
+    const uint32_t jobs = rd(m, mgr + 28), count = rd(m, mgr + 32);
+    if (!jobs || !count || count > 500) return;
+    if (g_log && !g_listed) {
+        g_listed = true;
+        for (uint32_t i = 0; i < count; ++i)
+            SLY4_INFO("dev: job %u = %s", i, text(m, jobs + i * kJobSize).c_str());
+    }
+    const uint32_t cur = rd(m, mgr + 0x28);
+    const int job = cur >= jobs && cur < jobs + count * kJobSize ? int((cur - jobs) / kJobSize) : -1;
+    if (job != g_job_running) {
+        g_job_running = job;
+        g_goal_states.clear();
+        SLY4_INFO("dev: %.1f s job %d %s", t, job, job >= 0 ? text(m, cur).c_str() : "-");
+    }
+    if (const uint32_t level = rd(m, game + 0x128114); g_log && level != g_level) {
+        g_level = level;
+        SLY4_INFO("dev: %.1f s level h_%08x", t, level);
+    }
+    const uint32_t list = rd(m, game + 0x10C0);
+    const uint32_t n = m.is_committed(game + 0x10C8, 2) ? m.read<uint16_t>(game + 0x10C8) : 0;
+    for (uint32_t i = 0; list && i < n && n <= 400; ++i) {
+        const uint32_t goal = rd(m, list + i * 4);
+        if (!goal || !m.is_committed(goal, 32)) continue;
+        const uint8_t state = m.read<uint8_t>(goal + 18);
+        auto [it, fresh] = g_goal_states.emplace(i, state);
+        if (!fresh && it->second == state) continue;
+        // 1 is the state of a goal that has not started: only the count is logged for it.
+        if (g_log && (!fresh || state > 1))
+            SLY4_INFO("dev: %.1f s goal %u/%u h_%08x state %u", t, i, n, rd(m, goal + kGoalName), state);
+        it->second = state;
+    }
+    if (g_warps.empty() || t < g_warps.front().at) return;
+    const Warp w = g_warps.front();
+    g_warps.pop_front();
+    if (w.job.empty()) {  // ":GOAL" acts on the job that runs
+        uint32_t goal = 0;
+        for (uint32_t i = 0; list && i < n && n <= 400; ++i) {
+            const uint32_t g = rd(m, list + i * 4);
+            if (w.hash ? rd(m, g + kGoalName) == w.hash : int(i) == w.goal) goal = g;
+        }
+        const uint32_t ok = goal ? call(c, m, kTeleportToGoal, {mgr, goal, 1, 0}) : 0;
+        SLY4_INFO("dev: %.1f s teleport to goal %d h_%08x of %u: %s %u", t, w.goal, w.hash, n, goal ? "called" : "not found", ok);
+        return;
+    }
+    const int i = find_job(m, jobs, count, w.job);
+    if (i < 0) {
+        SLY4_ERROR("dev: no such job: %s", w.job.c_str());
+        return;
+    }
+    const uint32_t ok = call(c, m, kStartJob, {mgr, jobs + uint32_t(i) * kJobSize, 0, 0, 0, 0, 0, 0, 1});
+    SLY4_INFO("dev: %.1f s start job %d %s -> %u", t, i, text(m, jobs + uint32_t(i) * kJobSize).c_str(), ok);
+}
+
+}  // namespace sly4
