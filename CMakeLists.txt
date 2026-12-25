@@ -6,6 +6,13 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
+# Clang has no -fsignaling-nans; strict exceptions also keep x * 1.0 a multiply.
+if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+    set(SLY4_SNAN_FLAG -ffp-exception-behavior=strict)
+else()
+    set(SLY4_SNAN_FLAG -fsignaling-nans)
+endif()
+
 if(NOT WIN32)
     message(FATAL_ERROR "sly4 targets Windows; build with docker/build.ps1 (MinGW-w64 toolchain)")
 endif()
@@ -16,7 +23,7 @@ find_path(VULKAN_HEADERS_DIR vulkan/vulkan.h REQUIRED)
 
 # Vulkan structs are written as `VkFoo info{VK_STRUCTURE_TYPE_FOO}`: the remaining
 # members are value-initialised on purpose, so the missing-initializer warning is noise.
-add_compile_options(-Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers)
+add_compile_options(-Wall -Wextra -Wno-mismatched-tags -Wno-unused-parameter -Wno-missing-field-initializers)
 # Guest registers are unions read and written through references to different members
 # (SpuReg::u32() and f32() on the same quadword). With strict aliasing GCC may assume they
 # do not overlap: once the SPU semantics were inlined into the blocks, an fnms read a
@@ -76,12 +83,12 @@ if(EXISTS "${SLY4_SPU_GEN_DIR}/sources.cmake")
     include("${SLY4_SPU_GEN_DIR}/sources.cmake")
     add_library(sly4_gen_spu STATIC ${SLY4_GEN_SOURCES})
     target_link_libraries(sly4_gen_spu PUBLIC sly4_cpu)
-    # -fsignaling-nans: without it GCC turns x * 1.0 into x when the 1.0 is a constant of
+    # SLY4_SNAN_FLAG: without it GCC turns x * 1.0 into x when the 1.0 is a constant of
     # the block (ilhu), and the multiply that zeroes a denormal operand (DAZ) disappears.
-    target_compile_options(sly4_gen_spu PRIVATE -O2 -frounding-math -fno-fast-math -ffp-contract=off -fsignaling-nans -mfma)
+    target_compile_options(sly4_gen_spu PRIVATE -O2 -frounding-math -fno-fast-math -ffp-contract=off ${SLY4_SNAN_FLAG} -mfma)
     # With the semantics forced inline each file needs a few GiB to compile: at most 4 at
     # a time (Ninja pool), or the compiler runs out of the container's memory.
-    set_property(GLOBAL APPEND PROPERTY JOB_POOLS sly4_spu_gen=4)
+    set_property(GLOBAL APPEND PROPERTY JOB_POOLS sly4_spu_gen=10)
     set_property(TARGET sly4_gen_spu PROPERTY JOB_POOL_COMPILE sly4_spu_gen)
     set(_spu_decl "void register_spu_blocks();\n")
     set(_spu_call "    register_spu_blocks();\n")

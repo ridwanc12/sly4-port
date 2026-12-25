@@ -9,6 +9,7 @@
 // Until this existed the calls returned CELL_OK without calling anyone, and the game took
 // the untouched settings buffer as its saved settings: no language selection on the first
 // run, and the music and sound volumes at zero.
+#include <sys/stat.h>
 #include <algorithm>
 #include <chrono>
 #include <cstring>
@@ -209,11 +210,8 @@ bool write_file(const fsys::path& p, const std::string& b) {
     return bool(f);
 }
 int64_t unix_time(const fsys::path& p) {
-    std::error_code ec;
-    const auto t = fsys::last_write_time(p, ec);
-    if (ec) return 0;
-    const auto sys = std::chrono::clock_cast<std::chrono::system_clock>(t);
-    return std::chrono::duration_cast<std::chrono::seconds>(sys.time_since_epoch()).count();
+    struct _stat64 st;
+    return _wstat64(p.c_str(), &st) == 0 ? int64_t(st.st_mtime) : 0;
 }
 // System files, left out of the file list the game sees.
 bool system_file(const std::string& name) { return name == "PARAM.SFO" || name == "PARAM.PFD"; }

@@ -124,7 +124,7 @@ int cmd(int argc, char** argv) {
 
     size_t equal = 0, different = 0, failed = 0;
     uint64_t instructions = 0;
-    std::vector<uint64_t> coverage(size_t(spu::Op::count));
+    std::vector<uint64_t> coverage(static_cast<size_t>(spu::Op::count));
     const auto t0 = std::chrono::steady_clock::now();
     std::vector<uint8_t> raw, native(0x10000);
     for (const Block& b : blocks) {
