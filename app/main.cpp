@@ -43,6 +43,10 @@
 //   sly4.exe --frames 300            presents 300 frames and exits (exit code 0 = ok)
 //   sly4.exe --validation            enables VK_LAYER_KHRONOS_validation when installed
 //   sly4.exe --no-vsync              MAILBOX/IMMEDIATE present mode when available
+#ifdef _WIN32
+#undef _WIN32_WINNT
+#define _WIN32_WINNT 0x0A00  // SetProcessInformation
+#endif
 #include <array>
 #include <atomic>
 #include <chrono>
@@ -532,9 +536,22 @@ bool start_game(const Args& args, sly4::GuestMemory& mem, const sly4::LoadedImag
 
 }  // namespace
 
+#ifdef _WIN32
+// All game threads work on each frame, so a browser that takes the cores for 4 ms makes it late.
+void ask_for_the_processor() {
+    SetPriorityClass(GetCurrentProcess(), ABOVE_NORMAL_PRIORITY_CLASS);
+    // Windows 11 slows down and gives coarse timers to a program whose window is covered.
+    PROCESS_POWER_THROTTLING_STATE p{};
+    p.Version = PROCESS_POWER_THROTTLING_CURRENT_VERSION;
+    p.ControlMask = PROCESS_POWER_THROTTLING_EXECUTION_SPEED | PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION;
+    SetProcessInformation(GetCurrentProcess(), ProcessPowerThrottling, &p, sizeof(p));
+}
+#endif
+
 int main(int argc, char** argv) {
 #ifdef _WIN32
     SetConsoleOutputCP(CP_UTF8);  // log messages are UTF-8 (Portuguese accents)
+    ask_for_the_processor();
 #endif
     Args args;
     if (!parse_args(argc, argv, args)) return 2;
