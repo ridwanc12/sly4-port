@@ -20,6 +20,7 @@
 //   L path list word                    a script list: next script and done bit
 //   Q count                             cutscenes in the queue
 //   T seconds                           game time, with each frame that has other lines
+//   W path                              a jump of --warp to that goal
 //   J job level                         another job or level
 namespace sly4 {
 namespace {
@@ -131,6 +132,10 @@ void look(GuestMemory& m, uint32_t goal, const std::string& path, std::set<uint3
 }  // namespace
 
 void goal_trace(const std::string& file) { g_path = file; }
+
+void goal_trace_jump(uint32_t goal) {
+    if (const auto it = g_goals.find(goal); g_file && it != g_goals.end()) std::fprintf(line('W'), "%s\n", it->second.path.c_str());
+}
 
 void goal_trace_tick(PPUContext&, GuestMemory& m) {
     if (g_path.empty()) return;

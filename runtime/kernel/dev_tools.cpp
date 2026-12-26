@@ -1,3 +1,4 @@
+#include "kernel/goal_trace.h"
 #include "kernel/dev_tools.h"
 
 #include "core/log.h"
@@ -390,6 +391,7 @@ void dev_tick(PPUContext& c, GuestMemory& m) {
             const uint32_t g = rd(m, list + i * 4);
             if (w.hash ? rd(m, g + kGoalName) == w.hash : int(i) == w.goal) goal = g;
         }
+        goal_trace_jump(goal);
         const uint32_t ok = goal ? call(c, m, kTeleportToGoal, {mgr, goal, 1, 0}) : 0;
         SLY4_INFO("dev: %.1f s teleport to goal %d h_%08x of %u: %s %u", t, w.goal, w.hash, n, goal ? "called" : "not found", ok);
         return;
