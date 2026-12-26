@@ -8,6 +8,7 @@
 
 #include "core/log.h"
 #include "core/timeline.h"
+#include "cpu/guest_atomic.h"
 #include "kernel/guest_alloc.h"
 #include "kernel/kernel.h"
 #include "loader/elf_loader.h"
@@ -115,6 +116,16 @@ void HleTable::add(const HleModule& module) {
     for (const HleFunction& f : module.functions) known_.push_back({module.name, f.name, f.fn});
 }
 
+// cellSpursReadyCountStore(spurs, workload, value) of the firmware sets the count with a plain
+// store, which on the Cell wakes the SPUs that reserved the line. Here a plain store is seen
+// only when they look again after 1 ms, so it is announced.
+static GuestAddr g_ready_count_store = 0;
+static void ready_count_store(PPUContext& c, GuestMemory& m) {
+    const GuestAddr spurs = uint32_t(c.gpr[3]);
+    call_guest(c, m, g_ready_count_store);
+    if (spurs) guest_range_stored(spurs, 128);
+}
+
 bool HleTable::bind(GuestMemory& mem, GuestAllocator& alloc, const LoadedImage& img, const NidNames& names) {
     return bind(mem, alloc, std::vector<const LoadedImage*>{&img}, names);
 }
@@ -144,6 +155,7 @@ bool HleTable::bind(GuestMemory& mem, GuestAllocator& alloc, const std::vector<c
     callback_desc_ = (thunk_base_ + thunks * 4 + 7) & ~7u;
     callbacks_.reserve(kCallbacks);  // never reallocated: call() reads it without the lock
 
+    std::vector<GuestAddr> ready_count_slots;
     size_t implemented = 0;
     for (const LoadedImage* img : images)
     for (const ImportedModule& mod : img->imports) {
@@ -154,6 +166,10 @@ bool HleTable::bind(GuestMemory& mem, GuestAllocator& alloc, const std::vector<c
                 char buf[24];
                 std::snprintf(buf, sizeof(buf), "nid_%08X", f.nid);
                 lle_names_[mem.read<uint32_t>(it->second)].name = mod.name + "." + (n ? *n : std::string(buf));
+                if (n && *n == "cellSpursReadyCountStore") {
+                    g_ready_count_store = it->second;
+                    ready_count_slots.push_back(f.slot);
+                }
                 ++lle;
                 continue;
             }
@@ -179,6 +195,8 @@ bool HleTable::bind(GuestMemory& mem, GuestAllocator& alloc, const std::vector<c
             mem.write<uint32_t>(f.slot, desc);
         }
     }
+    for (const GuestAddr slot : ready_count_slots)
+        mem.write<uint32_t>(slot, callback(mem, "cellSpursReadyCountStore", ready_count_store));
     SLY4_INFO("importações: %zu para módulos do firmware (LLE), %zu HLE (%zu com implementação nativa); descritores em 0x%08X",
               lle, imports_.size(), implemented, desc_base);
     return true;

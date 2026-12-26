@@ -49,6 +49,9 @@ public:
     std::array<std::weak_ptr<EventQueue>, 64> ports;  // SPU port -> event queue (send_event)
     std::vector<std::pair<uint32_t, std::weak_ptr<EventQueue>>> bound;  // spuq -> queue (receive_event)
 
+    std::atomic<uint32_t> raised{0};    // events of in_mbox and snr, readable without m
+    std::atomic<bool> waiting{false};  // in a channel read that blocks
+
     std::atomic<bool> running{false}, stop_requested{false};
     std::atomic<uint64_t> executed{0};  // SPU instructions run (for the summary)
     std::atomic<uint64_t> waited_ns{0};  // time blocked in channel reads (for the summary)
@@ -63,6 +66,8 @@ public:
 
     void push_in_mbox(uint32_t v);
     void write_snr(int n, uint32_t v);
+    void mark_raised();       // with m held, after a change of in_mbox or snr_valid
+    void reservation_lost();  // called by the thread that wrote the reserved line
 
     // Host thread body: runs until the thread or its group stops.
     void run();

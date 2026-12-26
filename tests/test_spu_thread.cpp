@@ -125,7 +125,15 @@ TEST(spu_block_cache_follows_local_store_writes) {
     c.pc = 0x3F000;
     CHECK(spu_find_block(c) == test_block_fn);
     CHECK(spu_find_block(c) == test_block_fn);  // from the cache
-    SpuReg r{};  // an SPU store over the code: the block no longer matches
+    SpuReg r{};
+    const uint32_t epoch = c.ls_epoch[0x3F];  // a store next to the code changes nothing
+    c.write_quad(0x3F080, r);
+    c.ls_written(0x3F100, 0x200);
+    CHECK_EQ(c.ls_epoch[0x3F], epoch);
+    c.ls_written(0x3EFF0, 0x20);  // a transfer that ends in the first line of the code
+    CHECK(c.ls_epoch[0x3F] != epoch);
+    CHECK(spu_find_block(c) == test_block_fn);
+    // An SPU store over the code: the block no longer matches.
     c.write_quad(0x3F000, r);
     CHECK(spu_find_block(c) == nullptr);
     std::memcpy(ls->data + 0x3F000, code, 8);  // back, as a DMA get would put it

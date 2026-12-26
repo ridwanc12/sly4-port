@@ -7,6 +7,8 @@
 #include <cstring>
 #include <thread>
 
+#include <emmintrin.h>
+
 #include "core/host_sleep.h"
 #include "core/log.h"
 #include "core/timeline.h"
@@ -23,38 +25,45 @@ constexpr uint64_t kSpuThreadEventUserKey = 0xFFFFFFFF53505501ull;   // SYS_SPU_
 constexpr uint64_t kSpuGroupEventRunKey = 0xFFFFFFFF53505500ull;     // SYS_SPU_THREAD_GROUP_EVENT_RUN_KEY
 constexpr uint32_t kJoinGroupExit = 1, kJoinAllThreadsExit = 2;
 
-// Bumped on every atomic write to a lock line (guest_line_written): SPUs waiting for a lost
-// reservation look again.
-std::atomic<uint32_t> g_line_epoch{0};
 constexpr size_t kMaxSpuThreads = 64;
 std::atomic<SpuThread*> g_waiters[kMaxSpuThreads];
 std::atomic<size_t> g_waiter_count{0};
 
-// Every reservation on the line is lost (as on the Cell, where any write kills it, even
-// one that leaves the same bytes), and every SPU waiting for an event looks again.
-void wake_spus(GuestAddr line) {
-    g_line_epoch.fetch_add(1);
-    const size_t n = g_waiter_count.load();
-    for (size_t i = 0; i < n; ++i)
-        if (SpuThread* t = g_waiters[i].load()) {
-            if (t->ctx.reserved && t->ctx.reserve_ea == line) __atomic_store_n(&t->ctx.llr_lost, 1u, __ATOMIC_RELEASE);
-            t->cv.notify_all();
-        }
-}
-
-// A plain DMA store over reserved lines: those reservations are lost too (the putllc that
-// follows fails, as on the Cell), without waking anyone (DMA stores are many; a waiter
-// finds the change by comparing the line).
+// Every reservation on the lines is lost (as on the Cell, where any write kills it, even one
+// that leaves the same bytes: a putllc that follows fails), and the SPUs that wait for that
+// event wake up.
 void reservations_stored(GuestAddr ea, uint32_t size) {
     const GuestAddr first = ea & ~127u;
     const size_t n = g_waiter_count.load();
     for (size_t i = 0; i < n; ++i)
         if (SpuThread* t = g_waiters[i].load())
-            if (t->ctx.reserved && t->ctx.reserve_ea >= first && t->ctx.reserve_ea < ea + size)
-                __atomic_store_n(&t->ctx.llr_lost, 1u, __ATOMIC_RELEASE);
+            if (t->ctx.reserved && t->ctx.reserve_ea >= first && t->ctx.reserve_ea < ea + size) t->reservation_lost();
+}
+void line_written(GuestAddr line) { reservations_stored(line, 128); }
+
+bool same_line(const uint8_t* a, const uint8_t* b) {
+    __m128i diff = _mm_setzero_si128();
+    for (int i = 0; i < 128; i += 16)
+        diff = _mm_or_si128(diff, _mm_xor_si128(_mm_loadu_si128(reinterpret_cast<const __m128i*>(a + i)),
+                                                _mm_loadu_si128(reinterpret_cast<const __m128i*>(b + i))));
+    return _mm_movemask_epi8(_mm_cmpeq_epi8(diff, _mm_setzero_si128())) == 0xFFFF;
 }
 
 }  // namespace
+
+// The SPU sets `waiting` before it looks at llr_lost and this looks at them in the other
+// order, so one of the two sees the other; m makes sure that the SPU is already asleep.
+void SpuThread::reservation_lost() {
+    __atomic_store_n(&ctx.llr_lost, 1u, __ATOMIC_SEQ_CST);
+    if (!waiting.load()) return;
+    { std::lock_guard<std::mutex> lk(m); }
+    cv.notify_all();
+}
+
+void SpuThread::mark_raised() {
+    raised = (in_mbox.empty() ? 0 : spu_event::InMbox) | (snr_valid[0] ? spu_event::Sn1 : 0) |
+             (snr_valid[1] ? spu_event::Sn2 : 0);
+}
 
 // ---------------------------------------------------------------- PPU -> SPU
 void SpuThread::push_in_mbox(uint32_t v) {
@@ -62,6 +71,7 @@ void SpuThread::push_in_mbox(uint32_t v) {
         std::lock_guard<std::mutex> lk(m);
         if (in_mbox.size() >= 4) in_mbox.pop_front();
         in_mbox.push_back(v);
+        mark_raised();
     }
     cv.notify_all();
 }
@@ -71,6 +81,7 @@ void SpuThread::write_snr(int n, uint32_t v) {
         std::lock_guard<std::mutex> lk(m);
         snr[n] = snr_or[n] && snr_valid[n] ? snr[n] | v : v;
         snr_valid[n] = true;
+        mark_raised();
     }
     cv.notify_all();
 }
@@ -83,17 +94,15 @@ bool SpuThread::pop_out_mbox(uint32_t& v) {
     return true;
 }
 
-// Event conditions (with m held): inbound mailbox, signals, and a lost lock-line
+// Event conditions (on the SPU's own thread): inbound mailbox, signals, and a lost lock-line
 // reservation (another writer changed the 128 bytes a getllar reserved; SPURS kernels
 // sleep on this), which is found by comparing the line.
 uint32_t SpuThread::pending_events() {
-    uint32_t ev = 0;
-    if (!in_mbox.empty()) ev |= spu_event::InMbox;
-    if (snr_valid[0]) ev |= spu_event::Sn1;
-    if (snr_valid[1]) ev |= spu_event::Sn2;
-    if (ctx.reserved && (__atomic_exchange_n(&ctx.llr_lost, 0u, __ATOMIC_ACQ_REL) ||
-                         std::memcmp(ctx.mem->host(ctx.reserve_ea), ctx.reserve_data, 128) != 0)) {
+    uint32_t ev = raised.load(std::memory_order_acquire);
+    if (ctx.reserved && (__atomic_load_n(&ctx.llr_lost, __ATOMIC_SEQ_CST) ||
+                         !same_line(ctx.mem->host(ctx.reserve_ea), ctx.reserve_data))) {
         ctx.reserved = false;
+        __atomic_store_n(&ctx.llr_lost, 0u, __ATOMIC_RELEASE);
         ev |= spu_event::LlrLost;
     }
     return ev;
@@ -111,6 +120,11 @@ std::atomic<uint64_t> g_waits_woken{0}, g_waits_late{0}, g_late_events[3]{};  //
 
 SpuChannelResult SpuThread::read(SPUContext& c, uint32_t ch, uint32_t& value) {
     std::unique_lock<std::mutex> lk(m);
+    struct Waiting {
+        std::atomic<bool>& flag;
+        explicit Waiting(std::atomic<bool>& f) : flag(f) { flag = true; }
+        ~Waiting() { flag = false; }
+    } waiting_now(waiting);
     bool waited = false, late = false;
     auto found = [&](uint32_t ev) {
         if (!waited) return;
@@ -127,7 +141,6 @@ SpuChannelResult SpuThread::read(SPUContext& c, uint32_t ch, uint32_t& value) {
     };
     // Gives up after ~10 ms with Wait: the rdch is retried, and the run loop sees stops.
     for (int tries = 0; tries < 10; ++tries) {
-        const uint32_t seen = g_line_epoch.load();
         if (stop_requested) return SpuChannelResult::Wait;
         switch (ch) {
             case spu_ch::RdInMbox:
@@ -135,6 +148,7 @@ SpuChannelResult SpuThread::read(SPUContext& c, uint32_t ch, uint32_t& value) {
                     found(spu_event::InMbox);
                     value = in_mbox.front();
                     in_mbox.pop_front();
+                    mark_raised();
                     return SpuChannelResult::Ok;
                 }
                 break;
@@ -146,6 +160,7 @@ SpuChannelResult SpuThread::read(SPUContext& c, uint32_t ch, uint32_t& value) {
                     value = snr[n];
                     snr[n] = 0;
                     snr_valid[n] = false;
+                    mark_raised();
                     return SpuChannelResult::Ok;
                 }
                 break;
@@ -163,9 +178,6 @@ SpuChannelResult SpuThread::read(SPUContext& c, uint32_t ch, uint32_t& value) {
                 SLY4_WARN("SPU %08X: leitura do canal %u sem implementação (pc 0x%05X)", id, ch, c.pc);
                 return SpuChannelResult::Invalid;
         }
-        // Atomic writes to any line wake the SPUs (wake_spus); a line written while we looked
-        // is looked at again at once.
-        if (g_line_epoch.load() != seen) continue;
         if (!waited) timeline::event(timeline::Kind::SpuWait, c.pc, ch);
         waited = true;
         if (g_spu_timeline && !idle_since) idle_since = steady_ms_now();
@@ -211,10 +223,7 @@ SpuChannelResult SpuThread::write(SPUContext& c, uint32_t ch, uint32_t value) {
     }
 }
 
-uint32_t SpuThread::events(SPUContext&) {
-    std::lock_guard<std::mutex> lk(m);
-    return pending_events();
-}
+uint32_t SpuThread::events(SPUContext&) { return pending_events(); }
 
 uint32_t SpuThread::count(SPUContext& c, uint32_t ch) {
     std::lock_guard<std::mutex> lk(m);
@@ -264,6 +273,7 @@ bool SpuThread::handle_stop(uint32_t code) {
             {
                 std::lock_guard<std::mutex> lk(m);
                 in_mbox.clear();
+                mark_raised();
             }
             if (!q) {
                 push_in_mbox(CELL_EINVAL);
@@ -285,6 +295,7 @@ bool SpuThread::handle_stop(uint32_t code) {
             {
                 std::lock_guard<std::mutex> lk(m);
                 in_mbox.assign({CELL_OK, uint32_t(e.data1), uint32_t(e.data2), uint32_t(e.data3)});
+                mark_raised();
             }
             cv.notify_all();
             return true;
@@ -383,7 +394,7 @@ void add_spu_thread(const std::shared_ptr<SpuThread>& t) {
         g_waiters[i] = t.get();
         g_waiter_count = i + 1;
     }
-    set_line_write_hook(wake_spus);
+    set_line_write_hook(line_written);
     set_range_store_hook(reservations_stored);
 }
 

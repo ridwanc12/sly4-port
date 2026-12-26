@@ -9,15 +9,12 @@
 // the cellSyncMutex its SPU tasks hammer; its owner field used to be lost).
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
-#include <mutex>
 
 #include "memory/guest_memory.h"
 
 namespace sly4 {
-
-// The lock of the 128-byte line holding `ea` (striped: several lines share one).
-std::mutex& guest_line_lock(GuestAddr ea);
 
 // Called after every atomic write to a line (PPU store-conditional, SPU putllc/putlluc):
 // wakes whoever waits for a lock-line reservation to be lost (SPU threads).

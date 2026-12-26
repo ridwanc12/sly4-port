@@ -94,10 +94,12 @@ struct SPUContext {
 
     // Compiled blocks run only when local store holds the code they came from. Checking that
     // with a memcmp on every entry cost ~10% of a busy SPU, so each 4 KiB page of local
-    // store has an epoch, bumped by every write to it (SPU stores, DMA gets, getllar, the
-    // kernel), and a block found to match is trusted until an epoch of its pages moves.
+    // store has an epoch, and a block found to match is trusted until an epoch of its pages
+    // moves. A page also knows which of its 128-byte lines hold code of such blocks, and only
+    // a write to one of those moves the epoch: SPURS keeps its data next to its code.
     static constexpr uint32_t kLsPages = kSpuLsSize / 4096;
     uint32_t ls_epoch[kLsPages] = {};
+    uint32_t ls_code[kLsPages] = {};
     struct CachedBlock {
         uint32_t pc = ~0u;
         uint32_t page0 = 0, page1 = 0, epoch0 = 0, epoch1 = 0;
@@ -106,17 +108,35 @@ struct SPUContext {
     static constexpr uint32_t kBlockCache = 4096;
     CachedBlock block_cache[kBlockCache];
 
-    void ls_written(uint32_t lsa, uint32_t size) {
-        if (!size) return;
-        const uint32_t first = (lsa & kSpuLsMask) >> 12, last = ((lsa + size - 1) & kSpuLsMask) >> 12;
-        for (uint32_t p = first;; p = (p + 1) % kLsPages) {
-            ++ls_epoch[p];
-            if (p == last) break;
+    // Calls f(page, mask of its 128-byte lines) for each page of a range.
+    template <class F>
+    static void ls_pages(uint32_t lsa, uint32_t size, F f) {
+        for (uint32_t a = lsa & kSpuLsMask; size;) {
+            const uint32_t in = a & 4095, n = size < 4096 - in ? size : 4096 - in;
+            f(a >> 12, (~0u << (in >> 7)) & (~0u >> (31 - ((in + n - 1) >> 7))));
+            a = (a + n) & kSpuLsMask;
+            size -= n;
         }
+    }
+    void ls_code_written(uint32_t page) {
+        ++ls_epoch[page];
+        ls_code[page] = 0;
+    }
+    void ls_has_code(uint32_t lsa, uint32_t size) {
+        ls_pages(lsa, size, [this](uint32_t page, uint32_t lines) { ls_code[page] |= lines; });
+    }
+    void ls_written(uint32_t lsa, uint32_t size) {
+        ls_pages(lsa, size, [this](uint32_t page, uint32_t lines) {
+            if (ls_code[page] & lines) ls_code_written(page);
+        });
+    }
+    // Written by another thread, which cannot trust ls_code.
+    void ls_written_outside(uint32_t lsa, uint32_t size) {
+        ls_pages(lsa, size, [this](uint32_t page, uint32_t) { ++ls_epoch[page]; });
     }
     // Local store changed by means that do not say where (tests, loaders): forget everything.
     void ls_rewritten() {
-        for (uint32_t& e : ls_epoch) ++e;
+        for (uint32_t p = 0; p < kLsPages; ++p) ls_code_written(p);
     }
 
     uint32_t ls_u32(uint32_t a) const { return load_be<uint32_t>(ls + (a & kSpuLsMask)); }
@@ -136,7 +156,8 @@ struct SPUContext {
 #endif
     }
     void write_quad(uint32_t a, const SpuReg& r) {
-        ++ls_epoch[(a & kSpuLsMask) >> 12];
+        const uint32_t page = (a & kSpuLsMask) >> 12;
+        if (ls_code[page] >> ((a >> 7) & 31) & 1) [[unlikely]] ls_code_written(page);
         uint8_t* p = ls + (a & kSpuLsMask & ~0xFu);
 #ifdef __SSSE3__
         const __m128i v = _mm_loadu_si128(reinterpret_cast<const __m128i*>(r.b));

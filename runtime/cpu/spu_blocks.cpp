@@ -90,13 +90,14 @@ SpuBlockFn spu_find_block(SPUContext& c) {
     const BlockTable& t = g_blocks;
     for (uint32_t i = t.head[c.pc / 4]; i; i = t.next[i - 1]) {
         const SpuBlockEntry& e = t.entries[i - 1];
-        if (c.pc + e.size <= kSpuLsSize && std::memcmp(c.ls + c.pc, e.code, e.size) == 0) {
-            b.pc = c.pc;
-            b.page0 = c.pc >> 12;
-            b.page1 = (c.pc + e.size - 1) >> 12;
-            b.epoch0 = c.ls_epoch[b.page0];
-            b.epoch1 = c.ls_epoch[b.page1];
-            b.fn = reinterpret_cast<void*>(e.fn);
+        if (c.pc + e.size > kSpuLsSize) continue;
+        // The epochs from before the compare: another thread may write local store meanwhile.
+        const uint32_t page0 = c.pc >> 12, page1 = (c.pc + e.size - 1) >> 12;
+        const uint32_t epoch0 = __atomic_load_n(&c.ls_epoch[page0], __ATOMIC_ACQUIRE);
+        const uint32_t epoch1 = __atomic_load_n(&c.ls_epoch[page1], __ATOMIC_ACQUIRE);
+        if (std::memcmp(c.ls + c.pc, e.code, e.size) == 0) {
+            c.ls_has_code(c.pc, e.size);
+            b = {c.pc, page0, page1, epoch0, epoch1, reinterpret_cast<void*>(e.fn)};
             return e.fn;
         }
     }

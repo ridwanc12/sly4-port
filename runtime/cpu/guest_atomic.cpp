@@ -4,21 +4,34 @@
 #include <chrono>
 #include <cstdio>
 #include <cstring>
+#include <mutex>
+#include <thread>
+
+#include <emmintrin.h>
 
 #include "core/log.h"
 #include "core/timeline.h"
+#include "cpu/line_lock.h"
 
 namespace sly4 {
 
 namespace {
-constexpr size_t kStripes = 256;
-std::mutex g_locks[kStripes];
 std::atomic<LineWriteHook> g_hook{nullptr};
 std::atomic<RangeStoreHook> g_range_hook{nullptr};
 DebugWhoHook g_debug_who = nullptr;  // --watch-line
 }  // namespace
 
-std::mutex& guest_line_lock(GuestAddr ea) { return g_locks[(ea >> 7) % kStripes]; }
+LineLock g_line_locks[kLineLocks];
+
+void LineLock::wait() {
+    for (;;) {
+        for (int i = 0; i < 64; ++i) {
+            if (!taken_.load(std::memory_order_relaxed) && !taken_.exchange(true, std::memory_order_acquire)) return;
+            _mm_pause();
+        }
+        std::this_thread::yield();  // the owner lost its processor
+    }
+}
 
 void set_line_write_hook(LineWriteHook h) { g_hook = h; }
 
@@ -35,7 +48,7 @@ void guest_range_stored(GuestAddr ea, uint32_t size) {
 
 void guest_load_reserve(GuestMemory& mem, GuestAddr ea, uint8_t* line) {
     const GuestAddr l = ea & ~127u;
-    std::lock_guard<std::mutex> g(guest_line_lock(l));
+    std::lock_guard<LineLock> g(guest_line_lock(l));
     std::memcpy(line, mem.host(l), 128);
 }
 
@@ -43,7 +56,7 @@ bool guest_store_conditional(GuestMemory& mem, GuestAddr ea, const uint8_t* line
     const GuestAddr l = ea & ~127u;
     bool ok;
     {
-        std::lock_guard<std::mutex> g(guest_line_lock(l));
+        std::lock_guard<LineLock> g(guest_line_lock(l));
         ok = std::memcmp(mem.host(l), line, 128) == 0;
         if (ok) {
             uint8_t before[128];

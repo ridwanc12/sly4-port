@@ -11,6 +11,7 @@
 #include "core/log.h"
 #include "core/timeline.h"
 #include "cpu/guest_atomic.h"
+#include "cpu/line_lock.h"
 #include "cpu/spu_context.h"
 
 namespace sly4 {
@@ -66,7 +67,7 @@ void dma_copy(uint8_t* dst, const uint8_t* src, uint32_t size) {
 void copy_lines(uint8_t* dst, const uint8_t* src, GuestAddr ea, uint32_t size) {
     for (uint32_t done = 0; done < size;) {
         const uint32_t n = std::min(size - done, 128 - ((ea + done) & 127));
-        std::lock_guard<std::mutex> g(guest_line_lock(ea + done));
+        std::lock_guard<LineLock> g(guest_line_lock(ea + done));
         dma_copy(dst + done, src + done, n);
         done += n;
     }
@@ -150,7 +151,7 @@ SpuChannelResult spu_mfc_command(SPUContext& c, uint32_t cmd) {
         }
         case 0xD0: {  // getllar: load a 128-byte line and reserve it
             const uint32_t line = ea & ~127u;
-            std::lock_guard<std::mutex> g(guest_line_lock(line));
+            std::lock_guard<LineLock> g(guest_line_lock(line));
             std::memcpy(c.reserve_data, c.mem->host(line), 128);
             std::memcpy(c.ls + (lsa & kSpuLsMask & ~127u), c.reserve_data, 128);
             c.ls_written(lsa & ~127u, 128);
@@ -164,7 +165,7 @@ SpuChannelResult spu_mfc_command(SPUContext& c, uint32_t cmd) {
             const uint32_t line = ea & ~127u;
             bool stored = false;
             {
-                std::lock_guard<std::mutex> g(guest_line_lock(line));
+                std::lock_guard<LineLock> g(guest_line_lock(line));
                 uint8_t* p = c.mem->host(line);
                 // Fails as on the Cell when anyone wrote the line since the getllar, even
                 // putting back the same bytes (a lock taken and released: the "ABA" a data
@@ -190,7 +191,7 @@ SpuChannelResult spu_mfc_command(SPUContext& c, uint32_t cmd) {
         case 0xB0:    // putlluc
         case 0xB8: {  // putqlluc
             {
-                std::lock_guard<std::mutex> g(guest_line_lock(ea & ~127u));
+                std::lock_guard<LineLock> g(guest_line_lock(ea & ~127u));
                 uint8_t before[128];
                 const bool dbg = debug_line_hit(ea & ~127u, 128) != 0;
                 if (dbg) std::memcpy(before, c.mem->host(ea & ~127u), 128);

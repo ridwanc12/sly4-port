@@ -161,6 +161,7 @@ void sys_spu_thread_group_start(PPUContext& c, GuestMemory& m) {
         s.pc = m.read<uint32_t>(t->image + 4) & kSpuLsMask;
         t->stop_requested = false;
         t->in_mbox.clear();
+        t->mark_raised();
         t->out_mbox.clear();
         std::thread([t] { t->run(); }).detach();
     }
@@ -213,7 +214,7 @@ void sys_spu_thread_write_ls(PPUContext& c, GuestMemory&) {
         case 8: store_be<uint64_t>(p, c.gpr[5]); break;
         default: c.gpr[3] = CELL_EINVAL; return;
     }
-    t->ctx.ls_written(lsa, type);  // compiled blocks there must be checked again
+    t->ctx.ls_written_outside(lsa, type);  // compiled blocks there must be checked again
     c.gpr[3] = CELL_OK;
 }
 void sys_spu_thread_read_ls(PPUContext& c, GuestMemory& m) {
