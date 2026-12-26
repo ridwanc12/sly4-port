@@ -1,44 +1,146 @@
 #include "kernel/player_trace.h"
 
+#include <array>
 #include <chrono>
 #include <cstdio>
+#include <cstring>
+#include <algorithm>
+#include <map>
+#include <set>
+#include <thread>
+#include <utility>
 #include <vector>
 
 #include "core/log.h"
+#include "cpu/ppu_hook.h"
 #include "kernel/hle.h"
 
-// File: "S4PT", then for each frame
-//   u32 frame, f32 seconds of the frame, u16 pad[6] (digital 1 and 2, right x and y, left x and y), u32 entity
-//   and, with an entity: u32 blocks, then per block u32 address, u32 type (0: the entity), u32 bytes, the bytes.
-// Numbers are little endian, the bytes of the blocks are as in the PS3's memory.
+// File: "S4PC", then records.
+// Each record starts with a u32 of its letter.
+//   'W' u32 address, u32 bytes, the bytes: memory that is new or has changed since the record before it.
+//   'C' u32 function, u8 phase (0 before, 1 after), u8 depth, u16 0, u32 frame, u64 r3 to r10, f64 f1 to f8.
+//   'F' u32 frame, u16 pad[6] (digital 1 and 2, right x and y, left x and y): a new frame.
+// Numbers are little endian, the bytes of 'W' are as in the PS3's memory.
 namespace sly4 {
 namespace {
 
-constexpr GuestAddr kGame = 0xF65CA0, kFrameTime = 0x11DE098;
-constexpr uint32_t kPlayer = 0x1078, kComponents = 0xF8, kEntityBytes = 0x300, kComponentBytes = 0x700;
+constexpr GuestAddr kGame = 0xF65CA0, kStates = 0xF64780, kStatesEnd = 0xF64940;
+constexpr GuestAddr kStatics = 0xF60000, kStaticsEnd = 0x11F0000;
+constexpr uint32_t kPlayer = 0x1078, kComponents = 0xF8, kChunk = 16;
+constexpr size_t kSlots = 96;
 
 FILE* g_file = nullptr;
-uint32_t g_random = 0, g_frame = 0;
-double g_after = 30;
+uint32_t g_random = 0, g_frame = 0, g_player = 0;
+double g_from = 30, g_to = 1e9;
+bool g_on = false;
+int g_depth = 0;
 PadState g_pad;
+std::thread::id g_thread;
+std::vector<uint32_t> g_functions{0x1305C0, 0x261878, 0x269860, 0x26C920};
+std::set<uint32_t> g_components;
+std::map<uint32_t, std::vector<uint8_t>> g_seen;
+std::array<rt::GenFn, kSlots> g_original{};
+std::array<uint32_t, kSlots> g_address{};
 
-uint32_t rd(GuestMemory& m, uint32_t at) { return m.is_committed(at, 4) ? m.read<uint32_t>(at) : 0; }
+uint32_t rd(GuestMemory& m, uint32_t at) { return at && m.is_committed(at, 4) ? m.read<uint32_t>(at) : 0; }
+
+template <class T>
+void put(T v) { std::fwrite(&v, sizeof v, 1, g_file); }
+
+void watch(GuestMemory& m, uint32_t at, uint32_t bytes) {
+    if (!at) return;
+    while (bytes && !m.is_committed(at, bytes)) bytes /= 2;
+    if (!bytes) return;
+    const uint8_t* now = m.host(at);
+    std::vector<uint8_t>& old = g_seen[at];
+    const auto write = [&](uint32_t from, uint32_t to) {
+        put(uint32_t('W')), put(at + from), put(to - from);
+        std::fwrite(now + from, 1, to - from, g_file);
+    };
+    if (old.size() != bytes) {
+        write(0, bytes);
+        old.assign(now, now + bytes);
+        return;
+    }
+    if (!std::memcmp(old.data(), now, bytes)) return;
+    for (uint32_t i = 0; i < bytes;) {
+        const auto differs = [&](uint32_t k) { return std::memcmp(&old[k], now + k, std::min(kChunk, bytes - k)) != 0; };
+        if (!differs(i)) {
+            i += kChunk;
+            continue;
+        }
+        uint32_t end = i;
+        while (end < bytes && differs(end)) end += kChunk;
+        end = std::min(end, bytes);
+        write(i, end);
+        std::memcpy(&old[i], now + i, end - i);
+        i = end;
+    }
+}
+
+void watch_player(GuestMemory& m) {
+    watch(m, g_player, 0x1000);
+    for (const uint32_t field : {0xF4u, 0x17Cu, 0x180u, 0x184u, 0x188u}) watch(m, rd(m, g_player + field), 0x300);
+    const uint32_t vector = rd(m, g_player + kComponents), list = rd(m, vector);
+    const uint32_t n = vector ? m.read<uint16_t>(vector + 8) : 0;
+    watch(m, vector, 16);
+    watch(m, list, n * 4);
+    g_components.clear();
+    for (uint32_t i = 0; i < n; ++i) {
+        const uint32_t component = rd(m, list + i * 4);
+        g_components.insert(component);
+        watch(m, component, 0x700);
+        if (const uint32_t body = rd(m, component + 0x20); rd(m, rd(m, component)) == rd(m, 0xB1C068)) {  // the physics
+            watch(m, body, 0x40);
+            watch(m, rd(m, body + 0x10), 0x280);
+        }
+    }
+}
+
+void mark(PPUContext& c, GuestMemory& m, uint32_t function, int phase) {
+    watch_player(m);
+    watch(m, uint32_t(c.gpr[4]), 0x40);
+    put(uint32_t('C')), put(function), put(uint8_t(phase)), put(uint8_t(g_depth)), put(uint16_t(0)), put(g_frame);
+    std::fwrite(&c.gpr[3], 8, 8, g_file);
+    std::fwrite(&c.fpr[1], 8, 8, g_file);
+}
+
+template <size_t N>
+void call(PPUContext& c, GuestMemory& m) {
+    const uint32_t self = uint32_t(c.gpr[3]), event = uint32_t(c.gpr[4]);
+    const bool ours = g_on && std::this_thread::get_id() == g_thread && (self == g_player || g_components.contains(self));
+    if (!ours) return g_original[N](c, m);
+    mark(c, m, g_address[N], 0);
+    ++g_depth;
+    g_original[N](c, m);
+    --g_depth;
+    watch(m, event, 0x40);
+    mark(c, m, g_address[N], 1);
+}
+
+template <size_t... I>
+constexpr std::array<rt::GenFn, kSlots> calls(std::index_sequence<I...>) { return {call<I>...}; }
+constexpr auto kCalls = calls(std::make_index_sequence<kSlots>());
+
+void hook_all(GuestMemory& m) {
+    std::set<uint32_t> all(g_functions.begin(), g_functions.end());
+    for (uint32_t at = kStates; at < kStatesEnd; at += 8) all.insert(rd(m, rd(m, at)));
+    size_t n = 0;
+    for (const uint32_t function : all) {
+        if (!function || n == kSlots) continue;
+        g_address[n] = function;
+        g_original[n] = rt::replace_function(function, kCalls[n]);
+        if (g_original[n]) ++n;
+        else SLY4_ERROR("player: 0x%x is not in the function table", function);
+    }
+    SLY4_INFO("player: %zu functions", n);
+}
 
 uint32_t next_random(uint32_t below) {
     g_random ^= g_random << 13;
     g_random ^= g_random >> 17;
     g_random ^= g_random << 5;
     return g_random % below;
-}
-
-void put(uint32_t v) { std::fwrite(&v, 4, 1, g_file); }
-
-void block(GuestMemory& m, uint32_t at, uint32_t type, uint32_t bytes) {
-    while (bytes && !m.is_committed(at, bytes)) bytes /= 2;
-    std::vector<uint8_t> data(bytes);
-    for (uint32_t i = 0; i < bytes; ++i) data[i] = m.read<uint8_t>(at + i);
-    put(at), put(type), put(bytes);
-    std::fwrite(data.data(), 1, data.size(), g_file);
 }
 
 // Each choice stays for 6 to 90 frames. The sticks take any angle, often at full deflection.
@@ -59,9 +161,9 @@ void random_pad() {
         button = 3 + int(next_random(40));
         // Cross, Square, Circle, Triangle, R1, or nothing
         constexpr uint16_t kButtons[] = {0x40, 0x40, 0x40, 0x80, 0x20, 0x10, 0x08, 0x08, 0, 0, 0, 0};
-        g_pad.digital2 = kButtons[next_random(std::size(kButtons))];
+        g_pad.digital2 = kButtons[next_random(uint32_t(std::size(kButtons)))];
+        constexpr int kSlot[] = {10, 11, 8, 9, 4, 5, 6, 7};  // L2, R2, L1, R1, triangle, circle, cross, square
         for (int i = 0; i < 12; ++i) g_pad.pressure[i] = 0;
-        constexpr int kSlot[] = {9, 8, 11, 10, 4, 5, 6, 7};  // L2, R2, L1, R1, triangle, circle, cross, square
         for (int bit = 0; bit < 8; ++bit)
             if (g_pad.digital2 >> bit & 1) g_pad.pressure[kSlot[bit]] = 255;
     }
@@ -72,32 +174,42 @@ void random_pad() {
 
 bool player_trace(const std::string& spec) {
     const size_t comma = spec.find(',');
-    if (comma != std::string::npos) std::sscanf(spec.c_str() + comma + 1, "%u,%lf", &g_random, &g_after);
+    if (comma != std::string::npos) std::sscanf(spec.c_str() + comma + 1, "%u,%lf,%lf", &g_random, &g_from, &g_to);
     g_file = std::fopen(spec.substr(0, comma).c_str(), "wb");
-    if (g_file) std::fwrite("S4PT", 1, 4, g_file);
-    return g_file != nullptr;
+    if (!g_file) return false;
+    std::setvbuf(g_file, nullptr, _IOFBF, 1 << 22);
+    std::fwrite("S4PC", 1, 4, g_file);
+    return true;
+}
+
+bool player_calls(const std::string& list) {
+    for (size_t at = 0; at < list.size(); at = std::min(list.find(',', at), list.size()) + 1)
+        g_functions.push_back(uint32_t(std::stoul(list.substr(at), nullptr, 16)));
+    return true;
 }
 
 void player_trace_tick(PPUContext&, GuestMemory& m) {
     if (!g_file) return;
     static const auto start = std::chrono::steady_clock::now();
+    const double t = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
     ++g_frame;
-    if (std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count() < g_after) return;
-    const uint32_t game = rd(m, kGame), entity = game ? rd(m, game + kPlayer) : 0;
-    put(g_frame), put(rd(m, kFrameTime));
+    if (t < g_from || t > g_to) {
+        if (std::exchange(g_on, false)) {
+            std::fflush(g_file);
+            SLY4_INFO("player: recorded up to frame %u", g_frame);
+        }
+        return;
+    }
+    const uint32_t game = rd(m, kGame);
+    g_player = game ? rd(m, game + kPlayer) : 0;
+    if (!g_player) return;
+    if (!std::exchange(g_on, true) && !g_original[0]) hook_all(m), g_thread = std::this_thread::get_id();
+    put(uint32_t('F')), put(g_frame);
     const uint16_t pad[6]{g_pad.digital1, g_pad.digital2, g_pad.right_x, g_pad.right_y, g_pad.left_x, g_pad.left_y};
     std::fwrite(pad, 2, 6, g_file);
-    put(entity);
-    if (entity) {
-        const uint32_t vector = rd(m, entity + kComponents), list = vector ? rd(m, vector) : 0;
-        const uint32_t n = vector ? m.read<uint16_t>(vector + 8) : 0;
-        put(1 + n);
-        block(m, entity, 0, kEntityBytes);
-        for (uint32_t i = 0; i < n; ++i) {
-            const uint32_t component = rd(m, list + i * 4);
-            block(m, component, rd(m, component + 0xC), kComponentBytes);
-        }
-    }
+    watch(m, kStatics, kStaticsEnd - kStatics);
+    watch(m, game, 0x12A000);
+    watch_player(m);
     if (g_random) random_pad();
 }
 

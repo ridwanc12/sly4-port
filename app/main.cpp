@@ -189,6 +189,9 @@ bool parse_args(int argc, char** argv, Args& out) {
         } else if (std::strcmp(argv[i], "--goal-walk") == 0) {  // FIRST,LAST[,UPDATES]
             std::string spec;
             ok = value(spec) && sly4::goal_walk(spec);
+        } else if (std::strcmp(argv[i], "--player-calls") == 0) {
+            std::string list;
+            ok = value(list) && sly4::player_calls(list);
         } else if (std::strcmp(argv[i], "--player-trace") == 0) {  // FILE[,SEED[,AFTER]]
             std::string spec;
             ok = value(spec) && sly4::player_trace(spec);
