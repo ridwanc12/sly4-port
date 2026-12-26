@@ -65,6 +65,7 @@ add_library(sly4_kernel STATIC
     kernel/syscalls_sync.cpp
     kernel/vfs.cpp
     gpu/rsx_vk.cpp
+    gpu/shader_store.cpp
     rsx/rsx_core.cpp
     rsx/rsx_methods.cpp
     rsx/rsx_state.cpp

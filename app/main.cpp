@@ -474,6 +474,13 @@ DWORD WINAPI game_thread(void*) {
 
 // Starts the game's main thread on a host thread with a large stack (recompiled guest
 // calls nest as host calls). Returns false if the game cannot run in this build.
+// Saves, caches and shaders.
+std::string data_dir_of(const Args& args) {
+    if (!args.data_dir.empty()) return std::filesystem::absolute(args.data_dir).string();
+    const char* local = std::getenv("LOCALAPPDATA");
+    return (std::filesystem::path(local ? local : ".") / "sly4-port").string();
+}
+
 bool start_game(const Args& args, sly4::GuestMemory& mem, const sly4::LoadedImage& img, const sly4::NidNames& names) {
 #ifdef SLY4_HAS_GEN
     sly4::gen::register_functions();
@@ -509,9 +516,7 @@ bool start_game(const Args& args, sly4::GuestMemory& mem, const sly4::LoadedImag
     const std::filesystem::path eboot = std::filesystem::absolute(args.eboot);
     opt.game_dir = args.game_dir.empty() ? eboot.parent_path().parent_path().string()
                                          : std::filesystem::absolute(args.game_dir).string();
-    const char* local = std::getenv("LOCALAPPDATA");
-    opt.data_dir = args.data_dir.empty() ? (std::filesystem::path(local ? local : ".") / "sly4-port").string()
-                                         : std::filesystem::absolute(args.data_dir).string();
+    opt.data_dir = data_dir_of(args);
     if (!kernel.init(names, opt)) return false;
     sly4::rt::hooks().fault = on_guest_fault;
     SetUnhandledExceptionFilter(on_unhandled);
@@ -583,6 +588,7 @@ int main(int argc, char** argv) {
                 if (*end == ',') ro.dump_first = uint32_t(std::strtoul(end + 1, nullptr, 10));
             }
         }
+        ro.store_dir = data_dir_of(args) + "/shaders";
         g_renderer = sly4::rsx::create_vulkan_renderer(gpu, ro);
         if (g_renderer) sly4::rsx::set_backend(g_renderer.get());
     }

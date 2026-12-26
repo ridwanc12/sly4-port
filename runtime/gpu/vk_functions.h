@@ -81,6 +81,9 @@ namespace sly4::vk {
     X(vkCreatePipelineLayout)        \
     X(vkDestroyPipelineLayout)       \
     X(vkCreateGraphicsPipelines)     \
+    X(vkCreatePipelineCache)         \
+    X(vkDestroyPipelineCache)        \
+    X(vkGetPipelineCacheData)        \
     X(vkDestroyPipeline)             \
     X(vkCreateDescriptorSetLayout)   \
     X(vkDestroyDescriptorSetLayout)  \

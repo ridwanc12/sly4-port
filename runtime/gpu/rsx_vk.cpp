@@ -21,6 +21,7 @@
 #include "gpu/rsx_shader_util.h"
 #include "gpu/rsx_shaders.h"
 #include "gpu/rsx_texture.h"
+#include "gpu/shader_store.h"
 #include "gpu/spirv.h"
 #include "rsx/rsx.h"
 #include "memory/write_watch.h"
@@ -141,21 +142,6 @@ std::vector<uint32_t> ones_fs() {
 }
 
 // Everything a pipeline depends on besides the dynamic state.
-struct PipelineKey {
-    VkShaderModule vs, fs;
-    uint32_t topology;
-    VkFormat color, depth;
-    uint32_t blend_enable, blend_sf, blend_df, blend_eq, color_mask;
-    uint32_t depth_test, depth_write, depth_func;
-    uint32_t stencil[8];
-    uint32_t restart;
-    uint32_t cull, front_face;  // VkCullModeFlags, VkFrontFace
-    bool operator==(const PipelineKey& o) const { return std::memcmp(this, &o, sizeof(*this)) == 0; }
-};
-struct PipelineKeyHash {
-    size_t operator()(const PipelineKey& k) const { return size_t(hash_bytes(&k, sizeof(k))); }
-};
-
 struct TextureKey {
     GuestAddr ea;
     uint32_t format, width, height, pitch, remap, dimension;
@@ -357,6 +343,7 @@ private:
     std::vector<std::unique_ptr<Image>> retired_;  // destroyed when the GPU is done with what is recorded
     std::unordered_map<uint64_t, VkShaderModule> modules_;
     std::unordered_set<uint64_t> failed_;                // programs that did not translate
+    std::unique_ptr<ShaderStore> store_ = std::make_unique<ShaderStore>();
     std::unordered_map<PipelineKey, VkPipeline, PipelineKeyHash> pipelines_;
     std::map<std::array<uint32_t, 3>, VkSampler> samplers_;  // filter, address, LOD bits of CONTROL0
 
@@ -417,7 +404,7 @@ private:
 
     // Counters.
     WriteWatch write_watch_;
-    uint64_t draws_ = 0, skipped_ = 0, texture_uploads_ = 0, pipelines_built_ = 0, flushes_ = 0, gpu_copies_ = 0, hashed_bytes_ = 0, vertex_bytes_ = 0;
+    uint64_t draws_ = 0, skipped_ = 0, texture_uploads_ = 0, flushes_ = 0, gpu_copies_ = 0, hashed_bytes_ = 0, vertex_bytes_ = 0;
     uint64_t image_ids_ = 0;
     uint64_t cpu_overwrites_ = 0;  // surfaces the CPU wrote over before they were read back
 
@@ -476,14 +463,14 @@ private:
     Image* depth_as_color(const Texture& t);
     VkSampler sampler(const Texture& t);
     VkPipeline pipeline(const PipelineKey& key);
+    VkPipeline build_pipeline(VkPipelineCache cache, const PipelineKey& key) const;
     void present_from(Image* src, GuestMemory& mem, const DisplayBuffer& db);
 };
 
 Renderer::~Renderer() {
     if (!dev_) return;
     vkDeviceWaitIdle(dev_);
-    for (auto& [k, p] : pipelines_) vkDestroyPipeline(dev_, p, nullptr);
-    for (auto& [k, m] : modules_) vkDestroyShaderModule(dev_, m, nullptr);
+    store_.reset();
     for (auto& [k, s] : samplers_) vkDestroySampler(dev_, s, nullptr);
     for (auto& [k, img] : surfaces_) destroy(*img);
     for (auto& [k, img] : textures_) destroy(*img);
@@ -638,6 +625,9 @@ bool Renderer::init() {
     pli.setLayoutCount = 2;
     pli.pSetLayouts = layouts;
     if (!ok(vkCreatePipelineLayout(dev_, &pli, nullptr, &pipeline_layout_), "vkCreatePipelineLayout")) return false;
+    if (!store_->open(dev_, opt_.store_dir,
+                      [this](VkPipelineCache cache, const PipelineKey& k) { return build_pipeline(cache, k); }))
+        return false;
 
     const VkDescriptorPoolSize texture_size{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, kTextureUnits * kMaxSets};
     const VkDescriptorPoolSize buffer_sizes[2] = {{dynamic, 3}, {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1}};
@@ -1271,13 +1261,7 @@ void Renderer::upload_surface(GuestMemory& mem, GuestAddr ea, Image& img) {
 // ---------------------------------------------------------------- programs and textures
 VkShaderModule Renderer::module(uint64_t key, const std::vector<uint32_t>& spirv) {
     if (auto it = modules_.find(key); it != modules_.end()) return it->second;
-    VkShaderModuleCreateInfo ci{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
-    ci.codeSize = spirv.size() * 4;
-    ci.pCode = spirv.data();
-    VkShaderModule m = VK_NULL_HANDLE;
-    if (!ok(vkCreateShaderModule(dev_, &ci, nullptr, &m), "vkCreateShaderModule")) m = VK_NULL_HANDLE;
-    modules_[key] = m;
-    return m;
+    return modules_[key] = store_->module(key, spirv);
 }
 
 VkSampler Renderer::sampler(const Texture& t) {
@@ -1558,6 +1542,11 @@ Image* Renderer::texture(GuestMemory& mem, const Texture& t, uint32_t dims) {
 
 VkPipeline Renderer::pipeline(const PipelineKey& k) {
     if (auto it = pipelines_.find(k); it != pipelines_.end()) return it->second;
+    return pipelines_[k] = store_->pipeline(k);
+}
+
+// Runs on the threads of the store too: only what is fixed after init.
+VkPipeline Renderer::build_pipeline(VkPipelineCache cache, const PipelineKey& k) const {
     VkPipelineShaderStageCreateInfo stages[2]{};
     stages[0] = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_VERTEX_BIT, k.vs, "main",
                  nullptr};
@@ -1633,10 +1622,8 @@ VkPipeline Renderer::pipeline(const PipelineKey& k) {
     ci.pDynamicState = &dy;
     ci.layout = pipeline_layout_;
     VkPipeline p = VK_NULL_HANDLE;
-    if (!ok(vkCreateGraphicsPipelines(dev_, VK_NULL_HANDLE, 1, &ci, nullptr, &p), "vkCreateGraphicsPipelines"))
+    if (!ok(vkCreateGraphicsPipelines(dev_, cache, 1, &ci, nullptr, &p), "vkCreateGraphicsPipelines"))
         p = VK_NULL_HANDLE;
-    pipelines_[k] = p;
-    ++pipelines_built_;
     return p;
 }
 
@@ -2218,6 +2205,8 @@ void Renderer::summary() {
               " superfícies sobrescritas pela CPU; %.1f GiB de texturas conferidas, %.1f GiB de vértices copiados",
               draws_, skipped_, pipelines_.size(), modules_.size(), texture_uploads_, surfaces_.size(), flushes_, gpu_copies_,
               cpu_overwrites_, double(hashed_bytes_) / double(1u << 30), double(vertex_bytes_) / double(1u << 30));
+    SLY4_INFO("RSX/Vulkan: %s", store_->summary().c_str());
+    store_->save_driver_cache();
 }
 
 }  // namespace

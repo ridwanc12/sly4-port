@@ -1,4 +1,4 @@
-# timeline.py FILE [summary | slow N | waits NAME T0 T1 MIN | thread NAME T0 T1]: reads a --timeline file (runtime/core/timeline.h)
+# timeline.py FILE [summary | slow N | chain N | waits NAME T0 T1 MIN | thread NAME T0 T1]: reads a --timeline file (runtime/core/timeline.h)
 import struct, sys, collections
 import numpy as np
 
@@ -93,6 +93,27 @@ def main():
             idle = (e["kind"] == K["ridle"]) & (t >= t0) & (t < t1)
             print(f"    RSX: works {(end - begin).sum():5.1f} ms, {((begin > t0) & (e['a'][w] == 0) & (end < t1)).sum()} draws, idle polls {idle.sum()}")
             print("    SPU:", " ".join(f"{100 * sum(y - x for x, y in busy_spu(threads[n], ms[n], t0, t1)) / d[i]:3.0f}%" for n in sorted(threads) if n.startswith("SPU")))
+    elif cmd == "chain":  # chain N: work and waits of the N-th slowest frame, and the one before it
+        d = np.diff(fr); i = max(1, int(np.argsort(-d)[int(sys.argv[3]) - 1])); t0, t1 = fr[i - 1], fr[i + 1]
+        print(f"{t0:.3f}: {d[i - 1]:.2f} ms, then {d[i]:.2f} ms")
+        for n in (owner, "AglRenderThread"):
+            e, t = threads[n], ms[n]; a, b = np.searchsorted(t, t0 - 50), np.searchsorted(t, t1 + 50); stack = []; runs = []
+            for ev, x in zip(e[a:b], t[a:b]):
+                if ev["kind"] == K["call"] and "." not in names[int(ev["b"])]: stack.append((names[int(ev["b"])], int(ev["a"]), x))
+                elif ev["kind"] == K["end"] and stack:
+                    nm, lr, begin = stack.pop()
+                    if x < t0 or begin > t1: continue
+                    if runs and runs[-1][1] == lr and begin - runs[-1][3] < 0.1: runs[-1][3] = x
+                    elif x - begin > 0.02 or not runs or runs[-1][1] != lr: runs.append([nm, lr, begin, x])
+            print(n); prev = t0
+            for nm, lr, begin, x in runs:
+                if x - begin < 0.12: continue
+                print(f"  {begin - prev:6.2f} work, then {x - begin:6.2f} wait until {x - t0:7.2f}  {nm} <- {lr:08X}"); prev = x
+        e, t = threads["RSX"], ms["RSX"]; last = t0
+        print("RSX labels")
+        for ev, x in zip(e[(t >= t0) & (t <= t1)], t[(t >= t0) & (t <= t1)]):
+            if ev["kind"] in (K["label"], K["flip"], K["rwake"]) and (x - last > 0.4 or ev["kind"] != K["label"]): print(f"  {x - t0:7.2f}  {[q for q, v in K.items() if v == ev['kind']][0]} {int(ev['a']):08X}")
+            if ev["kind"] in (K["label"], K["flip"], K["rwake"]): last = x
     elif cmd == "waits":  # waits NAME T0 T1 MIN: what a thread waited for, longer than MIN ms
         name, t0, t1, least = sys.argv[3], float(sys.argv[4]), float(sys.argv[5]), float(sys.argv[6])
         e, t = threads[name], ms[name]; stack = []; run = None

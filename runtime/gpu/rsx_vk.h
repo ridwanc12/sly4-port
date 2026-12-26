@@ -16,6 +16,7 @@ struct VulkanRendererOptions {
     std::string dump_dir;  // write the front image of every `dump_every` flips here as PNG
     uint32_t dump_every = 0;
     uint32_t dump_first = 0;  // and only from this flip on
+    std::string store_dir;    // where shaders and pipelines are kept between runs (shader_store.h)
 };
 
 class VulkanRenderer : public Backend {
