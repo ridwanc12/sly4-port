@@ -56,7 +56,7 @@ uint32_t spu_update_events(SPUContext& c);
 // With interrupts on and an event pending: SRR0 = PC, PC = 0, interrupts off. Called
 // between blocks / taken branches. True if the interrupt was taken.
 inline bool spu_check_interrupt(SPUContext& c) {
-    if (!c.irq || !spu_update_events(c)) return false;
+    if (!c.interrupt_possible() || !spu_update_events(c)) return false;
     c.srr0 = c.pc;
     c.pc = 0;
     c.irq = false;

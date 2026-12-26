@@ -74,6 +74,30 @@ struct SpuMfcParams {
 
 struct SpuIo;  // spu_channels.h
 
+// Compiled blocks (spu_blocks.h). A block does not return to its caller: it jumps to the next
+// one, with a calling convention in which nobody saves registers for anybody.
+enum class SpuStep : uint8_t;
+struct SPUContext;
+#define SLY4_SPU_CC __attribute__((preserve_none))
+using SpuBlockFn = SpuStep(SLY4_SPU_CC*)(uint8_t* ls, SPUContext& x, uint64_t n);
+SLY4_SPU_CC SpuStep spu_dispatch(uint8_t* ls, SPUContext& x, uint64_t n);
+
+// A 4 KiB page of local store with code, known by its contents: the block that starts at each
+// word, or spu_dispatch. Shared by the SPUs; entries only ever go from spu_dispatch to a block.
+struct SpuCodePage {
+    SpuBlockFn fn[1024];
+    uint8_t image[4096];
+
+    constexpr SpuCodePage() : fn{}, image{} {
+        for (SpuBlockFn& f : fn) f = spu_dispatch;
+    }
+    SpuBlockFn at(uint32_t pc) const { return __atomic_load_n(&fn[(pc >> 2) & 1023], __ATOMIC_RELAXED); }
+};
+extern SpuCodePage spu_no_code;
+// A store to a line marked in ls_code. Rare, so it saves every register it uses and the blocks
+// keep theirs.
+__attribute__((preserve_all, noinline, cold)) void spu_store_over_code(SPUContext& x, uint32_t a);
+
 struct SPUContext {
     SpuReg gpr[128] = {};
     uint32_t pc = 0;
@@ -114,47 +138,65 @@ struct SPUContext {
     StalledList stalled[32];
     uint32_t list_stall_stat = 0;  // MFC_RdListStallStat
 
-    // Compiled blocks run only when local store holds the code they came from. Checking that
-    // with a memcmp on every entry cost ~10% of a busy SPU, so each 4 KiB page of local
-    // store has an epoch, and a block found to match is trusted until an epoch of its pages
-    // moves. A page also knows which of its 128-byte lines hold code of such blocks, and only
-    // a write to one of those moves the epoch: SPURS keeps its data next to its code.
+    // Compiled blocks run only when local store holds the code they came from. Comparing it on
+    // every entry cost ~10% of a busy SPU, so what was compared is remembered in two ways:
+    // - A 4 KiB page that a transfer filled is looked up by its whole contents. code_page then
+    //   leads from an address in it to the block, and a program that comes back costs one
+    //   comparison per page.
+    // - Elsewhere (SPURS keeps its data next to its code) block_cache holds single blocks, each
+    //   trusted until an epoch of its pages moves.
+    // A write to a 128-byte line marked in ls_code ends both for its page.
     static constexpr uint32_t kLsPages = kSpuLsSize / 4096;
+    SpuCodePage* code_page[kLsPages];  // never null: spu_no_code where nothing is known
+    alignas(32) uint8_t ls_code[kSpuLsSize / 128] = {};
     uint32_t ls_epoch[kLsPages] = {};
-    uint32_t ls_code[kLsPages] = {};
+    uint64_t ls_loaded = 0;  // pages a transfer filled, not looked up yet
+    uint64_t run_limit = 0;  // blocks go straight on to the next one below this many instructions
+    uint64_t ran = 0;        // instructions run so far, when blocks go back to the dispatcher
     struct CachedBlock {
         uint32_t pc = ~0u;
         uint32_t page0 = 0, page1 = 0, epoch0 = 0, epoch1 = 0;
-        void* fn = nullptr;  // SpuBlockFn (spu_blocks.h)
+        SpuBlockFn fn = nullptr;
     };
     static constexpr uint32_t kBlockCache = 4096;
     CachedBlock block_cache[kBlockCache];
+    static constexpr uint32_t kSeenPages = 4;
+    SpuCodePage* seen_pages[kLsPages][kSeenPages] = {};  // the last ones at each place
 
-    // Calls f(page, mask of its 128-byte lines) for each page of a range.
-    template <class F>
-    static void ls_pages(uint32_t lsa, uint32_t size, F f) {
+    SPUContext() {
+        for (SpuCodePage*& p : code_page) p = &spu_no_code;
+    }
+
+    void ls_code_written(uint32_t page) {
+        ++ls_epoch[page];
+        std::memset(ls_code + page * 32, 0, 32);
+        code_page[page] = &spu_no_code;
+        ls_loaded &= ~(1ull << page);
+    }
+    void ls_has_code(uint32_t lsa, uint32_t size) {
+        for (uint32_t line = lsa >> 7; line <= (lsa + size - 1) >> 7; ++line) ls_code[line] = 1;
+    }
+    // Written by a transfer.
+    void ls_written(uint32_t lsa, uint32_t size) {
         for (uint32_t a = lsa & kSpuLsMask; size;) {
-            const uint32_t in = a & 4095, n = size < 4096 - in ? size : 4096 - in;
-            f(a >> 12, (~0u << (in >> 7)) & (~0u >> (31 - ((in + n - 1) >> 7))));
+            const uint32_t page = a >> 12, in = a & 4095, n = size < 4096 - in ? size : 4096 - in;
+            uint8_t code = 0;
+            for (uint32_t line = a >> 7; line <= (a + n - 1) >> 7; ++line) code |= ls_code[line];
+            if (code) ls_code_written(page);
+            if (n == 4096) {
+                ls_loaded |= 1ull << page;
+                std::memset(ls_code + page * 32, 1, 32);
+            }
             a = (a + n) & kSpuLsMask;
             size -= n;
         }
     }
-    void ls_code_written(uint32_t page) {
-        ++ls_epoch[page];
-        ls_code[page] = 0;
-    }
-    void ls_has_code(uint32_t lsa, uint32_t size) {
-        ls_pages(lsa, size, [this](uint32_t page, uint32_t lines) { ls_code[page] |= lines; });
-    }
-    void ls_written(uint32_t lsa, uint32_t size) {
-        ls_pages(lsa, size, [this](uint32_t page, uint32_t lines) {
-            if (ls_code[page] & lines) ls_code_written(page);
-        });
-    }
-    // Written by another thread, which cannot trust ls_code.
+    // Written by another thread, which must not touch what this one keeps for itself.
     void ls_written_outside(uint32_t lsa, uint32_t size) {
-        ls_pages(lsa, size, [this](uint32_t page, uint32_t) { ++ls_epoch[page]; });
+        for (uint32_t page = lsa >> 12; page <= (lsa + size - 1) >> 12 && page < kLsPages; ++page) {
+            __atomic_fetch_add(&ls_epoch[page], 1, __ATOMIC_SEQ_CST);
+            __atomic_store_n(&code_page[page], &spu_no_code, __ATOMIC_SEQ_CST);
+        }
     }
     // Local store changed by means that do not say where (tests, loaders): forget everything.
     void ls_rewritten() {
@@ -168,10 +210,12 @@ struct SPUContext {
         ls_write_quad(ls, a, r);
     }
     void store_over_code(uint32_t a) {
-        const uint32_t page = (a & kSpuLsMask) >> 12;
-        if (ls_code[page] >> ((a >> 7) & 31) & 1) [[unlikely]] ls_code_written(page);
+        if (ls_code[(a & kSpuLsMask) >> 7]) [[unlikely]] spu_store_over_code(*this, a);
     }
     SPUContext& context() { return *this; }
+    // Must the events be looked at before the next block? The list stall event (0x2) comes from
+    // this SPU's own transfers. Every other one can come from outside or from the clock.
+    bool interrupt_possible() const { return irq && ((event_mask & ~0x2u) || (event_stat & event_mask)); }
 };
 
 // Local store with the alignment SIMD loads like (one per SPU).

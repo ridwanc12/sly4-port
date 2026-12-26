@@ -117,8 +117,8 @@ void write_block(std::ostream& o, const SpuCachedBlock& b, size_t index, SpuEmit
             before[i + 1] |= dirty[i];
         }
     }
-    o << "SpuStep " << name << "(SPUContext& __restrict x, uint64_t& __restrict n) {\n    SpuStep st;\n"
-      << "    SpuBlockState c(x);\n    " << register_call("load", used) << "\n";
+    o << "SLY4_SPU_CC SpuStep " << name << "(uint8_t* __restrict ls, SPUContext& __restrict x, uint64_t n) {\n    SpuStep st;\n"
+      << "    SpuBlockState c(x, ls);\n    " << register_call("load", used) << "\n";
     if (loops) {
         char line[128];
         std::snprintf(line, sizeof(line), "    SpuBlockGuard guard(x, %u, %u);\n", b.pc >> 12, (b.pc + 4 * words - 1) >> 12);
@@ -144,7 +144,7 @@ void write_block(std::ostream& o, const SpuCachedBlock& b, size_t index, SpuEmit
         }
         if (in.op == Op::invalid) {
             std::snprintf(line, sizeof(line), "    c.pc = 0x%05Xu;\n", ip);
-            o << line << "    " << save << "\n    return spu_block_leave(SpuStep::Invalid, n, " << i << ");\n";
+            o << line << "    " << save << "\n    return spu_block_stop(x, SpuStep::Invalid, n, " << i << ");\n";
             ended = true;
             break;
         }
@@ -159,13 +159,13 @@ void write_block(std::ostream& o, const SpuCachedBlock& b, size_t index, SpuEmit
                 std::snprintf(line, sizeof(line), "    c.pc = 0x%05Xu;\n    st = %s;\n", ip, call);
                 o << line;
             }
-            o << "    " << save << "\n    return spu_block_leave(st, n, " << i << ");\n";
+            o << "    " << save << "\n    SLY4_SPU_LEAVE(st, " << i << ");\n";
             ended = true;
             break;
         }
         if (stays) {
             std::snprintf(line, sizeof(line), "    c.pc = 0x%05Xu;\n    if ((st = %s) != SpuStep::Ok) {\n        ", ip, call);
-            o << line << stay << "\n        " << save << "\n        return spu_block_leave(st, n, " << i << ");\n    }\n";
+            o << line << stay << "\n        " << save << "\n        SLY4_SPU_LEAVE(st, " << i << ");\n    }\n";
             continue;
         }
         if (spu::may_leave(in.op)) {
@@ -173,7 +173,7 @@ void write_block(std::ostream& o, const SpuCachedBlock& b, size_t index, SpuEmit
             const bool rare = spu::form(in.op) != spu::Form::RI16 && !indirect_branch(in.op);
             std::snprintf(line, sizeof(line), "    c.pc = 0x%05Xu;\n    if ((st = %s) != SpuStep::Ok) %s{\n        ", ip, call,
                           rare ? "[[unlikely]] " : "");
-            o << line << save << "\n        return spu_block_leave(st, n, " << i << ");\n    }\n";
+            o << line << save << "\n        SLY4_SPU_LEAVE(st, " << i << ");\n    }\n";
             continue;
         } else if (reads_pc(in.op)) {
             std::snprintf(line, sizeof(line), "    c.pc = 0x%05Xu;\n    %s;\n", ip, call);
@@ -185,8 +185,8 @@ void write_block(std::ostream& o, const SpuCachedBlock& b, size_t index, SpuEmit
     if (!ended) {  // the block was cut (size limit or end of local store): go on from there
         char line[128];
         o << "    " << register_call("save", dirty[words - 1]) << "\n";
-        std::snprintf(line, sizeof(line), "    c.pc = 0x%05Xu;\n    n += %u;\n    return SpuStep::Branch;\n",
-                      (b.pc + 4 * words) & (kSpuLsSize - 1), words);
+        std::snprintf(line, sizeof(line), "    c.pc = 0x%05Xu;\n    SLY4_SPU_LEAVE(SpuStep::Branch, %u);\n",
+                      (b.pc + 4 * words) & (kSpuLsSize - 1), words - 1);
         o << line;
     }
     o << "    (void)st;\n}\n\n";

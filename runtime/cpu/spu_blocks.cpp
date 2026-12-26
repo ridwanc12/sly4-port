@@ -5,6 +5,7 @@
 #include <cstring>
 #include <memory>
 #include <mutex>
+#include <shared_mutex>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -82,12 +83,98 @@ const SpuBlockEntry* spu_block_table(size_t& count) {
     return g_blocks.entries.data();
 }
 
-SpuBlockFn spu_find_block(SPUContext& c) {
-    SPUContext::CachedBlock& b = c.block_cache[(c.pc >> 2) % SPUContext::kBlockCache];
-    if (b.pc == c.pc && c.ls_epoch[b.page0] == b.epoch0 && c.ls_epoch[b.page1] == b.epoch1) {
-        return reinterpret_cast<SpuBlockFn>(b.fn);
+// ---------------------------------------------------------------- code pages
+constinit SpuCodePage spu_no_code;
+
+// As ls_code_written, written out for general registers only: with a vector instruction in it the
+// compiler ends the function with vzeroupper, which clears half of the caller's registers.
+__attribute__((preserve_all, noinline, cold, target("general-regs-only"))) void spu_store_over_code(SPUContext& x,
+                                                                                                    uint32_t a) {
+    const uint32_t page = (a & kSpuLsMask) >> 12;
+    ++x.ls_epoch[page];
+    for (uint32_t i = 0; i < 4; ++i) reinterpret_cast<uint64_t*>(x.ls_code + page * 32)[i] = 0;
+    x.code_page[page] = &spu_no_code;
+    x.ls_loaded &= ~(1ull << page);
+}
+
+namespace {
+
+constexpr size_t kMaxCodePages = 4096;  // 12 KiB each; the game has a few hundred
+std::shared_mutex g_pages_lock;
+std::unordered_multimap<uint64_t, std::unique_ptr<SpuCodePage>> g_pages;  // key: page_hash
+
+uint64_t page_hash(const uint8_t* p, uint32_t page) {
+    uint64_t h = page + 1;
+    for (uint32_t i = 0; i < 4096; i += 8) {
+        uint64_t v;
+        std::memcpy(&v, p + i, 8);
+        h = (h ^ v) * 0x9E3779B97F4A7C15ull;
+        h ^= h >> 32;
     }
+    return h;
+}
+
+SpuCodePage* page_with(const uint8_t* now, uint32_t page) {
+    const uint64_t key = page_hash(now, page);
+    const auto find = [&]() -> SpuCodePage* {
+        const auto [first, last] = g_pages.equal_range(key);
+        for (auto it = first; it != last; ++it)
+            if (std::memcmp(it->second->image, now, 4096) == 0) return it->second.get();
+        return nullptr;
+    };
+    {
+        std::shared_lock<std::shared_mutex> g(g_pages_lock);
+        if (SpuCodePage* p = find()) return p;
+        if (g_pages.size() >= kMaxCodePages) return nullptr;
+    }
+    std::lock_guard<std::shared_mutex> g(g_pages_lock);
+    if (SpuCodePage* p = find()) return p;
+    auto fresh = std::make_unique<SpuCodePage>();
+    std::memcpy(fresh->image, now, 4096);
+    return g_pages.emplace(key, std::move(fresh))->second.get();
+}
+
+// Looks up a page that a transfer filled.
+void find_page(SPUContext& c, uint32_t page) {
+    c.ls_loaded &= ~(1ull << page);
+    const uint32_t epoch = __atomic_load_n(&c.ls_epoch[page], __ATOMIC_SEQ_CST);
+    const uint8_t* now = c.ls + page * 4096;
+    SpuCodePage*(&seen)[SPUContext::kSeenPages] = c.seen_pages[page];
+    uint32_t i = 0;
+    while (i < SPUContext::kSeenPages - 1 && seen[i] && std::memcmp(seen[i]->image, now, 4096) != 0) ++i;
+    SpuCodePage* p = seen[i];
+    if (!p || std::memcmp(p->image, now, 4096) != 0) p = page_with(now, page);
+    if (!p) return;
+    for (; i; --i) seen[i] = seen[i - 1];
+    seen[0] = p;
+    __atomic_store_n(&c.code_page[page], p, __ATOMIC_SEQ_CST);
+    // Another thread wrote it meanwhile (ls_written_outside).
+    if (__atomic_load_n(&c.ls_epoch[page], __ATOMIC_SEQ_CST) != epoch)
+        __atomic_store_n(&c.code_page[page], &spu_no_code, __ATOMIC_SEQ_CST);
+}
+
+SLY4_SPU_INLINE SpuBlockFn cached_block(const SPUContext& c) {
+    const SPUContext::CachedBlock& b = c.block_cache[(c.pc >> 2) % SPUContext::kBlockCache];
+    return b.pc == c.pc && c.ls_epoch[b.page0] == b.epoch0 && c.ls_epoch[b.page1] == b.epoch1 ? b.fn : nullptr;
+}
+
+}  // namespace
+
+SpuBlockFn spu_find_block(SPUContext& c) {
+    if (SpuBlockFn fn = cached_block(c)) return fn;
     const BlockTable& t = g_blocks;
+    const uint32_t page = c.pc >> 12;
+    if (c.ls_loaded >> page & 1) find_page(c, page);
+    if (SpuCodePage* p = c.code_page[page]; p != &spu_no_code) {
+        if (SpuBlockFn fn = p->at(c.pc); fn != spu_dispatch) return fn;
+        const uint32_t in = c.pc & 4095;
+        for (uint32_t i = t.head[c.pc / 4]; i; i = t.next[i - 1]) {
+            const SpuBlockEntry& e = t.entries[i - 1];
+            if (in + e.size > 4096 || std::memcmp(p->image + in, e.code, e.size) != 0) continue;
+            __atomic_store_n(&p->fn[in / 4], e.fn, __ATOMIC_RELAXED);
+            return e.fn;
+        }
+    }
     for (uint32_t i = t.head[c.pc / 4]; i; i = t.next[i - 1]) {
         const SpuBlockEntry& e = t.entries[i - 1];
         if (c.pc + e.size > kSpuLsSize) continue;
@@ -97,11 +184,21 @@ SpuBlockFn spu_find_block(SPUContext& c) {
         const uint32_t epoch1 = __atomic_load_n(&c.ls_epoch[page1], __ATOMIC_ACQUIRE);
         if (std::memcmp(c.ls + c.pc, e.code, e.size) == 0) {
             c.ls_has_code(c.pc, e.size);
-            b = {c.pc, page0, page1, epoch0, epoch1, reinterpret_cast<void*>(e.fn)};
+            c.block_cache[(c.pc >> 2) % SPUContext::kBlockCache] = {c.pc, page0, page1, epoch0, epoch1, e.fn};
             return e.fn;
         }
     }
     return nullptr;
+}
+
+// Where blocks go when the next one is not in a code page: on to it if block_cache has it, or
+// back to run_blocks.
+SLY4_SPU_CC SpuStep spu_dispatch(uint8_t* ls, SPUContext& x, uint64_t n) {
+    if (n < x.run_limit && !x.interrupt_possible()) {
+        if (SpuBlockFn fn = cached_block(x)) [[clang::musttail]] return fn(ls, x, n);
+    }
+    x.ran = n;
+    return SpuStep::Branch;
 }
 
 namespace {
@@ -135,6 +232,7 @@ SpuStep run_blocks(SPUContext& c, uint64_t max_steps, uint64_t& executed) {
     uint64_t n = 0;
     const bool rec = g_recording.load(std::memory_order_relaxed);
     const uint32_t watch = kWatch ? g_ls_watch.load(std::memory_order_relaxed) : 0;
+    c.run_limit = kWatch ? 0 : max_steps;
     while (n < max_steps) {
         SpuStep st;
         spu_check_interrupt(c);
@@ -145,13 +243,11 @@ SpuStep run_blocks(SPUContext& c, uint64_t max_steps, uint64_t& executed) {
             watch_old = c.ls_u32(watch);
             std::memcpy(entry, c.gpr, sizeof(entry));
         }
-        // The block cache's hit here, without a call (spu_find_block was ~8% of a busy SPU).
-        const SPUContext::CachedBlock& b = c.block_cache[(c.pc >> 2) % SPUContext::kBlockCache];
-        SpuBlockFn fn = b.pc == c.pc && c.ls_epoch[b.page0] == b.epoch0 && c.ls_epoch[b.page1] == b.epoch1
-                            ? reinterpret_cast<SpuBlockFn>(b.fn)
-                            : spu_find_block(c);
+        SpuBlockFn fn = c.code_page[c.pc >> 12]->at(c.pc);
+        if (fn == spu_dispatch) fn = spu_find_block(c);
         if (fn) {
-            st = fn(c, n);
+            st = fn(c.ls, c, n);
+            n = c.ran;
         } else {
             if (rec) record(c.ls, c.pc);
             // Interpret up to the first instruction that leaves the straight line.

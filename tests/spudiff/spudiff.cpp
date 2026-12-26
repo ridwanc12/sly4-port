@@ -138,7 +138,8 @@ int blocks(int argc, char** argv) {
             copy_state(start, gen);
             ref.n = gen.n = 0;
             gen.c.ls_has_code(e.pc, e.size);  // as spu_find_block does
-            gen.st = e.fn(gen.c, gen.n);
+            gen.st = e.fn(gen.c.ls, gen.c, gen.n);  // run_limit 0: one block
+            gen.n = gen.c.ran;
             interpret(ref, gen);
             if (std::memcmp(ref.ls->data + e.pc, e.code, e.size) != 0) {  // the block rewrote itself
                 ++skipped_cases;

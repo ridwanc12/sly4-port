@@ -149,7 +149,7 @@ TEST(spu_putllc_keeps_other_stores) {
 
 // A compiled block found to match is trusted until its local-store page is written: by an
 // SPU store or a DMA get (epochs), after which it is compared again.
-SpuStep test_block_fn(SPUContext&, uint64_t&) { return SpuStep::Ok; }
+SLY4_SPU_CC SpuStep test_block_fn(uint8_t*, SPUContext&, uint64_t) { return SpuStep::Ok; }
 
 TEST(spu_block_cache_follows_local_store_writes) {
     static const uint8_t code[8] = {0x40, 0x80, 0x00, 0x03, 0x40, 0x80, 0x00, 0x84};  // il $3,0; il $4,1
@@ -189,6 +189,53 @@ TEST(function_tables_merge) {
     CHECK(rt::find_function(0xFFF00010) == gen_b);
     CHECK(rt::find_function(0xFFF00020) == gen_a);
     CHECK(rt::find_function(0xFFF00008) == nullptr);
+}
+
+// A page that a transfer filled is known by its contents: two programs that take turns at the
+// same address each find their blocks again, until an SPU store changes the page.
+SLY4_SPU_CC SpuStep test_other_fn(uint8_t*, SPUContext&, uint64_t) { return SpuStep::Ok; }
+
+TEST(spu_code_pages_follow_their_contents) {
+    static const uint8_t code_a[8] = {0x40, 0x80, 0x01, 0x03, 0x40, 0x80, 0x01, 0x84};  // il $3,2; il $4,3
+    static const uint8_t code_b[8] = {0x40, 0x80, 0x02, 0x03, 0x40, 0x80, 0x02, 0x84};  // il $3,4; il $4,5
+    static const SpuBlockEntry entries[] = {{0x3D010, 8, code_a, test_block_fn}, {0x3D010, 8, code_b, test_other_fn}};
+    spu_register_blocks(entries, 2);
+    auto ls = std::make_unique<SpuLocalStore>();
+    auto c = std::make_unique<SPUContext>();
+    c->ls = ls->data;
+    c->pc = 0x3D010;
+    const auto load = [&](const uint8_t* code) {
+        std::memset(ls->data + 0x3D000, 0, 4096);
+        std::memcpy(ls->data + 0x3D010, code, 8);
+        c->ls_written(0x3D000, 4096);
+    };
+    SpuCodePage* pages[2] = {};
+    for (int turn = 0; turn < 3; ++turn) {
+        load(code_a);
+        CHECK(c->code_page[0x3D] == &spu_no_code);
+        CHECK(spu_find_block(*c) == test_block_fn);
+        CHECK(c->code_page[0x3D]->at(0x3D010) == test_block_fn);
+        CHECK(!turn || pages[0] == c->code_page[0x3D]);
+        pages[0] = c->code_page[0x3D];
+        load(code_b);
+        CHECK(spu_find_block(*c) == test_other_fn);
+        CHECK(c->code_page[0x3D]->at(0x3D010) == test_other_fn);
+        CHECK(!turn || pages[1] == c->code_page[0x3D]);
+        pages[1] = c->code_page[0x3D];
+    }
+    // A store anywhere in the page: the block is compared with local store again.
+    SpuReg r = {};
+    c->write_quad(0x3DF00, r);
+    CHECK(c->code_page[0x3D] == &spu_no_code);
+    CHECK(spu_find_block(*c) == test_other_fn);
+    c->write_quad(0x3D010, r);
+    CHECK(spu_find_block(*c) == nullptr);
+    // Another thread.
+    load(code_a);
+    CHECK(spu_find_block(*c) == test_block_fn);
+    std::memcpy(ls->data + 0x3D010, code_b, 8);
+    c->ls_written_outside(0x3D010, 8);
+    CHECK(spu_find_block(*c) == test_other_fn);
 }
 
 // A DMA list element with the stall-and-notify flag stops the list after its transfer

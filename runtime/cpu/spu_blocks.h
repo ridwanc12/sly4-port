@@ -22,16 +22,28 @@
 
 namespace sly4 {
 
-// Runs the block from c.pc; adds the instructions it ran to `executed` and returns as
-// the interpreter would after its last one (Branch with c.pc set when it leaves).
-using SpuBlockFn = SpuStep (*)(SPUContext& c, uint64_t& executed);
+// A block (SpuBlockFn, spu_context.h) runs from x.pc with `n` instructions run before it. After
+// its last one it jumps to the next block, or leaves the count in x.ran and returns as the
+// interpreter would.
 
-// For generated blocks: an instruction that left the straight line after `before`
-// instructions of the block; counts as spu_run does (not the one that waits).
-inline SpuStep spu_block_leave(SpuStep st, uint64_t& executed, uint64_t before) {
-    executed += before + (st != SpuStep::Wait && st != SpuStep::Invalid ? 1 : 0);
+// The block at x.pc, if blocks may go on from here without the dispatcher.
+SLY4_SPU_INLINE SpuBlockFn spu_next(const SPUContext& x, uint64_t n) {
+    if (n >= x.run_limit || x.interrupt_possible()) [[unlikely]] return spu_dispatch;
+    return x.code_page[x.pc >> 12]->at(x.pc);
+}
+// An instruction that stopped the run after `before` instructions of the block; counts as
+// spu_run does (not the one that waits).
+SLY4_SPU_INLINE SpuStep spu_block_stop(SPUContext& x, SpuStep st, uint64_t n, uint64_t before) {
+    x.ran = n + before + (st != SpuStep::Wait && st != SpuStep::Invalid ? 1 : 0);
     return st;
 }
+// The way out of a generated block after its instruction number `before`.
+#define SLY4_SPU_LEAVE(st, before)                                       \
+    do {                                                                 \
+        if ((st) != SpuStep::Branch) return spu_block_stop(x, st, n, before); \
+        n += (before) + 1;                                               \
+        [[clang::musttail]] return spu_next(x, n)(ls, x, n);             \
+    } while (0)
 
 // For generated blocks with a loop inside: another turn without going back to the
 // dispatcher, while the code is unchanged, no interrupt is due and not too often in a row.
@@ -40,7 +52,7 @@ public:
     SLY4_SPU_INLINE SpuBlockGuard(const SPUContext& c, uint32_t page0, uint32_t page1)
         : page0_(page0), page1_(page1), epoch0_(c.ls_epoch[page0]), epoch1_(c.ls_epoch[page1]) {}
     SLY4_SPU_INLINE bool again(const SPUContext& c) {
-        return --turns_ && !c.irq && c.ls_epoch[page0_] == epoch0_ && c.ls_epoch[page1_] == epoch1_;
+        return --turns_ && !c.interrupt_possible() && c.ls_epoch[page0_] == epoch0_ && c.ls_epoch[page1_] == epoch1_;
     }
 
 private:
@@ -52,14 +64,14 @@ private:
 // the ones that may have changed; until then those of the context are old.
 struct SpuBlockState {
     SPUContext& ctx;
-    uint8_t* const ls;
+    uint8_t* const __restrict ls;
     SpuReg gpr[128];
     uint32_t &pc, &srr0, &stop_code, &event_stat, &event_mask;
     uint32_t (&fpscr)[4];
     bool& irq;
 
-    SLY4_SPU_INLINE explicit SpuBlockState(SPUContext& c)
-        : ctx(c), ls(c.ls), pc(c.pc), srr0(c.srr0), stop_code(c.stop_code), event_stat(c.event_stat),
+    SLY4_SPU_INLINE SpuBlockState(SPUContext& c, uint8_t* local_store)
+        : ctx(c), ls(local_store), pc(c.pc), srr0(c.srr0), stop_code(c.stop_code), event_stat(c.event_stat),
           event_mask(c.event_mask), fpscr(c.fpscr), irq(c.irq) {}
     template <int... R>
     SLY4_SPU_INLINE void load() { ((gpr[R] = ctx.gpr[R]), ...); }
@@ -90,7 +102,8 @@ uint32_t spu_block_size(const uint8_t* ls, uint32_t pc);
 void spu_register_blocks(const SpuBlockEntry* table, size_t count);
 size_t spu_block_count();
 const SpuBlockEntry* spu_block_table(size_t& count);
-// The compiled block for c.pc whose code matches the local store, or nullptr.
+// The compiled block for c.pc whose code matches the local store, or nullptr. Remembers it, so
+// that the next time blocks find it by themselves.
 SpuBlockFn spu_find_block(SPUContext& c);
 
 // Same contract as spu_run, with compiled blocks where they exist (and the interpreter
