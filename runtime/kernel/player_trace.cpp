@@ -36,7 +36,9 @@ bool g_on = false;
 int g_depth = 0;
 PadState g_pad;
 std::thread::id g_thread;
-std::vector<uint32_t> g_functions{0x1305C0, 0x261878, 0x269860, 0x26C920};
+// the last two give the contacts of the physics step
+constexpr uint32_t kContacts = 0x9D2620, kSurface = 0x9D1BD8;
+std::vector<uint32_t> g_functions{0x1305C0, 0x261878, 0x269860, 0x26C920, kContacts, kSurface};
 std::set<uint32_t> g_components;
 std::map<uint32_t, std::vector<uint8_t>> g_seen;
 std::array<rt::GenFn, kSlots> g_original{};
@@ -91,6 +93,7 @@ void watch_player(GuestMemory& m) {
         g_components.insert(component);
         watch(m, component, 0x700);
         if (const uint32_t body = rd(m, component + 0x20); rd(m, rd(m, component)) == rd(m, 0xB1C068)) {  // the physics
+            g_components.insert(body);
             watch(m, body, 0x40);
             watch(m, rd(m, body + 0x10), 0x280);
         }
@@ -105,9 +108,22 @@ void mark(PPUContext& c, GuestMemory& m, uint32_t function, int phase) {
     std::fwrite(&c.fpr[1], 8, 8, g_file);
 }
 
+// {contacts, count}: 0x40 bytes each, the other body at +0x20
+void watch_contacts(GuestMemory& m, uint32_t array) {
+    watch(m, array, 16);
+    const uint32_t list = rd(m, array), n = rd(m, array + 4);
+    if (!list || n > 64) return;
+    watch(m, list, n * 0x40);
+    for (uint32_t i = 0; i < n; ++i) {
+        const uint32_t body = rd(m, list + i * 0x40 + 0x20);
+        watch(m, body, 0x240);
+        if (const uint32_t count = rd(m, body + 0x80); count && count < 32) watch(m, rd(m, body + 0x7C), count * 16);
+    }
+}
+
 template <size_t N>
 void call(PPUContext& c, GuestMemory& m) {
-    const uint32_t self = uint32_t(c.gpr[3]), event = uint32_t(c.gpr[4]);
+    const uint32_t self = uint32_t(c.gpr[3]), event = uint32_t(c.gpr[4]), contacts = uint32_t(c.gpr[5]), surface = uint32_t(c.gpr[6]);
     const bool ours = g_on && std::this_thread::get_id() == g_thread && (self == g_player || g_components.contains(self));
     if (!ours) return g_original[N](c, m);
     mark(c, m, g_address[N], 0);
@@ -115,6 +131,8 @@ void call(PPUContext& c, GuestMemory& m) {
     g_original[N](c, m);
     --g_depth;
     watch(m, event, 0x40);
+    if (g_address[N] == kContacts) watch(m, event, 0x60), watch_contacts(m, contacts);
+    if (g_address[N] == kSurface) watch(m, surface, 0x40);
     mark(c, m, g_address[N], 1);
 }
 
