@@ -1,9 +1,11 @@
 #include "cpu/ppu_rt.h"
+#include "cpu/ppu_hook.h"
 #include "cpu/ppu_rt_trace.h"
 
 #include <algorithm>
 #include <atomic>
 #include <cstdlib>
+#include <utility>
 #include <vector>
 
 #include "core/log.h"
@@ -50,6 +52,12 @@ GenFn find_function(uint32_t addr) {
     auto it = std::lower_bound(g_functions.begin(), g_functions.end(), addr,
                                [](const FnEntry& e, uint32_t a) { return e.addr < a; });
     return it != g_functions.end() && it->addr == addr ? it->fn : nullptr;
+}
+
+GenFn replace_function(uint32_t addr, GenFn fn) {
+    for (FnEntry& e : g_functions)
+        if (e.addr == addr) return std::exchange(e.fn, fn);
+    return nullptr;
 }
 
 static bool is_hle(uint32_t target) {
