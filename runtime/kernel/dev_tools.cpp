@@ -32,6 +32,7 @@ constexpr GuestAddr kEpisodeManager = 0xF64C20;  // pointer
 constexpr GuestAddr kGame = 0xF65CA0;            // pointer
 constexpr GuestAddr kFrameTime = 0x11DE098;       // float, seconds: the step of the current frame
 constexpr GuestAddr kRefreshRate = 0x010C5A34;  // float: the game divides the VBlanks a frame took by it
+constexpr GuestAddr kRefreshesPerFrame = 0x010F0E68;  // 2 in film scenes, which the game runs at 30 fps
 constexpr GuestAddr kStartJob = 0x2E0930;        // (manager, job, goal, hub, hideout, 0, 0, 0, 1)
 constexpr GuestAddr kTeleportToGoal = 0x2E0498;  // (manager, goal, 1, 0)
 constexpr GuestAddr kToc = 0xF50800;
@@ -41,8 +42,10 @@ constexpr uint32_t kGoalName = 0xA00;  // hash of the goal's name
 struct Warp {
     std::string job;
     int goal = -1;       // by number
+    int percent = -1;    // or by its place among the goals of the level
     uint32_t hash = 0;   // or by the hash of its name
     double at = -1;
+    bool after_place = false;  // at counts from the start of the measurement at the place before
 };
 std::deque<Warp> g_warps;  // in order of time
 bool g_log = false;
@@ -166,17 +169,47 @@ std::string frame_stats(std::vector<float> v) {
 }
 
 // The frames at each place that --warp jumps to, without the first seconds, in which the jump
-// itself loads things.
+// itself loads things. A level load (a frame of more than a second) starts it again.
 struct Place {
     std::string name;
     double from = 0;
+    int short_frames = -1;  // after a load, until there are enough of them
     std::vector<float> ms;
     uint64_t flips = 0;
+    int late = 0, half_rate = 0;
 } g_place;
 constexpr double kPlaceSettles = 3;
+std::atomic<double> g_place_since{-1};
 void place_done() {
-    if (!g_place.name.empty()) SLY4_INFO("place %s: %s, %" PRIu64 " pictures", g_place.name.c_str(), frame_stats(g_place.ms).c_str(), rsx::flip_count() - g_place.flips);
+    g_place_since = -1;
+    if (!g_place.name.empty() && g_place.ms.empty()) SLY4_INFO("place %s: no frames", g_place.name.c_str());
+    else if (!g_place.name.empty())
+        SLY4_INFO("place %s: %s, %d late, %d at 30 fps by the game, %" PRIu64 " pictures", g_place.name.c_str(), frame_stats(g_place.ms).c_str(),
+                  g_place.late, g_place.half_rate, rsx::flip_count() - g_place.flips);
     g_place = {};
+}
+void place_frame(double t, float ms, uint32_t refreshes) {
+    if (g_place.name.empty()) return;
+    if (ms > 1000) {
+        g_place_since = -1;
+        g_place.short_frames = 0;
+        g_place.ms.clear();
+        g_place.late = g_place.half_rate = 0;
+    } else if (g_place.short_frames >= 0) {
+        g_place.short_frames = ms < 300 ? g_place.short_frames + 1 : 0;
+        if (g_place.short_frames < 10) return;
+        g_place.short_frames = -1;
+        g_place.from = t + kPlaceSettles;
+    } else if (t > g_place.from) {
+        if (g_place.ms.empty()) {
+            g_place.flips = rsx::flip_count() - 1;
+            g_place_since = t;
+        }
+        g_place.ms.push_back(ms);
+        const int n = std::max(1, int(refreshes));
+        g_place.half_rate += n > 1;
+        g_place.late += ms > n * 1000 / 60.0 + 3.3;
+    }
 }
 
 void captures(double t, float frame_ms) {
@@ -226,9 +259,10 @@ bool dev_warp(const std::string& spec) {
         Warp w;
         w.job = item.substr(0, std::min(at, colon));
         if (colon < at && item.compare(colon + 1, 2, "h_") == 0) w.hash = uint32_t(std::strtoul(item.c_str() + colon + 3, nullptr, 16));
-        else if (colon < at) w.goal = std::atoi(item.c_str() + colon + 1);
+        else if (colon < at) (item[at - 1] == '%' ? w.percent : w.goal) = std::atoi(item.c_str() + colon + 1);
+        w.after_place = item[at + 1] == '+';
         w.at = std::strtod(item.c_str() + at + 1, nullptr);
-        if (w.at < 0 || (!g_warps.empty() && w.at < g_warps.back().at)) return false;
+        if (w.at < 0 || (!w.after_place && !g_warps.empty() && w.at < g_warps.back().at)) return false;
         g_warps.push_back(w);
         first = end + 1;
     }
@@ -239,6 +273,11 @@ void dev_goal_log(bool on) { g_log = on; }
 
 bool dev_bench(const std::string& spec) {
     return std::sscanf(spec.c_str(), "%lf,%lf", &g_bench.after, &g_bench.seconds) == 2;
+}
+
+double dev_place_time() {
+    const double since = g_place_since;
+    return since < 0 ? -1 : now() - since;
 }
 
 bool dev_profile_now() { return g_bench.after < 0 || g_measuring; }
@@ -265,10 +304,7 @@ void dev_tick(PPUContext& c, GuestMemory& m) {
     ++frames;
     timeline::event(timeline::Kind::Frame, uint32_t(frames));
     captures(t, float((t - last) * 1000));
-    if (!g_place.name.empty() && t > g_place.from) {
-        if (g_place.ms.empty()) g_place.flips = rsx::flip_count() - 1;
-        g_place.ms.push_back(float((t - last) * 1000));
-    }
+    place_frame(t, float((t - last) * 1000), rd(m, kRefreshesPerFrame));
     worst = std::max(worst, t - last);
     last = t;
     game_time += std::bit_cast<float>(rd(m, kFrameTime));
@@ -315,10 +351,20 @@ void dev_tick(PPUContext& c, GuestMemory& m) {
             SLY4_INFO("dev: %.1f s goal %u/%u h_%08x state %u", t, i, n, rd(m, goal + kGoalName), state);
         it->second = state;
     }
-    if (g_warps.empty() || t < g_warps.front().at) return;
-    const Warp w = g_warps.front();
+    if (g_warps.empty()) return;
+    if (g_warps.front().after_place) {
+        constexpr double kGivesUp = 40;
+        if ((g_place_since < 0 || t < g_place_since + g_warps.front().at) && t < g_jump_at + kGivesUp) return;
+    } else if (t < g_warps.front().at) {
+        return;
+    }
+    Warp w = g_warps.front();
     place_done();
-    if (w.job.empty() && w.goal >= 0) g_place = {std::to_string(g_job_running) + ":" + std::to_string(w.goal), t + kPlaceSettles, {}, 0};
+    if (w.job == "end") return kernel().request_exit(0);
+    if (w.percent >= 0) w.goal = int(n) * w.percent / 100;
+    if (w.job.empty() && w.goal >= 0) g_place.name = std::to_string(g_job_running) + ":" + std::to_string(w.goal);
+    if (!w.job.empty()) g_place.name = w.job + " start";
+    g_place.from = t + kPlaceSettles;
     g_ready_at = -1;
     g_jump_at = t;
     g_loading_seen = false;

@@ -373,7 +373,8 @@ void start_watch_write(sly4::GuestMemory& mem, const std::string& spec) {
 // --press start@30,cross@34,lup@60:3: presses controller buttons at those seconds of the
 // run, for 250 ms or the given duration, to get through menus and move in scripted runs;
 // presses that overlap are held together, and it adds to the window's controller.
-// lup/ldown/lleft/lright push the left stick all the way.
+// lup/ldown/lleft/lright push the left stick all the way. "cross@p1" presses it 1 s after the
+// measurement began, at each place that --warp jumps to.
 bool start_presses(const std::string& spec) {
     struct Button {
         const char* name;
@@ -394,6 +395,7 @@ bool start_presses(const std::string& spec) {
     struct Press {
         const Button* button;
         double at, until;
+        bool at_place;  // counts from the start of the measurement at each place of --warp
     };
     std::vector<Press> presses;
     for (size_t i = 0; i < spec.size();) {
@@ -409,9 +411,10 @@ bool start_presses(const std::string& spec) {
             return false;
         }
         char* rest = nullptr;
-        const double t = std::strtod(item.c_str() + at + 1, &rest);
+        const bool at_place = item[at + 1] == 'p';
+        const double t = std::strtod(item.c_str() + at + (at_place ? 2 : 1), &rest);
         const double held = *rest == ':' ? std::strtod(rest + 1, nullptr) : 0.25;
-        presses.push_back({b, t, t + held});
+        presses.push_back({b, t, t + held, at_place});
     }
     std::thread([presses] {
         const auto t0 = std::chrono::steady_clock::now();
@@ -422,12 +425,13 @@ bool start_presses(const std::string& spec) {
             bool changed = false;
             finished = 0;
             for (size_t i = 0; i < presses.size(); ++i) {
-                const bool d = now >= presses[i].at && now < presses[i].until;
-                finished += now >= presses[i].until;
+                const double time = presses[i].at_place ? sly4::dev_place_time() : now;
+                const bool d = time >= presses[i].at && time < presses[i].until;
+                finished += !presses[i].at_place && time >= presses[i].until;
                 if (d == down[i]) continue;
                 down[i] = d;
                 changed = true;
-                if (d) SLY4_INFO("controle: %s (%.1f s)", presses[i].button->name, presses[i].at);
+                if (d && !presses[i].at_place) SLY4_INFO("controle: %s (%.1f s)", presses[i].button->name, presses[i].at);
             }
             if (changed) {
                 sly4::PadState s;

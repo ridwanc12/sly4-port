@@ -9,12 +9,14 @@
 namespace sly4 {
 
 // "JOB@SECONDS" starts a job by name or index, "JOB:h_HASH@SECONDS" at the goal with that name hash, ":GOAL@SECONDS" goes to a goal (number or h_hash of its name) of the job that runs.
-// Several items are separated by commas, in order of time.
+// Several items are separated by commas, in order of time. "+SECONDS" counts from the start of the measurement at the
+// place before, GOAL can be a percentage ("45%"), and "end" ends the run.
 bool dev_warp(const std::string& spec);
 // Measures frame times, or records a timeline (core/timeline.h), from AFTER seconds after the player
 // gets control in the last job of --warp, then ends the run.
 bool dev_bench(const std::string& spec);     // "AFTER,SECONDS"
 bool dev_timeline(const std::string& spec);  // "AFTER,SECONDS,FILE"
+double dev_place_time();  // seconds since the measurement at a place began, or -1
 bool dev_profile_now();  // --ppu-profile samples only the time --bench measures, or the whole run without it
 void dev_goal_log(bool on);  // logs every job, goal and level change
 
