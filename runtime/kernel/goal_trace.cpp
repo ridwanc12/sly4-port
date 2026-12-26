@@ -196,7 +196,7 @@ void end_cutscenes(GuestMemory& m, uint32_t game) {
 }
 
 void walk(PPUContext& c, GuestMemory& m, uint32_t game) {
-    constexpr double kFirstJob = 20, kStuck = 12, kLoading = 60;
+    constexpr double kFirstJob = 20, kStuck = 12, kLoading = 60, kAfterJob = 8;
     static const double start = seconds();
     const double t = seconds();
     if (g_walk.job < 0) return;
@@ -267,7 +267,7 @@ void walk(PPUContext& c, GuestMemory& m, uint32_t game) {
         g_walk.completed = 1;
         return;
     }
-    const double limit = n ? kStuck : kLoading;
+    const double limit = n ? kStuck : g_job ? kLoading : kAfterJob;
     const bool stays = g_walk.completed && g_walk.busy >= g_walk.updates * 3;
     if (t - g_walk.since < limit && !stays) return;
     const uint32_t to = uint32_t(g_walk.reached + 1);
