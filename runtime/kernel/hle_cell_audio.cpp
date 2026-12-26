@@ -135,9 +135,10 @@ void mix_port(GuestMemory& m, GuestAddr a, uint32_t channels, float level, float
 // The game's mixer is a SPURS task sharing five SPUs with the game's jobs, which run slower
 // here than on the PS3: during heavy frames it filled the next block too late, the block
 // was played empty and the sound broke up (a quarter of the blocks in Paris). A port that
-// was sounding and whose next block is still all zeros is held, its read index unchanged,
-// for up to kMaxHold periods: the device plays from the output's cushion meanwhile, and
-// the held blocks are caught up later (two a period while the game is ahead).
+// was sounding and has nothing written ahead is held, its read index unchanged, for up to
+// kMaxHold periods: the device plays from the output's cushion meanwhile, and the held blocks
+// are caught up later (two a period while the game is ahead). A silent block with sound after
+// it is not late: quiet sounds have many, and waiting for them broke up the other port.
 constexpr uint32_t kMaxHold = 8;   // 43 ms: about the cushion
 constexpr uint32_t kMaxDebt = 32;  // held blocks still to catch up (beyond: the clock just slipped)
 
@@ -149,6 +150,15 @@ bool block_has_sound(GuestMemory& m, GuestAddr a, uint32_t bytes) {
         if (w & 0x7FFFFFFFu) return true;
     }
     return false;
+}
+
+// Which of the port's blocks have sound, from the next one (bit 0) on.
+uint32_t sound_ahead(GuestMemory& m, uint32_t n, const Port& p) {
+    const uint32_t bytes = p.channels * kSamples * 4;
+    uint32_t mask = 0;
+    for (uint32_t b = 0; b < p.blocks; ++b)
+        mask |= uint32_t(block_has_sound(m, port_buffer(n) + uint32_t((p.position + b) % p.blocks) * bytes, bytes)) << b;
+    return mask;
 }
 
 // Every 5.33 ms: each running port gives up its current block (or none, or two; see above).
@@ -166,15 +176,16 @@ void audio_thread() {
         uint32_t steps = 1;
         {
             std::lock_guard<std::mutex> lk(g.lock);
-            bool late = false, ready = true;
+            bool late = false, ready = true, playing = false;
             for (uint32_t n = 0; n < kPorts; ++n) {
                 const Port& p = g.ports[n];
                 if (p.status != kStatusRun || !p.blocks) continue;
-                const uint32_t bytes = p.channels * kSamples * 4;
-                const bool sound = block_has_sound(m, port_buffer(n) + uint32_t(p.position % p.blocks) * bytes, bytes);
-                late |= p.sounding && !sound;
-                ready &= sound || !p.sounding;
+                const uint32_t ahead = sound_ahead(m, n, p);
+                playing |= ahead & 1;
+                late |= p.sounding && !ahead;
+                ready &= (ahead & 3) == 3 || !p.sounding;
             }
+            late &= !playing;
             if (late && held < kMaxHold) {
                 steps = 0;
                 ++held;
