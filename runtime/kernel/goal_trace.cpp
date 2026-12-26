@@ -12,7 +12,8 @@
 
 // Lines: FRAME KIND PATH ... with PATH = place in the goal tree, "3.0.1". The first line of a goal names it.
 //   N path hash table state flags       a goal of the job
-//   E path player w0..w7                an event for a top goal, not the one of each frame
+//   E path player w0..w7                an event for a top goal
+//   U path seconds                      its update of each frame
 //   S path old new caller               its set-state function
 //   s path old new                      a state that changed by another way
 //   C path count                        completions so far
@@ -63,10 +64,14 @@ Hooks g_update, g_set;
 template <size_t N>
 void update(PPUContext& c, GuestMemory& m) {
     const uint32_t goal = uint32_t(c.gpr[3]), event = uint32_t(c.gpr[5]);
-    if (const auto it = g_goals.find(goal); it != g_goals.end() && it->second.path.find('.') == std::string::npos && rd(m, event) != kEachFrame) {
-        std::fprintf(line('E'), "%s %u", it->second.path.c_str(), uint32_t(c.gpr[4]));
-        for (uint32_t i = 0; i < 8; ++i) std::fprintf(g_file, " %08x", rd(m, event + i * 4));
-        std::fprintf(g_file, "\n");
+    if (const auto it = g_goals.find(goal); it != g_goals.end() && it->second.path.find('.') == std::string::npos) {
+        if (rd(m, event) == kEachFrame) {
+            std::fprintf(line('U'), "%s %.6f\n", it->second.path.c_str(), double(std::bit_cast<float>(rd(m, kFrameTime))));
+        } else {
+            std::fprintf(line('E'), "%s %u", it->second.path.c_str(), uint32_t(c.gpr[4]));
+            for (uint32_t i = 0; i < 8; ++i) std::fprintf(g_file, " %08x", rd(m, event + i * 4));
+            std::fprintf(g_file, "\n");
+        }
     }
     g_update.original[N](c, m);
 }
