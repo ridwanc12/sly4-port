@@ -7,6 +7,7 @@
 #include <cstdio>
 
 #include "core/log.h"
+#include "core/timeline.h"
 #include "kernel/guest_alloc.h"
 #include "kernel/kernel.h"
 #include "loader/elf_loader.h"
@@ -217,10 +218,13 @@ void HleTable::call(PPUContext& c, GuestMemory& m, uint32_t target) {
     }
     if (call_hook_) call_hook_(c, m, im.name.c_str());
     const auto t0 = log.timing ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
+    timeline::event(timeline::Kind::CallBegin, uint32_t(c.lr) & ~3u, reinterpret_cast<uint64_t>(im.name.c_str()),
+                    c.gpr[3] << 32 | uint32_t(c.gpr[4]));
     if (im.fn)
         im.fn(c, m);
     else
         c.gpr[3] = 0;
+    timeline::event(timeline::Kind::CallEnd, 0, 0, c.gpr[3]);
     if (log.timing) {
         const PpuThread* t = current_thread();
         log.timeline(t ? t->name.c_str() : "?", im.name.c_str(), t0);
@@ -235,6 +239,8 @@ void HleTable::trace_lle(PPUContext& c, uint32_t target) {
     if (it == lle_names_.end()) return;
     it->second.calls.fetch_add(1, std::memory_order_relaxed);
     const char* name = it->second.name.c_str();
+    timeline::event(timeline::Kind::CallBegin, uint32_t(c.lr) & ~3u, reinterpret_cast<uint64_t>(name),
+                    c.gpr[3] << 32 | uint32_t(c.gpr[4]));
     if (call_hook_) call_hook_(c, *mem_, name);
     PpuThread* t = current_thread();
     static const char* n = std::getenv("SLY4_SPURS2_SPUS");

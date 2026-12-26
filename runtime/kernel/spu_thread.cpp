@@ -9,6 +9,7 @@
 
 #include "core/host_sleep.h"
 #include "core/log.h"
+#include "core/timeline.h"
 #include "cpu/guest_atomic.h"
 #include "cpu/spu_blocks.h"
 #include "kernel/kernel.h"
@@ -113,6 +114,7 @@ SpuChannelResult SpuThread::read(SPUContext& c, uint32_t ch, uint32_t& value) {
     bool waited = false, late = false;
     auto found = [&](uint32_t ev) {
         if (!waited) return;
+        timeline::event(timeline::Kind::SpuWake, c.pc, ch, ev);
         if (g_spu_timeline && idle_since) {
             const double now = steady_ms_now();
             if (now - idle_since > 1.0)
@@ -164,6 +166,7 @@ SpuChannelResult SpuThread::read(SPUContext& c, uint32_t ch, uint32_t& value) {
         // Atomic writes to any line wake the SPUs (wake_spus); a line written while we looked
         // is looked at again at once.
         if (g_line_epoch.load() != seen) continue;
+        if (!waited) timeline::event(timeline::Kind::SpuWait, c.pc, ch);
         waited = true;
         if (g_spu_timeline && !idle_since) idle_since = steady_ms_now();
         const auto w0 = std::chrono::steady_clock::now();

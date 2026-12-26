@@ -9,6 +9,7 @@ add_library(sly4_runtime STATIC
     gpu/vulkan_context.cpp
     core/host_sleep.cpp
     core/inflate.cpp
+    core/timeline.cpp
     loader/elf_loader.cpp
     loader/image_report.cpp
     loader/nid.cpp

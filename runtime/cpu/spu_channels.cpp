@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "core/log.h"
+#include "core/timeline.h"
 #include "cpu/guest_atomic.h"
 #include "cpu/spu_context.h"
 
@@ -132,6 +133,7 @@ void run_list(SPUContext& c, uint32_t tag) {
 
 SpuChannelResult spu_mfc_command(SPUContext& c, uint32_t cmd) {
     const uint32_t lsa = c.mfc.lsa, ea = c.mfc.eal, size = c.mfc.size;
+    timeline::event(timeline::Kind::SpuDma, c.pc, uint64_t(cmd) << 32 | size, uint64_t(lsa) << 32 | ea);
     switch (cmd) {
         case 0x20: case 0x21: case 0x22:  // put, putb, putf
             transfer(c, true, lsa, ea, size);

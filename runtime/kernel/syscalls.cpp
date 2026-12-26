@@ -12,6 +12,7 @@
 
 #include "core/host_sleep.h"
 #include "core/log.h"
+#include "core/timeline.h"
 #include "kernel/hle.h"
 #include "loader/elf_loader.h"
 #include "kernel/kernel.h"
@@ -266,10 +267,13 @@ void syscall_dispatch(PPUContext& c, GuestMemory& m) {
         log.record(line);
     }
     const auto t0 = log.timing ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
+    timeline::event(timeline::Kind::CallBegin, uint32_t(c.lr) & ~3u, reinterpret_cast<uint64_t>(e && e->name ? e->name : "syscall ?"),
+                    c.gpr[3] << 32 | uint32_t(c.gpr[4]));
     if (e && e->fn)
         e->fn(c, m);
     else
         c.gpr[3] = CELL_OK;
+    timeline::event(timeline::Kind::CallEnd, 0, 0, c.gpr[3]);
     if (log.timing) {
         const PpuThread* th = current_thread();
         char where[96];  // per call site: the same syscall polls different things

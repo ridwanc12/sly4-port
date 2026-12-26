@@ -168,6 +168,12 @@ bool parse_args(int argc, char** argv, Args& out) {
                 o.bot = bot != 0;
                 sly4::boss_trace(o);
             }
+        } else if (std::strcmp(argv[i], "--bench") == 0) {  // AFTER,SECONDS
+            std::string spec;
+            ok = value(spec) && sly4::dev_bench(spec);
+        } else if (std::strcmp(argv[i], "--timeline") == 0) {  // AFTER,SECONDS,FILE
+            std::string spec;
+            ok = value(spec) && sly4::dev_timeline(spec);
         } else if (std::strcmp(argv[i], "--goal-log") == 0) {
             sly4::dev_goal_log(true);
         } else if (std::strcmp(argv[i], "--no-window") == 0) {

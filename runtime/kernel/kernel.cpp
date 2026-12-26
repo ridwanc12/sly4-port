@@ -161,6 +161,7 @@ uint64_t Kernel::alloc_tls(PpuThread& t) {
 }
 
 int Kernel::run_main() {
+    name_host_thread("main_thread");
     auto tp = std::make_shared<PpuThread>();
     PpuThread& t = *tp;
     t.id = next_thread_id();

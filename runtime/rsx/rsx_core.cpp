@@ -15,6 +15,7 @@
 
 #include "core/host_sleep.h"
 #include "core/log.h"
+#include "core/timeline.h"
 #include "core/png.h"
 #include "kernel/kernel.h"
 #include "rsx/rsx_backend.h"
@@ -67,8 +68,11 @@ std::map<uint32_t, uint64_t> g_self_jump_at;  // RSX thread only
 // Adds the time of its scope to a counter.
 struct Span {
     std::atomic<uint64_t>& acc;
+    uint32_t work = ~0u;  // for the timeline
     std::chrono::steady_clock::time_point t0 = std::chrono::steady_clock::now();
+    uint64_t tsc0 = __rdtsc();
     ~Span() {
+        if (work != ~0u) timeline::event(timeline::Kind::RsxWork, work, tsc0);
         acc.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count()),
                       std::memory_order_relaxed);
     }
@@ -193,7 +197,10 @@ void Processor::method(uint32_t reg, uint32_t arg, uint32_t index) {
             if (GuestAddr a = dma_address(s_.reg(nv406e::SemaphoreContext), s_.reg(nv406e::SemaphoreOffset))) {
                 Span sp{g_count.t_acquire};
                 const double t0 = g_timeline ? steady_ms() : 0;
+                const bool waits = m_.read<uint32_t>(a) != arg;
+                if (waits) timeline::event(timeline::Kind::RsxWait, a, arg);
                 for (int i = 0; m_.read<uint32_t>(a) != arg && !kernel().exited(); ++i) host_sleep_us(i < 100 ? 10 : 500);
+                if (waits) timeline::event(timeline::Kind::RsxWake, a);
                 if (g_timeline && steady_ms() - t0 > 1.0)
                     SLY4_INFO("%10.3f ms RSX: esperou %.2f ms no semáforo 0x%08X = 0x%X", steady_ms(), steady_ms() - t0, a, arg);
             }
@@ -208,6 +215,7 @@ void Processor::method(uint32_t reg, uint32_t arg, uint32_t index) {
             break;
         case BackEndWriteSemaphoreRelease:
             if (GuestAddr a = dma_address(s_.reg(SetContextDmaSemaphore), s_.reg(SetSemaphoreOffset))) {
+                timeline::event(timeline::Kind::RsxLabel, a, arg);
                 m_.write<uint32_t>(a, (arg & 0xFF00FF00) | ((arg & 0xFF) << 16) | ((arg >> 16) & 0xFF));
                 if (g_timeline) SLY4_INFO("%10.3f ms RSX: label em 0x%08X = 0x%X", steady_ms(), a, m_.read<uint32_t>(a));
             }
@@ -227,7 +235,7 @@ void Processor::method(uint32_t reg, uint32_t arg, uint32_t index) {
         case ClearSurface:
             g_count.clears.fetch_add(1, std::memory_order_relaxed);
             if (g_backend) {
-                Span sp{g_count.t_clear};
+                Span sp{g_count.t_clear, 1};
                 g_backend->clear(m_, s_, arg);
             }
             break;
@@ -261,15 +269,16 @@ void Processor::method(uint32_t reg, uint32_t arg, uint32_t index) {
         case nv0039::BufferNotify: copy_buffer(); break;
         case nv3089::ImageInOffset: break;
         case nv3089::ImageIn: {
-            Span sp{g_count.t_blit};
+            Span sp{g_count.t_blit, 2};
             scaled_blit();
             break;
         }
         case GcmFlipCommand: {
             const uint64_t n = g_count.flips.fetch_add(1) + 1;
+            timeline::event(timeline::Kind::RsxFlip, uint32_t(n));
             if (g_timeline) SLY4_INFO("%10.3f ms RSX: flip %" PRIu64, steady_ms(), n);
             if (g_backend) {
-                Span sp{g_count.t_flip};
+                Span sp{g_count.t_flip, 3};
                 g_backend->flip(m_, s_, arg);
             }
             if (n == 1 || n % 600 == 0) SLY4_INFO("RSX: %" PRIu64 " flips (buffer %u)", n, arg);
@@ -291,7 +300,7 @@ void Processor::end_draw() {
                                std::memory_order_relaxed);
     static const bool no_draw = std::getenv("SLY4_SKIP_DRAWS") != nullptr;
     if (g_backend && !no_draw) {
-        Span sp{g_count.t_draw};
+        Span sp{g_count.t_draw, 0};
         g_backend->draw(m_, s_, draw_);
     }
 }
@@ -462,6 +471,7 @@ void Processor::run() {
         uint32_t get = m_.read<uint32_t>(g_control + 4);
         const uint32_t put = m_.read<uint32_t>(g_control);
         if (get == put) {  // idle: poll often at first, the PPU usually sends more soon
+            timeline::event(timeline::Kind::RsxIdle, 0, put);
             Span sp{g_count.t_idle};
             host_sleep_us(idle < 200 ? 20 : 1000);
             ++idle;
@@ -489,6 +499,7 @@ void Processor::run() {
                 ++g_self_jump_at[ea];  // where (guest address): who rewrites it, see --watch-line
                 if (!waiting_since) waiting_since = steady_ms();
                 Span sp{g_count.t_self};
+                timeline::event(timeline::Kind::RsxIdle, 1, ea);
                 host_sleep_us(20);
                 continue;
             }

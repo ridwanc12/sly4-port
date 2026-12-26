@@ -1,0 +1,9 @@
+#!/bin/bash
+# bench.sh NAME JOB[:h_HASH] [RUNS] [run.sh options]: frame times of 12 s of play, 6 s after the load, player at rest.
+# Prints one line per run and the median run. Nothing else may use the processor meanwhile.
+cd "$(dirname "$0")/../.."; n=$1; job=$2; runs=${3:-3}; shift; shift; shift
+for i in $(seq $runs); do
+  tools/play/run.sh $n.$i 75 --goal-log --press "start@14,start@17" --warp "$job@20" --bench 6,12 "$@" > /dev/null
+  grep -a "bench:" out/$n.$i/log.txt | sed "s/^\[info\] bench: /$n.$i /" || echo "$n.$i no result"
+done | tee out/$n.bench
+[ $runs -gt 1 ] && sort -t, -k2 -g -k2.2 out/$n.bench | awk '{l[NR]=$0} END{print "median run: " l[int((NR+1)/2)]}'

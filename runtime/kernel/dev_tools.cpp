@@ -1,6 +1,7 @@
 #include "kernel/dev_tools.h"
 
 #include "core/log.h"
+#include "core/timeline.h"
 #include "kernel/kernel.h"
 #include "kernel/spu_thread.h"
 
@@ -12,6 +13,7 @@
 #include <deque>
 #include <map>
 #include <string>
+#include <vector>
 
 #include <windows.h>
 
@@ -37,6 +39,19 @@ struct Warp {
 };
 std::deque<Warp> g_warps;  // in order of time
 bool g_log = false;
+
+// --bench AFTER,SECONDS and --timeline AFTER,SECONDS,FILE: AFTER counts from the end of the
+// level load that follows the last jump: ten short frames after a long one.
+struct Capture {
+    double after = -1, seconds = 0;
+    std::string file;
+    bool running = false, done = false;
+};
+Capture g_bench, g_record;
+double g_ready_at = -1, g_jump_at = -1;
+bool g_loading_seen = false;
+int g_short_frames = 0;
+std::vector<float> g_frame_ms;
 bool g_listed = false;
 int g_job_running = -1;
 uint32_t g_level = 0;
@@ -121,6 +136,42 @@ void log_threads(double seconds) {
     SLY4_INFO("dev: threads: %s", line.c_str());
 }
 
+void captures(double t, float frame_ms) {
+    if (g_bench.after < 0 && g_record.after < 0) return;
+    if (g_ready_at < 0 && g_warps.empty() && g_jump_at >= 0) {
+        g_loading_seen |= frame_ms > 1000;
+        g_short_frames = frame_ms < 300 ? g_short_frames + 1 : 0;
+        if (g_short_frames >= 10 && (g_loading_seen || t > g_jump_at + 8)) {
+            g_ready_at = t;
+            SLY4_INFO("dev: %.1f s ready", t);
+        }
+    }
+    if (g_ready_at < 0) return;
+    const auto due = [&](Capture& k) {  // 1 starts, 2 ends
+        if (k.after < 0 || k.done || t < g_ready_at + k.after) return 0;
+        if (!k.running) return k.running = true, 1;
+        if (t < g_ready_at + k.after + k.seconds) return 0;
+        return k.done = true, 2;
+    };
+    if (g_bench.running && !g_bench.done) g_frame_ms.push_back(frame_ms);
+    if (due(g_bench) == 2) {
+        std::vector<float> v = g_frame_ms;
+        std::sort(v.begin(), v.end());
+        double sum = 0;
+        for (float f : v) sum += f;
+        const auto at = [&](double p) { return double(v[size_t(p * double(v.size() - 1))]); };
+        SLY4_INFO("bench: %zu frames, %.2f fps, median %.2f ms, 90%% %.2f ms, 99%% %.2f ms, worst %.2f ms", v.size(),
+                  1000 * double(v.size()) / sum, at(0.5), at(0.9), at(0.99), at(1));
+        log_threads(g_bench.seconds);
+    } else if (g_bench.running && g_frame_ms.empty()) {
+        log_threads(1);
+    }
+    const int r = due(g_record);
+    if (r == 1) timeline::start();
+    if (r == 2) SLY4_INFO("timeline: %s %s", g_record.file.c_str(), timeline::stop(g_record.file) ? "written" : "FAILED");
+    if ((g_bench.after < 0 || g_bench.done) && (g_record.after < 0 || g_record.done)) kernel().request_exit(0);
+}
+
 }  // namespace
 
 bool dev_warp(const std::string& spec) {
@@ -143,12 +194,25 @@ bool dev_warp(const std::string& spec) {
 
 void dev_goal_log(bool on) { g_log = on; }
 
+bool dev_bench(const std::string& spec) {
+    return std::sscanf(spec.c_str(), "%lf,%lf", &g_bench.after, &g_bench.seconds) == 2;
+}
+
+bool dev_timeline(const std::string& spec) {
+    int used = 0;
+    if (std::sscanf(spec.c_str(), "%lf,%lf,%n", &g_record.after, &g_record.seconds, &used) != 2 || !used) return false;
+    g_record.file = spec.substr(size_t(used));
+    return !g_record.file.empty();
+}
+
 void dev_tick(PPUContext& c, GuestMemory& m) {
-    if (!g_log && g_warps.empty()) return;
+    if (!g_log && g_warps.empty() && g_bench.after < 0 && g_record.after < 0) return;
     const double t = now();
     static double fps_from = t, worst = 0, last = t, game_time = 0;
     static int frames = 0;
     ++frames;
+    timeline::event(timeline::Kind::Frame, uint32_t(frames));
+    captures(t, float((t - last) * 1000));
     worst = std::max(worst, t - last);
     last = t;
     game_time += std::bit_cast<float>(rd(m, kFrameTime));
@@ -197,6 +261,10 @@ void dev_tick(PPUContext& c, GuestMemory& m) {
     }
     if (g_warps.empty() || t < g_warps.front().at) return;
     const Warp w = g_warps.front();
+    g_ready_at = -1;
+    g_jump_at = t;
+    g_loading_seen = false;
+    g_short_frames = 0;
     g_warps.pop_front();
     if (w.job.empty()) {  // ":GOAL" acts on the job that runs
         uint32_t goal = 0;

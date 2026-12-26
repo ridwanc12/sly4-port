@@ -6,6 +6,7 @@
 #include <cstring>
 
 #include "core/log.h"
+#include "core/timeline.h"
 
 namespace sly4 {
 
@@ -22,6 +23,7 @@ std::mutex& guest_line_lock(GuestAddr ea) { return g_locks[(ea >> 7) % kStripes]
 void set_line_write_hook(LineWriteHook h) { g_hook = h; }
 
 void guest_line_written(GuestAddr ea) {
+    timeline::event(timeline::Kind::LineWrite, ea & ~127u);
     if (LineWriteHook h = g_hook.load(std::memory_order_relaxed)) h(ea & ~127u);
 }
 
