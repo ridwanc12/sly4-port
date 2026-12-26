@@ -3,6 +3,7 @@
 // when another writer changes the line.
 #include "check.h"
 
+#include <atomic>
 #include <chrono>
 #include <cstring>
 #include <memory>
@@ -86,6 +87,43 @@ TEST(spu_thread_lock_line_lost_event) {
     // putllc of a line whose reservation was lost fails.
     CHECK(spu_mfc_command(c, 0xB4) == SpuChannelResult::Ok);
     CHECK_EQ(c.atomic_stat, 1u);
+}
+
+// A put over an RSX jump to itself: whoever sees the jump change finds the rest of the
+// segment already written.
+TEST(spu_put_releases_the_rsx_last) {
+    auto mem = std::make_unique<GuestMemory>();
+    auto ls = std::make_unique<SpuLocalStore>();
+    constexpr GuestAddr kSegment = 0x20010400;
+    constexpr uint32_t kSize = 256, kJump = 0x20000000 | (kSegment & 0xFFFFF);
+    CHECK(mem->reserve() && mem->commit(kSegment & ~0xFFFFu, 0x10000, Protection::ReadWrite));
+    SPUContext c;
+    c.ls = ls->data;
+    c.mem = mem.get();
+    auto* words = reinterpret_cast<std::atomic<uint32_t>*>(mem->host(kSegment));
+    std::atomic<uint32_t> round{0}, seen{0};
+    uint32_t early = 0;
+    constexpr uint32_t kRounds = 200000;
+    std::thread rsx([&] {
+        for (uint32_t n = 1; n <= kRounds; ++n) {
+            while (round.load(std::memory_order_acquire) != n) {}
+            while (words[0].load(std::memory_order_acquire) == byteswap(kJump)) {}
+            if (words[kSize / 4 - 1].load(std::memory_order_acquire) != n) ++early;
+            seen.store(n, std::memory_order_release);
+        }
+    });
+    for (uint32_t n = 1; n <= kRounds; ++n) {
+        for (uint32_t i = 0; i < kSize; i += 4) std::memcpy(ls->data + 0x1000 + i, &n, 4);
+        words[0].store(byteswap(kJump), std::memory_order_release);
+        round.store(n, std::memory_order_release);
+        c.mfc.lsa = 0x1000;
+        c.mfc.eal = kSegment;
+        c.mfc.size = kSize;
+        spu_mfc_command(c, 0x20);  // put
+        while (seen.load(std::memory_order_acquire) != n) {}
+    }
+    rsx.join();
+    CHECK_EQ(early, 0u);
 }
 
 // A putllc writes only the bytes the SPU changed: a plain store to another part of the

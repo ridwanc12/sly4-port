@@ -73,6 +73,26 @@ void copy_lines(uint8_t* dst, const uint8_t* src, GuestAddr ea, uint32_t size) {
     }
 }
 
+// Is the word at ea an RSX jump to itself? The offsets the RSX uses keep the low 20 bits of
+// the address, because memory is mapped for it in whole MiB.
+bool holds_rsx(const uint8_t* p, GuestAddr ea) {
+    uint32_t w;
+    std::memcpy(&w, p, 4);
+    w = __builtin_bswap32(w);
+    return ((w & 0xE0000003) == 0x20000000 || (w & 3) == 1) && ((w ^ ea) & 0xFFFFC) == 0;
+}
+
+// The RSX waits in a jump to itself until an SPU writes a segment of commands over it. It
+// goes on when that word changes, so the word must change last: an SPU thread that lost its
+// processor half way let the RSX run into the commands of an old frame.
+void put_lines(uint8_t* dst, const uint8_t* src, GuestAddr ea, uint32_t size) {
+    if (size > 16 && !((ea | size) & 15) && holds_rsx(dst, ea)) {
+        copy_lines(dst + 16, src + 16, ea + 16, size - 16);
+        size = 16;
+    }
+    copy_lines(dst, src, ea, size);
+}
+
 void transfer(SPUContext& c, bool put, uint32_t lsa, uint32_t ea, uint32_t size) {
     lsa &= kSpuLsMask;
     if (lsa + size > kSpuLsSize) size = kSpuLsSize - lsa;  // never past the local store
@@ -94,7 +114,7 @@ void transfer(SPUContext& c, bool put, uint32_t lsa, uint32_t ea, uint32_t size)
         return;
     }
     if (put) {
-        copy_lines(main, c.ls + lsa, ea, size);
+        put_lines(main, c.ls + lsa, ea, size);
         guest_range_stored(ea, size);
     } else {
         copy_lines(c.ls + lsa, main, ea, size);
