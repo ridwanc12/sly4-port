@@ -59,6 +59,7 @@ struct Counters {
     std::atomic<uint64_t> t_idle{0}, t_self{0}, t_acquire{0}, t_draw{0}, t_flip{0}, t_clear{0}, t_blit{0};
 };
 Counters g_count;
+void (*g_flip_hook)() = nullptr;
 bool g_timeline = false;  // --rsx-timeline: log long waits and flips with the absolute time
 double steady_ms() {
     return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count();
@@ -210,7 +211,7 @@ void Processor::method(uint32_t reg, uint32_t arg, uint32_t index) {
                 const double t0 = g_timeline ? steady_ms() : 0;
                 const bool waits = m_.read<uint32_t>(a) != arg;
                 if (waits) timeline::event(timeline::Kind::RsxWait, a, arg);
-                for (int i = 0; m_.read<uint32_t>(a) != arg && !kernel().exited(); ++i) host_sleep_us(i < 100 ? 10 : 500);
+                for (int i = 0; m_.read<uint32_t>(a) != arg && !kernel().exited(); ++i) host_sleep_us(i < 100 ? 10 : 50);
                 if (waits) timeline::event(timeline::Kind::RsxWake, a);
                 if (g_timeline && steady_ms() - t0 > 1.0)
                     SLY4_INFO("%10.3f ms RSX: esperou %.2f ms no semáforo 0x%08X = 0x%X", steady_ms(), steady_ms() - t0, a, arg);
@@ -292,6 +293,7 @@ void Processor::method(uint32_t reg, uint32_t arg, uint32_t index) {
                 Span sp{g_count.t_flip, 3};
                 g_backend->flip(m_, s_, arg);
             }
+            if (g_flip_hook) g_flip_hook();
             if (n == 1 || n % 600 == 0) SLY4_INFO("RSX: %" PRIu64 " flips (buffer %u)", n, arg);
             break;
         }
@@ -667,6 +669,7 @@ std::atomic<uint64_t> g_gpu_ns{0};
 void add_gpu_time(uint64_t ns) { g_gpu_ns.fetch_add(ns, std::memory_order_relaxed); }
 uint64_t gpu_time_ns() { return g_gpu_ns.load(std::memory_order_relaxed); }
 
+void set_flip_hook(void (*hook)()) { g_flip_hook = hook; }
 uint64_t flip_count() { return g_count.flips.load(std::memory_order_relaxed); }
 
 void summary() {

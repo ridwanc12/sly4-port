@@ -55,6 +55,8 @@ void capture_note(const std::string& line);
 void summary();
 // Frames the game has shown so far (flips), for the frame rate in the window title.
 uint64_t flip_count();
+// Called on the RSX thread for each flip command, before the commands that follow it.
+void set_flip_hook(void (*hook)());
 // Time the graphics card has worked so far, as the backend measures it.
 void add_gpu_time(uint64_t ns);
 uint64_t gpu_time_ns();

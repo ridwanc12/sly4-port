@@ -55,6 +55,8 @@ struct Gcm {
     bool zcull[8] = {};
     GuestAddr vblank_handler = 0;
     std::atomic<uint64_t> vblank_count{0};
+    std::atomic<uint32_t> flip_mode{2};       // CELL_GCM_DISPLAY_*
+    std::atomic<bool> flip_queued{false};  // a flip waits for the VBlank
 };
 Gcm g;
 
@@ -101,6 +103,16 @@ void gcm_callback(PPUContext& c, GuestMemory& m) {
     c.gpr[3] = CELL_OK;
 }
 
+// In VSYNC mode a flip takes place at the next VBlank. Until then the flip label is not zero:
+// cellGcmSetWaitFlip makes the RSX wait for that at the start of the next frame, and with it
+// the game, which would otherwise draw more frames than the display shows.
+constexpr uint32_t kFlipLabel = 0x10, kDisplayVsync = 2;
+void flip_hook() {
+    if (g.flip_mode != kDisplayVsync) return;
+    kernel().mem().write<uint32_t>(g.labels + kFlipLabel, 0x80000000u);
+    g.flip_queued = true;
+}
+
 // VBlank: the counter, and the game's handler on an interrupt thread.
 double g_vblank_hz = 60000.0 / 1001;
 void vblank_thread(PpuThread& t) {
@@ -110,6 +122,7 @@ void vblank_thread(PpuThread& t) {
         next += std::chrono::nanoseconds(int64_t(1e9 / g_vblank_hz));
         host_sleep_until(next);
         g.vblank_count.fetch_add(1);
+        if (g.flip_queued.exchange(false)) m.write<uint32_t>(g.labels + kFlipLabel, 0);
         GuestAddr handler;
         {
             std::lock_guard<std::mutex> lk(g.lock);
@@ -172,6 +185,7 @@ void _cellGcmInitBody(PPUContext& c, GuestMemory& m) {
     g.initialized = true;
 
     rsx::start(m, g.control, g.labels);
+    rsx::set_flip_hook(flip_hook);
     kernel().start_native_thread("_gcm_intr_thread", vblank_thread);
     SLY4_INFO("cellGcm: comandos em 0x%08X (%u fragmentos de 32 KiB), IO 0x%08X + %u MiB, memória local 0x%08X + %u MiB",
               g.buffer, g.fragments, io_address, io_size >> 20, kLocalBase, kLocalSize >> 20);
@@ -330,6 +344,7 @@ void cellGcmSetVBlankHandler(PPUContext& c, GuestMemory&) {
     std::lock_guard<std::mutex> lk(g.lock);
     g.vblank_handler = a32(c, 3);
 }
+void cellGcmSetFlipMode(PPUContext& c, GuestMemory&) { g.flip_mode = a32(c, 3); }
 void cellGcmGetVBlankCount(PPUContext& c, GuestMemory&) { c.gpr[3] = uint32_t(g.vblank_count.load()); }
 
 // The flip command in the FIFO: (count 1 << 18) | 0xFEAC, then the buffer id. Writes a
@@ -405,7 +420,7 @@ HleModule hle_cell_gcm_sys() {
                 {"cellGcmBindZcull", cellGcmBindZcull<true>},
                 {"cellGcmUnbindZcull", cellGcmBindZcull<false>},
                 {"cellGcmSetDisplayBuffer", cellGcmSetDisplayBuffer},
-                {"cellGcmSetFlipMode", ok},
+                {"cellGcmSetFlipMode", cellGcmSetFlipMode},
                 {"cellGcmResetFlipStatus", ok},
                 {"cellGcmSetVBlankFrequency", ok},
                 {"cellGcmSetVBlankHandler", cellGcmSetVBlankHandler},
