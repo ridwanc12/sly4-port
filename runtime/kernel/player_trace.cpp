@@ -26,7 +26,7 @@ namespace {
 
 constexpr GuestAddr kGame = 0xF65CA0, kStates = 0xF64780, kStatesEnd = 0xF64940;
 constexpr GuestAddr kStatics = 0xF60000, kStaticsEnd = 0x11F0000;
-constexpr uint32_t kPlayer = 0x1078, kComponents = 0xF8, kChunk = 16;
+constexpr uint32_t kPlayer = 0x1078, kComponents = 0xF8, kAnimation = 0x190, kChunk = 16;
 constexpr size_t kSlots = 96;
 
 FILE* g_file = nullptr;
@@ -80,6 +80,23 @@ void watch(GuestMemory& m, uint32_t at, uint32_t bytes) {
     }
 }
 
+// an animation component: its player, the tracks, and the clip and time of each
+void watch_animations(GuestMemory& m, uint32_t player) {
+    const uint32_t vector = rd(m, player + 0x5C), list = rd(m, vector), n = vector ? rd(m, vector + 8) >> 16 : 0;
+    if (!list || n > 16) return;
+    watch(m, player, 0x80);
+    watch(m, vector, 16);
+    watch(m, list, n * 4);
+    for (uint32_t i = 0; i < n; ++i) {
+        const uint32_t track = rd(m, list + i * 4), playing = rd(m, track + 0x20), clip = rd(m, playing + 0x28);
+        watch(m, track, 0x40);
+        if (!playing) continue;
+        watch(m, playing, 0x80);
+        watch(m, clip, 0x20);
+        watch(m, clip ? rd(m, clip + 0xC) : 0, 0x20);
+    }
+}
+
 void watch_player(GuestMemory& m) {
     watch(m, g_player, 0x1000);
     for (const uint32_t field : {0xF4u, 0x17Cu, 0x180u, 0x184u, 0x188u}) watch(m, rd(m, g_player + field), 0x300);
@@ -93,11 +110,13 @@ void watch_player(GuestMemory& m) {
     const uint32_t n = vector ? m.read<uint16_t>(vector + 8) : 0;
     watch(m, vector, 16);
     watch(m, list, n * 4);
+    watch_animations(m, rd(m, rd(m, g_player + kAnimation) + 0x24));
     g_components.clear();
     for (uint32_t i = 0; i < n; ++i) {
         const uint32_t component = rd(m, list + i * 4);
         g_components.insert(component);
         watch(m, component, 0x700);
+        if (rd(m, component + 0xC) == 3) watch(m, rd(m, component + 0x88), 0x100);  // the running attack
         if (const uint32_t body = rd(m, component + 0x20); rd(m, rd(m, component)) == rd(m, 0xB1C068)) {  // the physics
             g_components.insert(body);
             watch(m, body, 0x40);
