@@ -15,6 +15,7 @@ bool dev_warp(const std::string& spec);
 // gets control in the last job of --warp, then ends the run.
 bool dev_bench(const std::string& spec);     // "AFTER,SECONDS"
 bool dev_timeline(const std::string& spec);  // "AFTER,SECONDS,FILE"
+bool dev_profile_now();  // --ppu-profile samples only the time --bench measures, or the whole run without it
 void dev_goal_log(bool on);  // logs every job, goal and level change
 
 // Called by the game's main thread once per frame (cellSysutilCheckCallback).

@@ -4,8 +4,10 @@
 #include "core/timeline.h"
 #include "kernel/kernel.h"
 #include "kernel/spu_thread.h"
+#include "rsx/rsx.h"
 
 #include <algorithm>
+#include <atomic>
 #include <bit>
 #include <chrono>
 #include <cstdlib>
@@ -47,6 +49,7 @@ struct Capture {
     std::string file;
     bool running = false, done = false;
 };
+std::atomic<bool> g_measuring{false};
 Capture g_bench, g_record;
 double g_ready_at = -1, g_jump_at = -1;
 bool g_loading_seen = false;
@@ -105,7 +108,10 @@ int find_job(GuestMemory& m, uint32_t jobs, uint32_t count, const std::string& w
 }
 
 // Processor time of each host thread since the last call, in percent of one core.
-void log_threads(double seconds) {
+void log_threads() {
+    static double last = 0;
+    const double seconds = std::max(now() - last, 0.001);
+    last = now();
     static std::map<DWORD, uint64_t> before;
     std::map<DWORD, uint64_t> now_used;
     std::string line;
@@ -154,7 +160,10 @@ void captures(double t, float frame_ms) {
         return k.done = true, 2;
     };
     if (g_bench.running && !g_bench.done) g_frame_ms.push_back(frame_ms);
-    if (due(g_bench) == 2) {
+    static uint64_t gpu_from = 0;
+    const int b = due(g_bench);
+    g_measuring = g_bench.running && !g_bench.done;
+    if (b == 2) {
         std::vector<float> v = g_frame_ms;
         std::sort(v.begin(), v.end());
         double sum = 0;
@@ -162,9 +171,11 @@ void captures(double t, float frame_ms) {
         const auto at = [&](double p) { return double(v[size_t(p * double(v.size() - 1))]); };
         SLY4_INFO("bench: %zu frames, %.2f fps, median %.2f ms, 90%% %.2f ms, 99%% %.2f ms, worst %.2f ms", v.size(),
                   1000 * double(v.size()) / sum, at(0.5), at(0.9), at(0.99), at(1));
-        log_threads(g_bench.seconds);
+        log_threads();
+        SLY4_INFO("bench: graphics card %.2f ms per frame", double(rsx::gpu_time_ns() - gpu_from) / 1e6 / double(v.size()));
     } else if (g_bench.running && g_frame_ms.empty()) {
-        log_threads(1);
+        log_threads();
+        gpu_from = rsx::gpu_time_ns();
     }
     const int r = due(g_record);
     if (r == 1) timeline::start();
@@ -198,6 +209,8 @@ bool dev_bench(const std::string& spec) {
     return std::sscanf(spec.c_str(), "%lf,%lf", &g_bench.after, &g_bench.seconds) == 2;
 }
 
+bool dev_profile_now() { return g_bench.after < 0 || g_measuring; }
+
 bool dev_timeline(const std::string& spec) {
     int used = 0;
     if (std::sscanf(spec.c_str(), "%lf,%lf,%n", &g_record.after, &g_record.seconds, &used) != 2 || !used) return false;
@@ -219,7 +232,7 @@ void dev_tick(PPUContext& c, GuestMemory& m) {
     if (g_log && t - fps_from >= 5) {
         SLY4_INFO("dev: %.1f s %.1f fps, slowest frame %.0f ms, game clock %.3f x real time", t, frames / (t - fps_from),
                   worst * 1000, game_time / (t - fps_from));
-        log_threads(t - fps_from);
+        log_threads();
         if (game_time < 0.9 * (t - fps_from)) spu_profile_reset();  // loading: keep the play that follows
         game_time = 0;
         fps_from = t;

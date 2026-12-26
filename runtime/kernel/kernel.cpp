@@ -1,4 +1,5 @@
 ﻿#include "kernel/kernel.h"
+#include "kernel/dev_tools.h"
 
 #include <algorithm>
 #include <chrono>
@@ -443,6 +444,7 @@ void Kernel::ppu_profile_start(const std::string& name) {
         uint32_t tid = 0;
         while (!exited()) {
             host_sleep_us(1000);
+            if (!dev_profile_now()) continue;
             if (!h) {
                 std::lock_guard<std::mutex> g(threads_lock_);
                 for (const auto& [id, t] : threads_)
@@ -492,7 +494,7 @@ void Kernel::ppu_profile_print() const {
     for (const auto& [name, n] : modules)
         SLY4_INFO("perfil PPU: %.1f%% em %s", 100.0 * double(n) / double(g_prof_samples), name.c_str());
     SLY4_INFO("perfil PPU: %" PRIu64 " amostras; endereços (RVA no sly4.exe) mais frequentes:", g_prof_samples);
-    for (size_t i = 0; i < top.size() && i < 400; ++i)
+    for (size_t i = 0; i < top.size() && i < 20000; ++i)
         std::fprintf(stderr, "  0x%08" PRIX64 " %6u (%.1f%%)\n", top[i].second, top[i].first,
                      100.0 * top[i].first / double(g_prof_samples));
 }
