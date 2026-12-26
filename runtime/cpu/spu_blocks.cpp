@@ -36,6 +36,12 @@ struct BlockTable {
         }
         return uint32_t(h) % kHeads;
     }
+    void add(const SpuBlockEntry& e) {
+        uint32_t& first = head[hash(e.code, std::min(e.size, kKeyBytes))];
+        entries.push_back(e);
+        next.push_back(first);
+        first = uint32_t(entries.size());
+    }
     // The entry with the code at `code`, of which `room` bytes can belong to a block.
     const SpuBlockEntry* find(const uint8_t* code, uint32_t room) const {
         for (uint32_t bytes = std::min(room, kKeyBytes) & ~3u; bytes; bytes -= 4)
@@ -46,7 +52,7 @@ struct BlockTable {
         return nullptr;
     }
 };
-BlockTable g_blocks;
+BlockTable g_blocks, g_natives;
 
 // ---------------------------------------------------------------- SPU cache
 uint64_t fnv1a(const uint8_t* p, size_t n) {
@@ -85,15 +91,9 @@ uint32_t spu_block_size(const uint8_t* ls, uint32_t pc) {
 }
 
 void spu_register_blocks(const SpuBlockEntry* table, size_t count) {
-    BlockTable& t = g_blocks;
-    for (size_t i = 0; i < count; ++i) {
-        const SpuBlockEntry& e = table[i];
-        uint32_t& head = t.head[BlockTable::hash(e.code, std::min(e.size, BlockTable::kKeyBytes))];
-        t.entries.push_back(e);
-        t.next.push_back(head);
-        head = uint32_t(t.entries.size());
-    }
+    for (size_t i = 0; i < count; ++i) g_blocks.add(table[i]);
 }
+void spu_register_native(const SpuBlockEntry& e) { g_natives.add(e); }
 
 size_t spu_block_count() { return g_blocks.entries.size(); }
 
@@ -177,12 +177,31 @@ SLY4_SPU_INLINE SpuBlockFn cached_block(const SPUContext& c) {
     return b.pc == c.pc && c.ls_epoch[b.page0] == b.epoch0 && c.ls_epoch[b.page1] == b.epoch1 ? b.fn : nullptr;
 }
 
+// Puts a block in block_cache. Another thread may write local store meanwhile: compared again
+// with the epochs in hand.
+SpuBlockFn remember(SPUContext& c, const SpuBlockEntry& e) {
+    const uint32_t page0 = c.pc >> 12, page1 = (c.pc + e.size - 1) >> 12;
+    const uint32_t epoch0 = __atomic_load_n(&c.ls_epoch[page0], __ATOMIC_ACQUIRE);
+    const uint32_t epoch1 = __atomic_load_n(&c.ls_epoch[page1], __ATOMIC_ACQUIRE);
+    if (std::memcmp(c.ls + c.pc, e.code, e.size) != 0) return nullptr;
+    c.ls_has_code(c.pc, e.size);
+    c.block_cache[(c.pc >> 2) % SPUContext::kBlockCache] = {c.pc, page0, page1, epoch0, epoch1, e.fn};
+    return e.fn;
+}
+
 }  // namespace
+
+SpuBlockFn spu_find_translated(const SPUContext& c) {
+    const SpuBlockEntry* e = g_blocks.find(c.ls + c.pc, kSpuLsSize - c.pc);
+    return e ? e->fn : nullptr;
+}
 
 SpuBlockFn spu_find_block(SPUContext& c) {
     if (SpuBlockFn fn = cached_block(c)) return fn;
     const BlockTable& t = g_blocks;
     const uint32_t page = c.pc >> 12;
+    if (const SpuBlockEntry* e = g_natives.find(c.ls + c.pc, kSpuLsSize - c.pc))
+        if (SpuBlockFn fn = remember(c, *e)) return fn;
     if (c.ls_loaded >> page & 1) find_page(c, page);
     if (SpuCodePage* p = c.code_page[page]; p != &spu_no_code) {
         if (SpuBlockFn fn = p->at(c.pc); fn != spu_dispatch) return fn;
@@ -193,15 +212,7 @@ SpuBlockFn spu_find_block(SPUContext& c) {
         }
     }
     const SpuBlockEntry* e = t.find(c.ls + c.pc, kSpuLsSize - c.pc);
-    if (!e) return nullptr;
-    // Another thread may write local store meanwhile: compared again with the epochs in hand.
-    const uint32_t page0 = c.pc >> 12, page1 = (c.pc + e->size - 1) >> 12;
-    const uint32_t epoch0 = __atomic_load_n(&c.ls_epoch[page0], __ATOMIC_ACQUIRE);
-    const uint32_t epoch1 = __atomic_load_n(&c.ls_epoch[page1], __ATOMIC_ACQUIRE);
-    if (std::memcmp(c.ls + c.pc, e->code, e->size) != 0) return nullptr;
-    c.ls_has_code(c.pc, e->size);
-    c.block_cache[(c.pc >> 2) % SPUContext::kBlockCache] = {c.pc, page0, page1, epoch0, epoch1, e->fn};
-    return e->fn;
+    return e ? remember(c, *e) : nullptr;
 }
 
 // Where blocks go when the next one is not in a code page: on to it if block_cache has it, or

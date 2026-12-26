@@ -99,11 +99,15 @@ uint32_t spu_block_size(const uint8_t* ls, uint32_t pc);
 
 // Compiled blocks (generated/spu); registered before any SPU runs.
 void spu_register_blocks(const SpuBlockEntry* table, size_t count);
+// Code that goes before the compiled blocks (spu_native.h). It may cross into a second page.
+void spu_register_native(const SpuBlockEntry& e);
 size_t spu_block_count();
 const SpuBlockEntry* spu_block_table(size_t& count);
 // The compiled block for c.pc whose code matches the local store, or nullptr. Remembers it, so
 // that the next time blocks find it by themselves.
 SpuBlockFn spu_find_block(SPUContext& c);
+// The same without native code, and without remembering it.
+SpuBlockFn spu_find_translated(const SPUContext& c);
 
 // Same contract as spu_run, with compiled blocks where they exist (and the interpreter
 // elsewhere). With the SPU cache on, interpreted blocks are recorded.

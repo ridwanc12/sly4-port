@@ -12,6 +12,7 @@
 //   sly4.exe ... --firmware <dir>    decrypted firmware modules run as they are (libsre.prx: SPURS)
 //   sly4.exe ... --ring N            prints the last N calls (kept in memory) with the summary
 //   sly4.exe ... --spu-cache f.bin   records the SPU blocks run in the interpreter (for sly4_recomp spu-emit)
+//   sly4.exe ... --spu-native on|off|check[,EVERY]|capture,DIR   SPU loops written for the host (cpu/spu_native.h)
 //   sly4.exe ... --spu-interp        runs every SPU instruction in the interpreter, even when compiled
 //   sly4.exe ... --dump-spu-ls dir   writes each running SPU's local store and registers there at the end
 //   sly4.exe ... --spu-ls-watch 0xLSA  logs each SPU block after which that local store word changed (debugging)
@@ -63,6 +64,7 @@
 #include "cpu/guest_atomic.h"
 #include "cpu/ppu_rt.h"
 #include "cpu/spu_blocks.h"
+#include "cpu/spu_native.h"
 #include "gpu/rsx_vk.h"
 #include "gpu/vulkan_context.h"
 #include "kernel/boss_trace.h"
@@ -196,6 +198,9 @@ bool parse_args(int argc, char** argv, Args& out) {
             ok = value(out.spu_cache);
         } else if (std::strcmp(argv[i], "--spu-interp") == 0) {
             out.spu_interp = true;
+        } else if (std::strcmp(argv[i], "--spu-native") == 0) {
+            std::string mode;
+            ok = value(mode) && sly4::spu_native_mode(mode);
         } else if (std::strcmp(argv[i], "--dump-spu-ls") == 0) {
             ok = value(out.dump_spu_ls);
         } else if (std::strcmp(argv[i], "--spu-ls-watch") == 0) {
@@ -455,6 +460,7 @@ bool start_presses(const std::string& spec) {
 
 [[noreturn]] void stop_with_summary(int code) {
     if (g_kernel) g_kernel->print_summary();
+    sly4::spu_native_summary();
     if (g_renderer) g_renderer->summary();
     dump_memory();
     std::fflush(stderr);
@@ -526,6 +532,7 @@ bool start_game(const Args& args, sly4::GuestMemory& mem, const sly4::LoadedImag
                                          : std::filesystem::absolute(args.game_dir).string();
     opt.data_dir = data_dir_of(args);
     if (!kernel.init(names, opt)) return false;
+    if (!args.spu_interp) sly4::spu_native_start(mem);
     sly4::rt::hooks().fault = on_guest_fault;
     SetUnhandledExceptionFilter(on_unhandled);
     HANDLE h = CreateThread(nullptr, 256u << 20, game_thread, nullptr, STACK_SIZE_PARAM_IS_A_RESERVATION, nullptr);
