@@ -5,6 +5,7 @@
 #include <bit>
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
 #include <map>
 #include <set>
 #include <utility>
@@ -86,6 +87,17 @@ struct Hooks {
     size_t used = 0;
 };
 Hooks g_update, g_set;
+int g_starting = 0;  // the state changes that run now
+
+// SLY4_GOAL_STACK=1: the return addresses of the callers of an event (back chain at 0(r1), LR at 16(r1))
+void callers(PPUContext& c, GuestMemory& m, const char* path) {
+    static const bool wanted = std::getenv("SLY4_GOAL_STACK") != nullptr;
+    if (!wanted) return;
+    std::fprintf(line('K'), "%s %x", path, uint32_t(c.lr));
+    uint32_t sp = rd(m, uint32_t(c.gpr[1]) + 4);
+    for (int i = 0; i < 24 && sp; ++i, sp = rd(m, sp + 4)) std::fprintf(g_file, " %x", rd(m, sp + 20));
+    std::fprintf(g_file, "\n");
+}
 
 template <size_t N>
 void update(PPUContext& c, GuestMemory& m) {
@@ -98,7 +110,8 @@ void update(PPUContext& c, GuestMemory& m) {
             g_updated = g_frame;
             std::fprintf(line('U'), "%s %.6f\n", it->second.path.c_str(), double(std::bit_cast<float>(rd(m, event + 0x18))));
         } else {
-            std::fprintf(line(depth ? 'R' : 'E'), "%s %u", it->second.path.c_str(), uint32_t(c.gpr[4]));
+            callers(c, m, it->second.path.c_str());
+            std::fprintf(line(depth || g_starting ? 'R' : 'E'), "%s %u", it->second.path.c_str(), uint32_t(c.gpr[4]));
             for (uint32_t i = 0; i < 8; ++i) std::fprintf(g_file, " %08x", rd(m, event + i * 4));
             std::fprintf(g_file, "\n");
         }
@@ -117,7 +130,9 @@ void set_state(PPUContext& c, GuestMemory& m) {
         std::fprintf(line('S'), "%s %u %u %x\n", it->second.path.c_str(), rb(m, goal + 0x12), wanted, caller);
         it->second.state = uint8_t(wanted);
     }
+    ++g_starting;
     g_set.original[N](c, m);
+    --g_starting;
 }
 
 template <size_t... I>
