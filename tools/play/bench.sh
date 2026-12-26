@@ -4,6 +4,6 @@
 cd "$(dirname "$0")/../.."; n=$1; job=$2; runs=${3:-3}; shift; shift; shift
 for i in $(seq $runs); do
   tools/play/run.sh $n.$i 75 --goal-log --press "start@8,start@10" --warp "$job@11.5" --bench 6,12 "$@" > /dev/null
-  grep -a "bench:" out/$n.$i/log.txt | sed "s/^\[info\] bench: /$n.$i /" || echo "$n.$i no result"
+  grep -aE "bench: [0-9]+ frames" out/$n.$i/log.txt | sed "s/^\[info\] bench: /$n.$i /" || echo "$n.$i no result"
 done | tee out/$n.bench
-[ $runs -gt 1 ] && sort -t, -k2 -g -k2.2 out/$n.bench | awk '{l[NR]=$0} END{print "median run: " l[int((NR+1)/2)]}'
+[ $runs -gt 1 ] && sort -t, -k2 -g out/$n.bench | awk '{l[NR]=$0} END{print "median run: " l[int((NR+1)/2)]}'

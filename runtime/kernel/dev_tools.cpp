@@ -11,6 +11,7 @@
 #include <atomic>
 #include <bit>
 #include <chrono>
+#include <cinttypes>
 #include <cstdlib>
 #include <cstring>
 #include <deque>
@@ -150,6 +151,32 @@ void log_threads() {
 }
 void log_threads_aside() { std::thread(log_threads).detach(); }
 
+std::string frame_stats(std::vector<float> v) {
+    if (v.empty()) return "0 frames";
+    std::sort(v.begin(), v.end());
+    double sum = 0;
+    for (float f : v) sum += f;
+    const auto at = [&](double p) { return double(v[size_t(p * double(v.size() - 1))]); };
+    char line[200];
+    std::snprintf(line, sizeof(line), "%zu frames, %.2f fps, median %.2f ms, 90%% %.2f ms, 99%% %.2f ms, worst %.2f ms", v.size(),
+                  1000 * double(v.size()) / sum, at(0.5), at(0.9), at(0.99), at(1));
+    return line;
+}
+
+// The frames at each place that --warp jumps to, without the first seconds, in which the jump
+// itself loads things.
+struct Place {
+    std::string name;
+    double from = 0;
+    std::vector<float> ms;
+    uint64_t flips = 0;
+} g_place;
+constexpr double kPlaceSettles = 3;
+void place_done() {
+    if (!g_place.name.empty()) SLY4_INFO("place %s: %s, %" PRIu64 " pictures", g_place.name.c_str(), frame_stats(g_place.ms).c_str(), rsx::flip_count() - g_place.flips);
+    g_place = {};
+}
+
 void captures(double t, float frame_ms) {
     if (g_bench.after < 0 && g_record.after < 0) return;
     if (g_ready_at < 0 && g_warps.empty() && g_jump_at >= 0) {
@@ -172,15 +199,9 @@ void captures(double t, float frame_ms) {
     const int b = due(g_bench);
     g_measuring = g_bench.running && !g_bench.done;
     if (b == 2) {
-        std::vector<float> v = g_frame_ms;
-        std::sort(v.begin(), v.end());
-        double sum = 0;
-        for (float f : v) sum += f;
-        const auto at = [&](double p) { return double(v[size_t(p * double(v.size() - 1))]); };
-        SLY4_INFO("bench: %zu frames, %.2f fps, median %.2f ms, 90%% %.2f ms, 99%% %.2f ms, worst %.2f ms", v.size(),
-                  1000 * double(v.size()) / sum, at(0.5), at(0.9), at(0.99), at(1));
+        SLY4_INFO("bench: %s", frame_stats(g_frame_ms).c_str());
         log_threads();
-        SLY4_INFO("bench: graphics card %.2f ms per frame", double(rsx::gpu_time_ns() - gpu_from) / 1e6 / double(v.size()));
+        SLY4_INFO("bench: graphics card %.2f ms per frame", double(rsx::gpu_time_ns() - gpu_from) / 1e6 / double(g_frame_ms.size()));
     } else if (b == 1) {
         log_threads_aside();
         gpu_from = rsx::gpu_time_ns();
@@ -239,6 +260,10 @@ void dev_tick(PPUContext& c, GuestMemory& m) {
     ++frames;
     timeline::event(timeline::Kind::Frame, uint32_t(frames));
     captures(t, float((t - last) * 1000));
+    if (!g_place.name.empty() && t > g_place.from) {
+        if (g_place.ms.empty()) g_place.flips = rsx::flip_count() - 1;
+        g_place.ms.push_back(float((t - last) * 1000));
+    }
     worst = std::max(worst, t - last);
     last = t;
     game_time += std::bit_cast<float>(rd(m, kFrameTime));
@@ -287,6 +312,8 @@ void dev_tick(PPUContext& c, GuestMemory& m) {
     }
     if (g_warps.empty() || t < g_warps.front().at) return;
     const Warp w = g_warps.front();
+    place_done();
+    if (w.job.empty() && w.goal >= 0) g_place = {std::to_string(g_job_running) + ":" + std::to_string(w.goal), t + kPlaceSettles, {}, 0};
     g_ready_at = -1;
     g_jump_at = t;
     g_loading_seen = false;
