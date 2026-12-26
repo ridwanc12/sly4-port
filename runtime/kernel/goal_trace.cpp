@@ -215,6 +215,7 @@ void walk(PPUContext& c, GuestMemory& m, uint32_t game) {
         if (!first) ++g_walk.job;
         if (g_walk.job > g_walk.last || !dev_start_job(c, m, g_walk.job)) {
             g_walk.job = -1;
+            SLY4_INFO("walk: over");
             return kernel().request_exit(0);
         }
         SLY4_INFO("walk: %.1f s job %d", t - start, g_walk.job);
