@@ -3,7 +3,7 @@
 //
 //   sly4_spudiff [--cases 16] [--seed 1]
 //       Every compiled block runs from random states (all 128 registers and the local
-//       store random, the block's code in place) once in the interpreter and once
+//       store random, the block's code at a random address) once in the interpreter and once
 //       compiled; registers, local store, PC, channel state and the instruction count
 //       must match. Blocks that start DMA or use the decrementer (which depends on the
 //       clock) are set aside, as are cases where a store overwrites the block itself.
@@ -111,7 +111,7 @@ int blocks(int argc, char** argv) {
     std::mt19937_64 rng(seed);
     Run start, ref, gen;
     size_t compared = 0, equal = 0, different = 0, skipped_blocks = 0, skipped_cases = 0, shown = 0;
-    std::set<uint32_t> shown_blocks;
+    std::set<size_t> shown_blocks;
     for (size_t b = 0; b < count; ++b) {
         const SpuBlockEntry& e = table[b];
         if (!comparable(e)) {
@@ -123,35 +123,36 @@ int blocks(int argc, char** argv) {
                 const uint64_t v = rng();
                 std::memcpy(start.ls->data + i, &v, 8);
             }
-            std::memcpy(start.ls->data + e.pc, e.code, e.size);
+            const uint32_t pc = uint32_t(rng() % ((kSpuLsSize - e.size) / 4 + 1)) * 4;
+            std::memcpy(start.ls->data + pc, e.code, e.size);
             start.c = SPUContext{};
             for (SpuReg& r : start.c.gpr) r.d[0] = rng(), r.d[1] = rng();
             // Half the cases with small register values, so compares and branches go both ways.
             if (k & 1)
                 for (SpuReg& r : start.c.gpr)
                     for (int w = 0; w < 4; ++w) r.w[w] &= 0x3F;
-            start.c.pc = e.pc;
+            start.c.pc = pc;
             start.c.event_mask = uint32_t(rng());
             start.c.srr0 = uint32_t(rng()) & kSpuLsMask & ~3u;
             start.io.next = uint32_t(rng());
             copy_state(start, ref);
             copy_state(start, gen);
             ref.n = gen.n = 0;
-            gen.c.ls_has_code(e.pc, e.size);  // as spu_find_block does
-            gen.st = e.fn(gen.c.ls, gen.c, gen.n);  // run_limit 0: one block
+            gen.c.ls_has_code(pc, e.size);  // as spu_find_block does
+            gen.st = e.fn(gen.c.ls, gen.c, gen.n, pc);  // run_limit 0: one block
             gen.n = gen.c.ran;
             interpret(ref, gen);
-            if (std::memcmp(ref.ls->data + e.pc, e.code, e.size) != 0) {  // the block rewrote itself
+            if (std::memcmp(ref.ls->data + pc, e.code, e.size) != 0) {  // the block rewrote itself
                 ++skipped_cases;
                 continue;
             }
             ++compared;
             if (const char* what = diff(ref, gen)) {
                 ++different;
-                if (shown_blocks.insert(e.pc).second && shown++ < 40) {  // the first case of each block
-                    SLY4_ERROR("bloco 0x%05X (%u bytes), caso %d: %s diferente (interpretador: pc 0x%05X, %" PRIu64
+                if (shown_blocks.insert(b).second && shown++ < 40) {  // the first case of each block
+                    SLY4_ERROR("bloco %zu em 0x%05X (%u bytes), caso %d: %s diferente (interpretador: pc 0x%05X, %" PRIu64
                                " instruções; compilado: pc 0x%05X, %" PRIu64 ")",
-                               e.pc, e.size, k, what, ref.c.pc, ref.n, gen.c.pc, gen.n);
+                               b, pc, e.size, k, what, ref.c.pc, ref.n, gen.c.pc, gen.n);
                     for (int r = 0; r < 128; ++r) {
                         if (std::memcmp(&ref.c.gpr[r], &gen.c.gpr[r], 16) == 0) continue;
                         // The last instruction of the block that writes it.
@@ -159,7 +160,7 @@ int blocks(int argc, char** argv) {
                         for (uint32_t i = 0; i < e.size; i += 4) {
                             const spu::Insn in = spu::decode(load_be<uint32_t>(e.code + i));
                             const bool rrr = spu::form(in.op) == spu::Form::RRR;
-                            if ((rrr ? in.rc() : in.rt()) == uint32_t(r)) writer = spu::disasm(in, e.pc + i);
+                            if ((rrr ? in.rc() : in.rt()) == uint32_t(r)) writer = spu::disasm(in, pc + i);
                         }
                         std::fprintf(stderr, "    $%d: %08X %08X %08X %08X  x  %08X %08X %08X %08X   (%s)\n", r,
                                      ref.c.gpr[r].u32(0), ref.c.gpr[r].u32(1), ref.c.gpr[r].u32(2),

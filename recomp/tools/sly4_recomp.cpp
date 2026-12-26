@@ -13,6 +13,8 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <map>
 #include <memory>
 #include <set>
@@ -52,7 +54,7 @@ int usage() {
                  "     sly4_recomp oracle-gen / oracle-check (ver docs/RECOMP.md)\n"
                  "     sly4_recomp spu-disasm --elf <programa SPU .elf> [--out arquivo]\n"
                  "     sly4_recomp spu-oracle --spu-elf <tarefa EDGE zlib .elf> --psarc <Sly4.psarc> [--blocks 200]\n"
-                 "     sly4_recomp spu-emit [--cache work\\spu_cache.bin] [--elf programa.elf ...] --out-dir generated\\spu\n"
+                 "     sly4_recomp spu-emit [--cache work\\spu_cache.bin] [--eboot EBOOT.elf] [--elf programa.elf ...] --out-dir generated\\spu\n"
                  "     sly4_recomp psarc-hash --psarc <Sly4.psarc> --out arquivo.txt\n");
     return 2;
 }
@@ -354,31 +356,41 @@ int cmd_spu_disasm(int argc, char** argv) {
 // C++ for SPU blocks: the ones the SPU cache recorded while the game ran (--cache) and
 // the ones found statically in SPU ELF files (--elf, any number).
 int cmd_spu_emit(int argc, char** argv) {
-    std::string cache, out_dir;
+    std::string cache, eboot, out_dir;
     std::vector<std::string> elfs;
+    const auto read_file = [](const std::string& path, std::vector<uint8_t>& data) {
+        std::ifstream in(path, std::ios::binary);
+        if (!in) {
+            SLY4_ERROR("não foi possível abrir %s", path.c_str());
+            return false;
+        }
+        data.assign(std::istreambuf_iterator<char>(in), {});
+        return true;
+    };
     for (int i = 2; i < argc; ++i) {
         if (i + 1 >= argc) return usage();
         if (std::strcmp(argv[i], "--cache") == 0) cache = argv[++i];
+        else if (std::strcmp(argv[i], "--eboot") == 0) eboot = argv[++i];
         else if (std::strcmp(argv[i], "--elf") == 0) elfs.push_back(argv[++i]);
         else if (std::strcmp(argv[i], "--out-dir") == 0) out_dir = argv[++i];
         else return usage();
     }
     if (out_dir.empty() || (cache.empty() && elfs.empty())) return usage();
-    std::vector<sly4::SpuCachedBlock> blocks;
+    std::vector<sly4::SpuCachedBlock> recorded, blocks;
     if (!cache.empty()) {
-        if (!sly4::spu_cache_read(cache, blocks)) return 3;
-        SLY4_INFO("%s: %zu blocos", cache.c_str(), blocks.size());
+        if (!sly4::spu_cache_read(cache, recorded)) return 3;
+        SLY4_INFO("%s: %zu blocos", cache.c_str(), recorded.size());
+    }
+    if (!eboot.empty()) {
+        std::vector<uint8_t> file;
+        if (!read_file(eboot, file)) return 3;
+        sly4::recomp::spu_blocks_in_file(file, recorded, blocks);
+        SLY4_INFO("%s: %zu blocos achados nos programas já vistos", eboot.c_str(), blocks.size());
     }
     auto ls = std::make_unique<sly4::SpuLocalStore>();
     for (const std::string& path : elfs) {
-        FILE* in = std::fopen(path.c_str(), "rb");
-        if (!in) {
-            SLY4_ERROR("não foi possível abrir %s", path.c_str());
-            return 3;
-        }
         std::vector<uint8_t> data;
-        for (int c; (c = std::fgetc(in)) != EOF;) data.push_back(uint8_t(c));
-        std::fclose(in);
+        if (!read_file(path, data)) return 3;
         sly4::SpuImage img;
         std::string error;
         if (!sly4::parse_spu_elf(data.data(), data.size(), img, error)) {
@@ -394,6 +406,7 @@ int cmd_spu_emit(int argc, char** argv) {
         sly4::recomp::spu_static_blocks(ls->data, code, img.entry, blocks);
         SLY4_INFO("%s: %zu blocos achados no código", path.c_str(), blocks.size() - before);
     }
+    blocks.insert(blocks.end(), recorded.begin(), recorded.end());
     sly4::recomp::SpuEmitStats stats;
     std::string error;
     if (!sly4::recomp::emit_spu_blocks(blocks, out_dir, stats, error)) {

@@ -1,5 +1,6 @@
 #include "cpu/spu_blocks.h"
 
+#include <algorithm>
 #include <atomic>
 #include <cstdio>
 #include <cstring>
@@ -17,33 +18,51 @@ namespace sly4 {
 namespace {
 
 // ---------------------------------------------------------------- compiled blocks
-// Entries by pc: head[pc / 4] is 1 + the index of the first entry for that pc, and
-// next[i] chains the others (the same address can hold different code).
+// Entries by a hash of their first bytes: head[hash] is 1 + the index of the first entry, and
+// next[i] chains the others.
 struct BlockTable {
+    static constexpr uint32_t kHeads = 1u << 17, kKeyBytes = 16;
     std::vector<SpuBlockEntry> entries;
     std::vector<uint32_t> next;
-    std::unique_ptr<uint32_t[]> head = std::make_unique<uint32_t[]>(kSpuLsSize / 4);
+    std::unique_ptr<uint32_t[]> head = std::make_unique<uint32_t[]>(kHeads);
+
+    static uint32_t hash(const uint8_t* code, uint32_t bytes) {
+        uint64_t h = bytes;
+        for (uint32_t i = 0; i < bytes; i += 4) {
+            uint32_t w;
+            std::memcpy(&w, code + i, 4);
+            h = (h ^ w) * 0x9E3779B97F4A7C15ull;
+            h ^= h >> 32;
+        }
+        return uint32_t(h) % kHeads;
+    }
+    // The entry with the code at `code`, of which `room` bytes can belong to a block.
+    const SpuBlockEntry* find(const uint8_t* code, uint32_t room) const {
+        for (uint32_t bytes = std::min(room, kKeyBytes) & ~3u; bytes; bytes -= 4)
+            for (uint32_t i = head[hash(code, bytes)]; i; i = next[i - 1]) {
+                const SpuBlockEntry& e = entries[i - 1];
+                if (std::min(e.size, kKeyBytes) == bytes && e.size <= room && std::memcmp(code, e.code, e.size) == 0) return &e;
+            }
+        return nullptr;
+    }
 };
 BlockTable g_blocks;
 
 // ---------------------------------------------------------------- SPU cache
-uint64_t fnv1a(const uint8_t* p, size_t n, uint64_t h = 0xCBF29CE484222325ull) {
+uint64_t fnv1a(const uint8_t* p, size_t n) {
+    uint64_t h = 0xCBF29CE484222325ull;
     for (size_t i = 0; i < n; ++i) h = (h ^ p[i]) * 0x100000001B3ull;
     return h;
 }
 
 std::atomic<bool> g_recording{false};
 std::mutex g_cache_lock;
-std::unordered_map<uint64_t, SpuCachedBlock> g_cache;  // key: hash of pc + code
-
-uint64_t cache_key(uint32_t pc, const uint8_t* code, uint32_t size) {
-    return fnv1a(code, size, fnv1a(reinterpret_cast<const uint8_t*>(&pc), 4));
-}
+std::unordered_map<uint64_t, SpuCachedBlock> g_cache;  // key: hash of the code
 
 void record(const uint8_t* ls, uint32_t pc) {
     thread_local std::unordered_set<uint64_t> seen;  // most entries repeat: no lock for them
     const uint32_t size = spu_block_size(ls, pc);
-    const uint64_t key = cache_key(pc, ls + pc, size);
+    const uint64_t key = fnv1a(ls + pc, size);
     if (!seen.insert(key).second) return;
     std::lock_guard<std::mutex> g(g_cache_lock);
     if (g_cache.count(key)) return;
@@ -69,10 +88,10 @@ void spu_register_blocks(const SpuBlockEntry* table, size_t count) {
     BlockTable& t = g_blocks;
     for (size_t i = 0; i < count; ++i) {
         const SpuBlockEntry& e = table[i];
-        if (e.pc >= kSpuLsSize || (e.pc & 3)) continue;
+        uint32_t& head = t.head[BlockTable::hash(e.code, std::min(e.size, BlockTable::kKeyBytes))];
         t.entries.push_back(e);
-        t.next.push_back(t.head[e.pc / 4]);
-        t.head[e.pc / 4] = uint32_t(t.entries.size());
+        t.next.push_back(head);
+        head = uint32_t(t.entries.size());
     }
 }
 
@@ -103,8 +122,8 @@ constexpr size_t kMaxCodePages = 4096;  // 12 KiB each; the game has a few hundr
 std::shared_mutex g_pages_lock;
 std::unordered_multimap<uint64_t, std::unique_ptr<SpuCodePage>> g_pages;  // key: page_hash
 
-uint64_t page_hash(const uint8_t* p, uint32_t page) {
-    uint64_t h = page + 1;
+uint64_t page_hash(const uint8_t* p) {
+    uint64_t h = 1;
     for (uint32_t i = 0; i < 4096; i += 8) {
         uint64_t v;
         std::memcpy(&v, p + i, 8);
@@ -114,8 +133,8 @@ uint64_t page_hash(const uint8_t* p, uint32_t page) {
     return h;
 }
 
-SpuCodePage* page_with(const uint8_t* now, uint32_t page) {
-    const uint64_t key = page_hash(now, page);
+SpuCodePage* page_with(const uint8_t* now) {
+    const uint64_t key = page_hash(now);
     const auto find = [&]() -> SpuCodePage* {
         const auto [first, last] = g_pages.equal_range(key);
         for (auto it = first; it != last; ++it)
@@ -143,7 +162,7 @@ void find_page(SPUContext& c, uint32_t page) {
     uint32_t i = 0;
     while (i < SPUContext::kSeenPages - 1 && seen[i] && std::memcmp(seen[i]->image, now, 4096) != 0) ++i;
     SpuCodePage* p = seen[i];
-    if (!p || std::memcmp(p->image, now, 4096) != 0) p = page_with(now, page);
+    if (!p || std::memcmp(p->image, now, 4096) != 0) p = page_with(now);
     if (!p) return;
     for (; i; --i) seen[i] = seen[i - 1];
     seen[0] = p;
@@ -168,34 +187,28 @@ SpuBlockFn spu_find_block(SPUContext& c) {
     if (SpuCodePage* p = c.code_page[page]; p != &spu_no_code) {
         if (SpuBlockFn fn = p->at(c.pc); fn != spu_dispatch) return fn;
         const uint32_t in = c.pc & 4095;
-        for (uint32_t i = t.head[c.pc / 4]; i; i = t.next[i - 1]) {
-            const SpuBlockEntry& e = t.entries[i - 1];
-            if (in + e.size > 4096 || std::memcmp(p->image + in, e.code, e.size) != 0) continue;
-            __atomic_store_n(&p->fn[in / 4], e.fn, __ATOMIC_RELAXED);
-            return e.fn;
+        if (const SpuBlockEntry* e = t.find(p->image + in, 4096 - in)) {
+            __atomic_store_n(&p->fn[in / 4], e->fn, __ATOMIC_RELAXED);
+            return e->fn;
         }
     }
-    for (uint32_t i = t.head[c.pc / 4]; i; i = t.next[i - 1]) {
-        const SpuBlockEntry& e = t.entries[i - 1];
-        if (c.pc + e.size > kSpuLsSize) continue;
-        // The epochs from before the compare: another thread may write local store meanwhile.
-        const uint32_t page0 = c.pc >> 12, page1 = (c.pc + e.size - 1) >> 12;
-        const uint32_t epoch0 = __atomic_load_n(&c.ls_epoch[page0], __ATOMIC_ACQUIRE);
-        const uint32_t epoch1 = __atomic_load_n(&c.ls_epoch[page1], __ATOMIC_ACQUIRE);
-        if (std::memcmp(c.ls + c.pc, e.code, e.size) == 0) {
-            c.ls_has_code(c.pc, e.size);
-            c.block_cache[(c.pc >> 2) % SPUContext::kBlockCache] = {c.pc, page0, page1, epoch0, epoch1, e.fn};
-            return e.fn;
-        }
-    }
-    return nullptr;
+    const SpuBlockEntry* e = t.find(c.ls + c.pc, kSpuLsSize - c.pc);
+    if (!e) return nullptr;
+    // Another thread may write local store meanwhile: compared again with the epochs in hand.
+    const uint32_t page0 = c.pc >> 12, page1 = (c.pc + e->size - 1) >> 12;
+    const uint32_t epoch0 = __atomic_load_n(&c.ls_epoch[page0], __ATOMIC_ACQUIRE);
+    const uint32_t epoch1 = __atomic_load_n(&c.ls_epoch[page1], __ATOMIC_ACQUIRE);
+    if (std::memcmp(c.ls + c.pc, e->code, e->size) != 0) return nullptr;
+    c.ls_has_code(c.pc, e->size);
+    c.block_cache[(c.pc >> 2) % SPUContext::kBlockCache] = {c.pc, page0, page1, epoch0, epoch1, e->fn};
+    return e->fn;
 }
 
 // Where blocks go when the next one is not in a code page: on to it if block_cache has it, or
 // back to run_blocks.
-SLY4_SPU_CC SpuStep spu_dispatch(uint8_t* ls, SPUContext& x, uint64_t n) {
+SLY4_SPU_CC SpuStep spu_dispatch(uint8_t* ls, SPUContext& x, uint64_t n, uint32_t at) {
     if (n < x.run_limit && !x.interrupt_possible()) {
-        if (SpuBlockFn fn = cached_block(x)) [[clang::musttail]] return fn(ls, x, n);
+        if (SpuBlockFn fn = cached_block(x)) [[clang::musttail]] return fn(ls, x, n, at);
     }
     x.ran = n;
     return SpuStep::Branch;
@@ -246,7 +259,7 @@ SpuStep run_blocks(SPUContext& c, uint64_t max_steps, uint64_t& executed) {
         SpuBlockFn fn = c.code_page[c.pc >> 12]->at(c.pc);
         if (fn == spu_dispatch) fn = spu_find_block(c);
         if (fn) {
-            st = fn(c.ls, c, n);
+            st = fn(c.ls, c, n, c.pc);
             n = c.ran;
         } else {
             if (rec) record(c.ls, c.pc);
@@ -254,7 +267,7 @@ SpuStep run_blocks(SPUContext& c, uint64_t max_steps, uint64_t& executed) {
             do {
                 st = spu_step(c);
                 if (st == SpuStep::Ok || st == SpuStep::Branch || st == SpuStep::Stop || st == SpuStep::Halt) ++n;
-            } while (st == SpuStep::Ok && n < max_steps);
+            } while (st == SpuStep::Ok);
         }
         if constexpr (kWatch) {
             if (const uint32_t now = c.ls_u32(watch); now != watch_old)
@@ -316,7 +329,7 @@ bool spu_cache_save(const std::string& path) {
     spu_cache_read(path, old);
     std::lock_guard<std::mutex> g(g_cache_lock);
     for (SpuCachedBlock& b : old) {
-        const uint64_t key = cache_key(b.pc, b.code.data(), uint32_t(b.code.size()));
+        const uint64_t key = fnv1a(b.code.data(), b.code.size());
         if (!g_cache.count(key)) g_cache[key] = std::move(b);
     }
     const std::string tmp = path + ".tmp";

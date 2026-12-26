@@ -3,7 +3,7 @@
 // SPU programs are not fixed: the SPURS kernel, its tasks and jobs are copied into local
 // store by DMA at run time, often at the same addresses. So compiled code is kept per
 // block, and a block runs only when the local store holds exactly the code it was
-// generated from. A block is the straight run of words from an entry address up to and
+// generated from, at whatever address. A block is the straight run of words from an entry address up to and
 // including the first one after which execution never goes on (unconditional branch,
 // stop, a word that is not an instruction); conditional branches inside it leave it
 // only when taken.
@@ -42,7 +42,7 @@ SLY4_SPU_INLINE SpuStep spu_block_stop(SPUContext& x, SpuStep st, uint64_t n, ui
     do {                                                                 \
         if ((st) != SpuStep::Branch) return spu_block_stop(x, st, n, before); \
         n += (before) + 1;                                               \
-        [[clang::musttail]] return spu_next(x, n)(ls, x, n);             \
+        [[clang::musttail]] return spu_next(x, n)(ls, x, n, x.pc);       \
     } while (0)
 
 // For generated blocks with a loop inside: another turn without going back to the
@@ -87,8 +87,7 @@ struct SpuBlockState {
 };
 
 struct SpuBlockEntry {
-    uint32_t pc;
-    uint32_t size;        // bytes of code
+    uint32_t size;        // bytes of code; the function may hand its last part to another block
     const uint8_t* code;  // as it sits in local store (big-endian words)
     SpuBlockFn fn;
 };
@@ -116,7 +115,7 @@ void spu_ls_watch(uint32_t lsa);
 
 // ---------------------------------------------------------------- SPU cache
 struct SpuCachedBlock {
-    uint32_t pc = 0;
+    uint32_t pc = 0;  // where it was first seen
     std::vector<uint8_t> code;
 };
 

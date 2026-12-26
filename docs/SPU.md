@@ -167,19 +167,22 @@ O `sly4_tests.exe` (`test_spu_thread.cpp`) roda um programa SPU que lê a mailbo
 
 No PPU o código é fixo: o EBOOT inteiro vira C++ função por função. No SPU não. O kernel SPURS, as tarefas e os *jobs* chegam ao local store por DMA durante o jogo, muitas vezes no mesmo endereço, e o mesmo endereço pode ter códigos diferentes em momentos diferentes. Por isso o gerador trabalha por **blocos verificados**, como o RPCS3:
 - um bloco é a sequência de palavras a partir de um endereço de entrada até a primeira depois da qual a execução nunca segue (desvio incondicional, `stop` ou palavra que não é instrução); os desvios condicionais no meio só saem do bloco quando tomados;
-- cada bloco compilado guarda os bytes do código de que veio, e só roda quando o local store tem exatamente esses bytes naquele endereço (`memcmp` na entrada). Se não houver bloco que confira, o interpretador roda até o próximo desvio.
+- cada bloco compilado guarda os bytes do código de que veio, e só roda quando o local store tem exatamente esses bytes no endereço de entrada (`memcmp` na entrada). Se não houver bloco que confira, o interpretador roda até o próximo desvio;
+- um bloco não depende do endereço em que está: ele recebe o endereço (`at`) e calcula dele o PC e os desvios relativos. O jogo carrega o mesmo *job* em dezenas de posições do local store, e uma posição nova não é código novo;
+- blocos que começam dentro de outro repetem o fim dele. Um bloco longo entrega a execução ao bloco que tem o resto do seu código, mas a verificação cobre o código inteiro, para que esse resto esteja sempre lá.
 
 ### De onde vêm os blocos
 
 | Fonte | Como |
 |---|---|
 | Cache SPU | `sly4.exe --spu-cache work\spu_cache.bin` grava cada bloco que o interpretador executa (endereço e bytes). Cobre o que só existe em tempo de execução: o kernel SPURS e o módulo de *taskset* da `libsre`, tarefas e *jobs*. Execuções seguidas acumulam no mesmo arquivo |
+| EBOOT | os *jobs* do jogo estão no EBOOT sem cabeçalho. `spu-emit --eboot` acha os lugares pelos blocos gravados e analisa cada programa inteiro, também as partes que nenhuma execução visitou |
 | ELFs SPU | os 10 programas do EBOOT, analisados de forma estática: a entrada, os alvos dos desvios diretos, os pontos de retorno das chamadas e a palavra depois de cada desvio incondicional |
 
 ```powershell
 .\build\mingw-release\sly4.exe --game PS3_GAME --no-window --seconds 30 --firmware work\firmware --spu-cache work\spu_cache.bin
 $elfs = Get-ChildItem work\spu\spu_*.elf | ForEach-Object { "--elf"; $_.FullName }
-.\build\mingw-release\sly4_recomp.exe spu-emit --cache work\spu_cache.bin @elfs --out-dir generated\spu
+.\build\mingw-release\sly4_recomp.exe spu-emit --cache work\spu_cache.bin --eboot EBOOT.elf @elfs --out-dir generated\spu
 .\docker\build.ps1
 ```
 
@@ -198,7 +201,7 @@ O `sly4_spudiff.exe` (construído junto com os blocos) faz duas coisas:
 .\build\mingw-release\sly4_spudiff.exe --oracle --spu-elf work\spu\spu_00E32D00.elf --psarc PS3_GAME\USRDIR\Sly4.psarc --blocks 2000 --seed 7
 ```
 
-1. **Diferencial por bloco.** Cada bloco roda de estados aleatórios (os 128 registradores e o local store inteiro sorteados, com o código do bloco no lugar; metade dos casos com valores pequenos, para os desvios irem para os dois lados), uma vez no interpretador e uma vez compilado. São comparados os registradores, o local store, o PC, o estado do MFC e dos eventos, e a contagem de instruções. Ficam de fora os blocos que disparam DMA (precisam de memória principal) ou usam o decrementador (depende do relógio), 1.078 de 22.370, e os casos em que uma escrita aleatória reescreve o próprio bloco.
+1. **Diferencial por bloco.** Cada bloco roda de estados aleatórios (os 128 registradores e o local store inteiro sorteados, com o código do bloco num endereço sorteado; metade dos casos com valores pequenos, para os desvios irem para os dois lados), uma vez no interpretador e uma vez compilado. São comparados os registradores, o local store, o PC, o estado do MFC e dos eventos, e a contagem de instruções. Ficam de fora os blocos que disparam DMA (precisam de memória principal) ou usam o decrementador (depende do relógio), 1.078 de 22.370, e os casos em que uma escrita aleatória reescreve o próprio bloco.
    - A primeira rodada achou 2.047 casos diferentes, todos no sinal de um NaN em `fma`/`fm`. A correção foi tornar os NaN canônicos (ver a nota de ponto flutuante na 4b).
    - **Resultado: 1.362.356 casos (64 por bloco), todos iguais.**
 2. **Oráculo com o código compilado.** O mesmo teste da 4b, com a função de inflate da tarefa EDGE zlib rodando pelos blocos compilados: **2.000 blocos do psarc idênticos ao inflate nativo**, com exatamente as mesmas 4.381.465.286 instruções do interpretador, em 7,3 s em vez de 24,1 s (3,3 vezes mais rápido, cerca de 600 milhões de instruções SPU por segundo).

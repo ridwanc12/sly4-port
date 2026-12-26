@@ -4,11 +4,13 @@
 #include <array>
 #include <bitset>
 #include <cstdio>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
-#include <map>
 #include <set>
 #include <string>
+#include <string_view>
+#include <unordered_map>
 
 #include "core/endian.h"
 #include "spu/spu_decoder.h"
@@ -21,12 +23,17 @@ using spu::Op;
 namespace {
 
 constexpr size_t kBlocksPerFile = 400;
-constexpr size_t kCutAfterBytes = 32 * 4, kCutMatchBytes = 32;
+constexpr size_t kCutAfterWords = 32;
 
-std::string block_name(uint32_t pc, size_t index) {
-    char b[32];
-    std::snprintf(b, sizeof(b), "b_%05X_%zu", pc, index);
-    return b;
+std::string block_name(size_t index) { return "b_" + std::to_string(index); }
+
+// The target of a branch relative to the code itself, in words from the start of the block.
+bool relative_target(const Insn& in, uint32_t word, int64_t& target) {
+    constexpr uint32_t kMiddle = kSpuLsSize / 2;
+    uint32_t t = 0;
+    if (in.op == Op::bra || in.op == Op::brasl || !spu::direct_target(in, kMiddle, t)) return false;
+    target = int64_t(word) + (int64_t(t) - kMiddle) / 4;
+    return true;
 }
 
 // Instructions that read c.pc besides the ones that may leave the block.
@@ -68,9 +75,10 @@ std::string register_call(const char* what, const RegSet& s) {
     return t + "();";
 }
 
-void write_block(std::ostream& o, const SpuCachedBlock& b, size_t index, SpuEmitStats& stats) {
-    const std::string name = block_name(b.pc, index);
-    const uint32_t words = uint32_t(b.code.size() / 4);
+// The function runs the first `words` words; the entry checks the whole code, so that the rest of a
+// cut block, a block of its own, is there too.
+void write_block(std::ostream& o, const SpuCachedBlock& b, uint32_t words, size_t index, SpuEmitStats& stats) {
+    const std::string name = block_name(index);
     o << "alignas(16) const uint8_t c" << name.substr(1) << "[] = {";
     for (size_t i = 0; i < b.code.size(); ++i) {
         if (i % 16 == 0) o << "\n    ";
@@ -85,10 +93,9 @@ void write_block(std::ostream& o, const SpuCachedBlock& b, size_t index, SpuEmit
     // registers across stores.
     std::set<uint32_t> labels;
     const auto inside = [&](const Insn& in, uint32_t i, uint32_t& target_word) {
-        uint32_t target = 0;
-        if (in.op == Op::brsl || !spu::direct_target(in, b.pc + 4 * i, target)) return false;
-        if (target < b.pc || target >= b.pc + 4 * words) return false;
-        target_word = (target - b.pc) / 4;
+        int64_t target = 0;
+        if (in.op == Op::brsl || !relative_target(in, i, target) || target < 0 || target >= words) return false;
+        target_word = uint32_t(target);
         return true;
     };
     bool loops = false;
@@ -117,16 +124,16 @@ void write_block(std::ostream& o, const SpuCachedBlock& b, size_t index, SpuEmit
             before[i + 1] |= dirty[i];
         }
     }
-    o << "SLY4_SPU_CC SpuStep " << name << "(uint8_t* __restrict ls, SPUContext& __restrict x, uint64_t n) {\n    SpuStep st;\n"
+    o << "SLY4_SPU_CC SpuStep " << name << "(uint8_t* __restrict ls, SPUContext& __restrict x, uint64_t n, uint32_t at) {\n    SpuStep st;\n"
       << "    SpuBlockState c(x, ls);\n    " << register_call("load", used) << "\n";
     if (loops) {
         char line[128];
-        std::snprintf(line, sizeof(line), "    SpuBlockGuard guard(x, %u, %u);\n", b.pc >> 12, (b.pc + 4 * words - 1) >> 12);
+        std::snprintf(line, sizeof(line), "    SpuBlockGuard guard(x, at >> 12, (at + %u) >> 12);\n", 4 * words - 1);
         o << line;
     }
     bool ended = false;
     for (uint32_t i = 0; i < words; ++i) {
-        const uint32_t ip = b.pc + 4 * i;
+        const uint32_t ip = 4 * i;
         const Insn in = spu::decode(load_be<uint32_t>(b.code.data() + 4 * i));
         char line[160];
         std::snprintf(line, sizeof(line), "    // %05X  %s\n", ip, spu::disasm(in, ip).c_str());
@@ -143,7 +150,7 @@ void write_block(std::ostream& o, const SpuCachedBlock& b, size_t index, SpuEmit
             stay = to <= i ? std::string("if (guard.again(x)) ") + text : std::string(text);
         }
         if (in.op == Op::invalid) {
-            std::snprintf(line, sizeof(line), "    c.pc = 0x%05Xu;\n", ip);
+            std::snprintf(line, sizeof(line), "    c.pc = at + 0x%Xu;\n", ip);
             o << line << "    " << save << "\n    return spu_block_stop(x, SpuStep::Invalid, n, " << i << ");\n";
             ended = true;
             break;
@@ -153,10 +160,10 @@ void write_block(std::ostream& o, const SpuCachedBlock& b, size_t index, SpuEmit
                       spu::enum_name(in.op), in.w);
         if (spu::ends_block(in.op)) {
             if (stays) {
-                std::snprintf(line, sizeof(line), "    c.pc = 0x%05Xu;\n    st = %s;\n", ip, call);
+                std::snprintf(line, sizeof(line), "    c.pc = at + 0x%Xu;\n    st = %s;\n", ip, call);
                 o << line << "    " << stay << "\n";
             } else {
-                std::snprintf(line, sizeof(line), "    c.pc = 0x%05Xu;\n    st = %s;\n", ip, call);
+                std::snprintf(line, sizeof(line), "    c.pc = at + 0x%Xu;\n    st = %s;\n", ip, call);
                 o << line;
             }
             o << "    " << save << "\n    SLY4_SPU_LEAVE(st, " << i << ");\n";
@@ -164,19 +171,19 @@ void write_block(std::ostream& o, const SpuCachedBlock& b, size_t index, SpuEmit
             break;
         }
         if (stays) {
-            std::snprintf(line, sizeof(line), "    c.pc = 0x%05Xu;\n    if ((st = %s) != SpuStep::Ok) {\n        ", ip, call);
+            std::snprintf(line, sizeof(line), "    c.pc = at + 0x%Xu;\n    if ((st = %s) != SpuStep::Ok) {\n        ", ip, call);
             o << line << stay << "\n        " << save << "\n        SLY4_SPU_LEAVE(st, " << i << ");\n    }\n";
             continue;
         }
         if (spu::may_leave(in.op)) {
             // Halts and channels that wait are rare; a branch may go either way.
             const bool rare = spu::form(in.op) != spu::Form::RI16 && !indirect_branch(in.op);
-            std::snprintf(line, sizeof(line), "    c.pc = 0x%05Xu;\n    if ((st = %s) != SpuStep::Ok) %s{\n        ", ip, call,
+            std::snprintf(line, sizeof(line), "    c.pc = at + 0x%Xu;\n    if ((st = %s) != SpuStep::Ok) %s{\n        ", ip, call,
                           rare ? "[[unlikely]] " : "");
             o << line << save << "\n        SLY4_SPU_LEAVE(st, " << i << ");\n    }\n";
             continue;
         } else if (reads_pc(in.op)) {
-            std::snprintf(line, sizeof(line), "    c.pc = 0x%05Xu;\n    %s;\n", ip, call);
+            std::snprintf(line, sizeof(line), "    c.pc = at + 0x%Xu;\n    %s;\n", ip, call);
         } else {
             std::snprintf(line, sizeof(line), "    %s;\n", call);
         }
@@ -185,8 +192,8 @@ void write_block(std::ostream& o, const SpuCachedBlock& b, size_t index, SpuEmit
     if (!ended) {  // the block was cut (size limit or end of local store): go on from there
         char line[128];
         o << "    " << register_call("save", dirty[words - 1]) << "\n";
-        std::snprintf(line, sizeof(line), "    c.pc = 0x%05Xu;\n    SLY4_SPU_LEAVE(SpuStep::Branch, %u);\n",
-                      (b.pc + 4 * words) & (kSpuLsSize - 1), words - 1);
+        std::snprintf(line, sizeof(line), "    c.pc = (at + 0x%Xu) & kSpuLsMask;\n    SLY4_SPU_LEAVE(SpuStep::Branch, %u);\n",
+                      4 * words, words - 1);
         o << line;
     }
     o << "    (void)st;\n}\n\n";
@@ -203,42 +210,45 @@ bool emit_spu_blocks(const std::vector<SpuCachedBlock>& in_blocks, const std::st
         error = "não foi possível criar " + out_dir;
         return false;
     }
-    // Same order on every run: by address, then by code.
-    // Blocks that start inside one another repeat its tail: a long block ends where the next one
-    // with the same code begins, and the run goes on there.
-    std::map<std::pair<uint32_t, std::string>, const SpuCachedBlock*> starts;
-    const auto key = [](uint32_t pc, const uint8_t* code) {
-        return std::make_pair(pc, std::string(reinterpret_cast<const char*>(code), kCutMatchBytes));
+    // Each code once, in the order given.
+    std::vector<SpuCachedBlock> blocks;
+    std::unordered_map<uint64_t, std::vector<size_t>> by_hash;  // of the whole code, from its end
+    const auto step = [](uint64_t h, uint32_t word) { return ((h ^ word) * 0x9E3779B97F4A7C15ull) ^ (h >> 29); };
+    const auto word_at = [](const std::vector<uint8_t>& code, size_t i) { return load_be<uint32_t>(code.data() + 4 * i); };
+    const auto known = [&](uint64_t h, const uint8_t* code, size_t bytes) {
+        if (const auto it = by_hash.find(h); it != by_hash.end())
+            for (size_t i : it->second)
+                if (blocks[i].code.size() == bytes && std::memcmp(blocks[i].code.data(), code, bytes) == 0) return true;
+        return false;
     };
-    for (const SpuCachedBlock& b : in_blocks)
-        if (b.code.size() >= kCutMatchBytes) starts.emplace(key(b.pc, b.code.data()), &b);
-    std::vector<SpuCachedBlock> cut(in_blocks.begin(), in_blocks.end());
-    for (SpuCachedBlock& b : cut) {
-        // A loop stays whole: no cut between a backward branch and its target.
-        std::vector<bool> in_loop(b.code.size() / 4 + 1);
-        for (uint32_t i = 0; i < b.code.size() / 4; ++i) {
-            uint32_t target = 0;
-            const Insn in = spu::decode(load_be<uint32_t>(b.code.data() + 4 * i));
-            if (in.op == Op::brsl || !spu::direct_target(in, b.pc + 4 * i, target)) continue;
-            if (target < b.pc || target > b.pc + 4 * i) continue;
-            for (uint32_t k = (target - b.pc) / 4 + 1; k <= i; ++k) in_loop[k] = true;
-        }
-        for (size_t at = kCutAfterBytes; at + kCutMatchBytes <= b.code.size(); at += 4)
-            if (!in_loop[at / 4] && starts.count(key(b.pc + uint32_t(at), b.code.data() + at))) {
-                b.code.resize(at);
-                break;
-            }
+    for (const SpuCachedBlock& b : in_blocks) {
+        uint64_t h = 0;
+        for (size_t i = b.code.size() / 4; i-- > 0;) h = step(h, word_at(b.code, i));
+        if (known(h, b.code.data(), b.code.size())) continue;
+        by_hash[h].push_back(blocks.size());
+        blocks.push_back(b);
     }
-    std::vector<const SpuCachedBlock*> blocks;
-    for (const SpuCachedBlock& b : cut) blocks.push_back(&b);
-    std::sort(blocks.begin(), blocks.end(), [](const SpuCachedBlock* a, const SpuCachedBlock* b) {
-        return a->pc != b->pc ? a->pc < b->pc : a->code < b->code;
-    });
-    blocks.erase(std::unique(blocks.begin(), blocks.end(),
-                             [](const SpuCachedBlock* a, const SpuCachedBlock* b) {
-                                 return a->pc == b->pc && a->code == b->code;
-                             }),
-                 blocks.end());
+    // Blocks that start inside one another repeat its tail: a long block ends where the rest of it
+    // is a block of its own, and the run goes on there.
+    std::vector<uint32_t> run_words(blocks.size());
+    for (size_t b = 0; b < blocks.size(); ++b) {
+        const std::vector<uint8_t>& code = blocks[b].code;
+        const size_t words = code.size() / 4;
+        // A loop stays whole: no cut between a backward branch and its target.
+        std::vector<bool> in_loop(words + 1);
+        for (uint32_t i = 0; i < words; ++i) {
+            int64_t target = 0;
+            const Insn in = spu::decode(word_at(code, i));
+            if (in.op == Op::brsl || !relative_target(in, i, target) || target < 0 || target > i) continue;
+            for (size_t k = size_t(target) + 1; k <= i; ++k) in_loop[k] = true;
+        }
+        run_words[b] = uint32_t(words);
+        uint64_t h = 0;
+        for (size_t i = words; i-- > kCutAfterWords;) {
+            h = step(h, word_at(code, i));
+            if (!in_loop[i] && known(h, code.data() + 4 * i, code.size() - 4 * i)) run_words[b] = uint32_t(i);
+        }
+    }
 
     std::vector<std::string> sources;
     size_t files = 0;
@@ -250,14 +260,11 @@ bool emit_spu_blocks(const std::vector<SpuCachedBlock>& in_blocks, const std::st
              "distribution.\n#include \"cpu/spu_blocks.h\"\n\nnamespace sly4::spugen {\n\nusing namespace sly4;\n"
              "using namespace sly4::spusem;\n\nnamespace {\n\n";
         const size_t last = std::min(blocks.size(), first + kBlocksPerFile);
-        for (size_t i = first; i < last; ++i) write_block(o, *blocks[i], i, stats);
+        for (size_t i = first; i < last; ++i) write_block(o, blocks[i], run_words[i], i, stats);
         o << "const SpuBlockEntry kBlocks[] = {\n";
         for (size_t i = first; i < last; ++i) {
-            const std::string bn = block_name(blocks[i]->pc, i);
-            char line[128];
-            std::snprintf(line, sizeof(line), "    {0x%05Xu, %zu, c%s, &%s},\n", blocks[i]->pc, blocks[i]->code.size(),
-                          bn.substr(1).c_str(), bn.c_str());
-            o << line;
+            const std::string bn = block_name(i);
+            o << "    {" << blocks[i].code.size() << ", c" << bn.substr(1) << ", &" << bn << "},\n";
         }
         o << "};\n\n}  // namespace\n\nvoid register_spu_blocks_" << files << "() { spu_register_blocks(kBlocks, "
           << last - first << "); }\n\n}  // namespace sly4::spugen\n";
@@ -308,6 +315,52 @@ void spu_static_blocks(const uint8_t* ls, const std::vector<std::pair<uint32_t, 
         b.pc = pc;
         b.code.assign(ls + pc, ls + pc + spu_block_size(ls, pc));
         out.push_back(std::move(b));
+    }
+}
+
+void spu_blocks_in_file(const std::vector<uint8_t>& file, const std::vector<SpuCachedBlock>& known,
+                        std::vector<SpuCachedBlock>& out) {
+    constexpr size_t kKey = 16, kGap = 2048;
+    const size_t end = file.size() & ~size_t(3);
+    const auto start_of = [](const uint8_t* p) { return std::string_view(reinterpret_cast<const char*>(p), kKey); };
+    std::unordered_map<std::string_view, std::vector<const SpuCachedBlock*>> by_start;
+    for (const SpuCachedBlock& b : known)
+        if (b.code.size() >= kKey) by_start[start_of(b.code.data())].push_back(&b);
+    // Where the known code is. Parts close to each other belong together.
+    std::vector<std::pair<size_t, size_t>> programs;
+    for (size_t at = 0; at + kKey <= end; at += 4) {
+        const auto it = by_start.find(start_of(file.data() + at));
+        if (it == by_start.end()) continue;
+        for (const SpuCachedBlock* b : it->second) {
+            if (at + b->code.size() > end || std::memcmp(file.data() + at, b->code.data(), b->code.size()) != 0) continue;
+            if (programs.empty() || at > programs.back().second + kGap) programs.emplace_back(at, at);
+            programs.back().second = std::max(programs.back().second, at + b->code.size());
+        }
+    }
+    const auto decode = [&](size_t at) { return spu::decode(load_be<uint32_t>(file.data() + at)); };
+    for (const auto& [lo, hi] : programs) {
+        std::set<size_t> entries;
+        for (size_t at = lo; at < hi; at += 4) {
+            const Insn in = decode(at);
+            int64_t target = 0;
+            if (relative_target(in, 0, target)) {
+                target = int64_t(at) + 4 * target;
+                if (target >= int64_t(lo) && target < int64_t(hi)) entries.insert(size_t(target));
+            }
+            const bool call = in.op == Op::brsl || in.op == Op::brasl || in.op == Op::bisl;
+            if ((call || spu::ends_block(in.op)) && in.op != Op::invalid && at + 4 < hi) entries.insert(at + 4);
+        }
+        for (size_t at : entries) {
+            if (decode(at).op == Op::invalid) continue;
+            size_t to = at;
+            while (to < end && to - at < kSpuMaxBlockWords * 4) {
+                to += 4;
+                if (spu::ends_block(decode(to - 4).op)) break;
+            }
+            SpuCachedBlock b;
+            b.code.assign(file.begin() + ptrdiff_t(at), file.begin() + ptrdiff_t(to));
+            out.push_back(std::move(b));
+        }
     }
 }
 

@@ -15,7 +15,7 @@ struct SpuEmitStats {
     size_t blocks = 0, instructions = 0, files = 0;
 };
 
-// Writes spu_NNNN.cpp, table.cpp (register_spu_blocks()) and sources.cmake to out_dir.
+// Each code once, in the order given. Writes spu_NNNN.cpp, table.cpp (register_spu_blocks()) and sources.cmake to out_dir.
 bool emit_spu_blocks(const std::vector<SpuCachedBlock>& blocks, const std::string& out_dir, SpuEmitStats& stats,
                      std::string& error);
 
@@ -23,5 +23,10 @@ bool emit_spu_blocks(const std::vector<SpuCachedBlock>& blocks, const std::strin
 // points of calls and the words after each unconditional branch.
 void spu_static_blocks(const uint8_t* ls, const std::vector<std::pair<uint32_t, uint32_t>>& code_ranges,
                        uint32_t entry, std::vector<SpuCachedBlock>& out);
+
+// The jobs of the game are programs without a header inside its EBOOT. Finds them by the `known`
+// (recorded) blocks and searches them as above, in the order of the file.
+void spu_blocks_in_file(const std::vector<uint8_t>& file, const std::vector<SpuCachedBlock>& known,
+                        std::vector<SpuCachedBlock>& out);
 
 }  // namespace sly4::recomp

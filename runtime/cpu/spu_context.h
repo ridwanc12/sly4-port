@@ -75,12 +75,13 @@ struct SpuMfcParams {
 struct SpuIo;  // spu_channels.h
 
 // Compiled blocks (spu_blocks.h). A block does not return to its caller: it jumps to the next
-// one, with a calling convention in which nobody saves registers for anybody.
+// one, with a calling convention in which nobody saves registers for anybody. `at` is where it
+// sits in local store: the game loads the same job at many addresses.
 enum class SpuStep : uint8_t;
 struct SPUContext;
 #define SLY4_SPU_CC __attribute__((preserve_none))
-using SpuBlockFn = SpuStep(SLY4_SPU_CC*)(uint8_t* ls, SPUContext& x, uint64_t n);
-SLY4_SPU_CC SpuStep spu_dispatch(uint8_t* ls, SPUContext& x, uint64_t n);
+using SpuBlockFn = SpuStep(SLY4_SPU_CC*)(uint8_t* ls, SPUContext& x, uint64_t n, uint32_t at);
+SLY4_SPU_CC SpuStep spu_dispatch(uint8_t* ls, SPUContext& x, uint64_t n, uint32_t at);
 
 // A 4 KiB page of local store with code, known by its contents: the block that starts at each
 // word, or spu_dispatch. Shared by the SPUs; entries only ever go from spu_dispatch to a block.
