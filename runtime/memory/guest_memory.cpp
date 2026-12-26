@@ -39,12 +39,20 @@ bool page_range(GuestAddr addr, uint32_t size, uint64_t& start, uint64_t& length
     return true;
 }
 
+// One byte for each page, 1 when committed, in the host memory right after the 4 GiB. VirtualQuery
+// walks the whole region of equal pages, about 0.1 ms for one question about a large region.
+constexpr uint64_t kPageMapSize = GuestMemory::kSize / GuestMemory::kPageSize;
+uint8_t* page_map(uint8_t* base) { return base + GuestMemory::kSize; }
+void mark_pages(uint8_t* base, uint64_t start, uint64_t length, uint8_t committed) {
+    std::memset(page_map(base) + start / GuestMemory::kPageSize, committed, length / GuestMemory::kPageSize);
+}
+
 }  // namespace
 
 bool GuestMemory::reserve() {
     if (base_) return true;
-    void* p = VirtualAlloc(nullptr, kSize, MEM_RESERVE, PAGE_NOACCESS);
-    if (!p) {
+    void* p = VirtualAlloc(nullptr, kSize + kPageMapSize, MEM_RESERVE, PAGE_NOACCESS);
+    if (!p || !VirtualAlloc(page_map(static_cast<uint8_t*>(p)), kPageMapSize, MEM_COMMIT, PAGE_READWRITE)) {
         SLY4_ERROR("não foi possível reservar 4 GiB para a memória do PS3 (erro %lu)", GetLastError());
         return false;
     }
@@ -64,6 +72,7 @@ bool GuestMemory::commit(GuestAddr addr, uint32_t size, Protection prot) {
         SLY4_ERROR("commit de 0x%08X (+0x%X) falhou (erro %lu)", addr, size, GetLastError());
         return false;
     }
+    mark_pages(base_, start, length, 1);
     return true;
 }
 
@@ -76,19 +85,16 @@ bool GuestMemory::protect(GuestAddr addr, uint32_t size, Protection prot) {
 
 void GuestMemory::decommit(GuestAddr addr, uint32_t size) {
     uint64_t start, length;
-    if (base_ && page_range(addr, size, start, length)) VirtualFree(base_ + start, length, MEM_DECOMMIT);
+    if (!base_ || !page_range(addr, size, start, length)) return;
+    mark_pages(base_, start, length, 0);
+    VirtualFree(base_ + start, length, MEM_DECOMMIT);
 }
 
 bool GuestMemory::is_committed(GuestAddr addr, uint32_t size) const {
     uint64_t start, length;
     if (!base_ || !page_range(addr, size, start, length)) return false;
-    uint64_t pos = start, end = start + length;
-    while (pos < end) {
-        MEMORY_BASIC_INFORMATION mbi;
-        if (!VirtualQuery(base_ + pos, &mbi, sizeof(mbi)) || mbi.State != MEM_COMMIT) return false;
-        pos = static_cast<uint64_t>(static_cast<uint8_t*>(mbi.BaseAddress) - base_) + mbi.RegionSize;
-    }
-    return true;
+    const uint8_t* first = page_map(base_) + start / kPageSize;
+    return std::memchr(first, 0, length / kPageSize) == nullptr;
 }
 
 uint64_t GuestMemory::committed_bytes() const {
