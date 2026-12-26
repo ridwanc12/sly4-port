@@ -25,3 +25,9 @@ foreach(check ppu_float ppu_vector spu_vector)
     target_link_options(sly4_${check} PRIVATE -static -static-libgcc -static-libstdc++ -mconsole)
     set_target_properties(sly4_${check} PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})
 endforeach()
+
+# One function of the original with chosen inputs, for the comparison with a rewrite.
+add_executable(sly4_callfn callfn/callfn.cpp)
+target_link_libraries(sly4_callfn PRIVATE sly4_runtime sly4_ppu sly4_cpu)
+target_link_options(sly4_callfn PRIVATE -static -static-libgcc -static-libstdc++ -mconsole)
+set_target_properties(sly4_callfn PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})
