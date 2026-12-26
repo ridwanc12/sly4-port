@@ -8,7 +8,7 @@
 
 namespace sly4 {
 
-// "JOB@SECONDS" starts a job by name or index, ":GOAL@SECONDS" goes to a goal (number or h_hash of its name) of the job that runs.
+// "JOB@SECONDS" starts a job by name or index, "JOB:h_HASH@SECONDS" at the goal with that name hash, ":GOAL@SECONDS" goes to a goal (number or h_hash of its name) of the job that runs.
 // Several items are separated by commas, in order of time.
 bool dev_warp(const std::string& spec);
 void dev_goal_log(bool on);  // logs every job, goal and level change

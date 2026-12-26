@@ -213,7 +213,7 @@ void dev_tick(PPUContext& c, GuestMemory& m) {
         SLY4_ERROR("dev: no such job: %s", w.job.c_str());
         return;
     }
-    const uint32_t ok = call(c, m, kStartJob, {mgr, jobs + uint32_t(i) * kJobSize, 0, 0, 0, 0, 0, 0, 1});
+    const uint32_t ok = call(c, m, kStartJob, {mgr, jobs + uint32_t(i) * kJobSize, w.hash, 0, 0, 0, 0, 0, 1});
     SLY4_INFO("dev: %.1f s start job %d %s -> %u", t, i, text(m, jobs + uint32_t(i) * kJobSize).c_str(), ok);
 }
 
