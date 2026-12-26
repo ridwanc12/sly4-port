@@ -15,7 +15,9 @@
 #include <cstring>
 #include <deque>
 #include <map>
+#include <mutex>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include <windows.h>
@@ -109,8 +111,11 @@ int find_job(GuestMemory& m, uint32_t jobs, uint32_t count, const std::string& w
     return -1;
 }
 
-// Processor time of each host thread since the last call, in percent of one core.
+// Processor time of each host thread since the last call, in percent of one core. Listing
+// the threads takes about 40 ms.
 void log_threads() {
+    static std::mutex lock;
+    std::lock_guard<std::mutex> g(lock);
     static double last = 0;
     const double seconds = std::max(now() - last, 0.001);
     last = now();
@@ -143,6 +148,7 @@ void log_threads() {
     before = std::move(now_used);
     SLY4_INFO("dev: threads: %s", line.c_str());
 }
+void log_threads_aside() { std::thread(log_threads).detach(); }
 
 void captures(double t, float frame_ms) {
     if (g_bench.after < 0 && g_record.after < 0) return;
@@ -175,8 +181,8 @@ void captures(double t, float frame_ms) {
                   1000 * double(v.size()) / sum, at(0.5), at(0.9), at(0.99), at(1));
         log_threads();
         SLY4_INFO("bench: graphics card %.2f ms per frame", double(rsx::gpu_time_ns() - gpu_from) / 1e6 / double(v.size()));
-    } else if (g_bench.running && g_frame_ms.empty()) {
-        log_threads();
+    } else if (b == 1) {
+        log_threads_aside();
         gpu_from = rsx::gpu_time_ns();
     }
     const int r = due(g_record);
@@ -239,7 +245,7 @@ void dev_tick(PPUContext& c, GuestMemory& m) {
     if (g_log && t - fps_from >= 5) {
         SLY4_INFO("dev: %.1f s %.1f fps, slowest frame %.0f ms, game clock %.3f x real time", t, frames / (t - fps_from),
                   worst * 1000, game_time / (t - fps_from));
-        log_threads();
+        log_threads_aside();
         if (game_time < 0.9 * (t - fps_from)) spu_profile_reset();  // loading: keep the play that follows
         game_time = 0;
         fps_from = t;
