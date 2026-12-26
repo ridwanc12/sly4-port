@@ -1,4 +1,4 @@
-# timeline.py FILE [summary|frame N|thread NAME T0 T1]: reads a --timeline file (runtime/core/timeline.h)
+# timeline.py FILE [summary | slow N | waits NAME T0 T1 MIN | thread NAME T0 T1]: reads a --timeline file (runtime/core/timeline.h)
 import struct, sys, collections
 import numpy as np
 
@@ -74,6 +74,25 @@ def main():
                 print(f"  {n}: {len(e)} events")
                 for (nm, lr), v in tot.most_common(7):
                     if v / len(d) > 0.05: print(f"      {v / len(d):7.2f} ms/frame {cnt[(nm, lr)] / len(d):8.1f}x {nm} <- {lr:08X}")
+    elif cmd == "slow":  # slow [N]: the N longest frames, with what each thread did in them
+        d = np.diff(fr)
+        for i in sorted(np.argsort(-d)[:int(sys.argv[3]) if len(sys.argv) > 3 else 12]):
+            t0, t1 = fr[i], fr[i + 1]
+            print(f"{t0:10.3f} {d[i]:6.2f} ms")
+            for n in (owner, "AglRenderThread"):
+                e, t = threads[n], ms[n]; stack = []; tot = collections.Counter()
+                a, b = np.searchsorted(t, t0 - 50), np.searchsorted(t, t1 + 50)
+                for ev, x in zip(e[a:b], t[a:b]):
+                    if ev["kind"] == K["call"] and "." not in names[int(ev["b"])]: stack.append((names[int(ev["b"])], int(ev["a"]), x))
+                    elif ev["kind"] == K["end"] and stack:
+                        nm, lr, begin = stack.pop(); tot[(nm, lr)] += max(0, min(x, t1) - max(begin, t0))
+                print(f"    {n[:8]}: waits {min(sum(tot.values()), d[i]):5.1f} of {d[i]:.1f} ms:", ", ".join(f"{v:.1f} {lr:06X}" for (nm, lr), v in tot.most_common(5)))
+            e, t = threads["RSX"], ms["RSX"]
+            w = e["kind"] == K["work"]
+            begin, end = np.clip(e["b"][w] / 1000, t0, t1), np.clip(t[w], t0, t1)
+            idle = (e["kind"] == K["ridle"]) & (t >= t0) & (t < t1)
+            print(f"    RSX: works {(end - begin).sum():5.1f} ms, {((begin > t0) & (e['a'][w] == 0) & (end < t1)).sum()} draws, idle polls {idle.sum()}")
+            print("    SPU:", " ".join(f"{100 * sum(y - x for x, y in busy_spu(threads[n], ms[n], t0, t1)) / d[i]:3.0f}%" for n in sorted(threads) if n.startswith("SPU")))
     elif cmd == "waits":  # waits NAME T0 T1 MIN: what a thread waited for, longer than MIN ms
         name, t0, t1, least = sys.argv[3], float(sys.argv[4]), float(sys.argv[5]), float(sys.argv[6])
         e, t = threads[name], ms[name]; stack = []; run = None

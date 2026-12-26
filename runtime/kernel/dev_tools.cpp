@@ -2,6 +2,7 @@
 
 #include "core/log.h"
 #include "core/timeline.h"
+#include "kernel/hle.h"
 #include "kernel/kernel.h"
 #include "kernel/spu_thread.h"
 #include "rsx/rsx.h"
@@ -27,6 +28,7 @@ namespace {
 constexpr GuestAddr kEpisodeManager = 0xF64C20;  // pointer
 constexpr GuestAddr kGame = 0xF65CA0;            // pointer
 constexpr GuestAddr kFrameTime = 0x11DE098;       // float, seconds: the step of the current frame
+constexpr GuestAddr kRefreshRate = 0x010C5A34;  // float: the game divides the VBlanks a frame took by it
 constexpr GuestAddr kStartJob = 0x2E0930;        // (manager, job, goal, hub, hideout, 0, 0, 0, 1)
 constexpr GuestAddr kTeleportToGoal = 0x2E0498;  // (manager, goal, 1, 0)
 constexpr GuestAddr kToc = 0xF50800;
@@ -219,7 +221,12 @@ bool dev_timeline(const std::string& spec) {
 }
 
 void dev_tick(PPUContext& c, GuestMemory& m) {
+    static const float refresh = m.read<float>(kRefreshRate);
+    if (vblank_hz() > 60) m.write<float>(kRefreshRate, float(vblank_hz()));
     if (!g_log && g_warps.empty() && g_bench.after < 0 && g_record.after < 0) return;
+    static bool told = false;
+    if (!told) SLY4_INFO("dev: refresh rate %g, now %g", double(refresh), vblank_hz());
+    told = true;
     const double t = now();
     static double fps_from = t, worst = 0, last = t, game_time = 0;
     static int frames = 0;

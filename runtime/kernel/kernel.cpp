@@ -421,13 +421,16 @@ void call_guest(PPUContext& c, GuestMemory& m, GuestAddr opd) {
 }
 
 
-// --ppu-profile: a host thread suspends the named PPU thread's host thread every ~1 ms and
+// --ppu-profile: a host thread for each name suspends that thread every ~1 ms and
 // records where it is (the offset in sly4.exe, resolved with nm: the generated functions
 // are named after their guest address).
 namespace {
 std::mutex g_prof_lock;
-std::map<uint64_t, uint32_t> g_prof_hits;
-uint64_t g_prof_samples = 0;
+struct Profile {
+    std::map<uint64_t, uint32_t> hits;
+    uint64_t samples = 0;
+};
+std::map<std::string, Profile> g_profiles;  // by thread
 std::map<std::string, uint32_t> g_host_threads;  // name_host_thread (under g_prof_lock)
 }  // namespace
 
@@ -437,66 +440,84 @@ void name_host_thread(const std::string& name) {
     g_host_threads[name] = GetCurrentThreadId();
 }
 
-void Kernel::ppu_profile_start(const std::string& name) {
-    std::thread([this, name] {
-        const uint64_t base = reinterpret_cast<uint64_t>(GetModuleHandleW(nullptr));
-        HANDLE h = nullptr;
-        uint32_t tid = 0;
-        while (!exited()) {
-            host_sleep_us(1000);
-            if (!dev_profile_now()) continue;
-            if (!h) {
-                std::lock_guard<std::mutex> g(threads_lock_);
-                for (const auto& [id, t] : threads_)
-                    if (t->name == name && t->host_tid) tid = t->host_tid;
-                if (!tid) {
-                    std::lock_guard<std::mutex> p(g_prof_lock);
-                    if (auto it = g_host_threads.find(name); it != g_host_threads.end()) tid = it->second;
+void Kernel::ppu_profile_start(const std::string& names) {
+    for (size_t first = 0; first < names.size();) {
+        const size_t end = std::min(names.find(',', first), names.size());
+        const std::string name = names.substr(first, end - first);
+        first = end + 1;
+        std::thread([this, name] {
+            const uint64_t base = reinterpret_cast<uint64_t>(GetModuleHandleW(nullptr));
+            HANDLE h = nullptr;
+            uint32_t tid = 0;
+            while (!exited()) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                if (!dev_profile_now()) continue;
+                if (!h) {
+                    std::lock_guard<std::mutex> g(threads_lock_);
+                    for (const auto& [id, t] : threads_)
+                        if (t->name == name && t->host_tid) tid = t->host_tid;
+                    if (!tid) {
+                        std::lock_guard<std::mutex> p(g_prof_lock);
+                        if (auto it = g_host_threads.find(name); it != g_host_threads.end()) tid = it->second;
+                    }
+                    if (tid) h = OpenThread(THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT, FALSE, tid);
+                    if (!h) continue;
                 }
-                if (tid) h = OpenThread(THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT, FALSE, tid);
-                if (!h) continue;
+                if (SuspendThread(h) == DWORD(-1)) break;  // the thread is gone
+                CONTEXT ctx{};
+                ctx.ContextFlags = CONTEXT_CONTROL;
+                const bool ok = GetThreadContext(h, &ctx);
+                ResumeThread(h);
+                if (!ok) continue;
+                std::lock_guard<std::mutex> g(g_prof_lock);
+                Profile& p = g_profiles[name];
+                ++p.hits[ctx.Rip - base];
+                ++p.samples;
             }
-            if (SuspendThread(h) == DWORD(-1)) break;  // the thread is gone
-            CONTEXT ctx{};
-            ctx.ContextFlags = CONTEXT_CONTROL;
-            const bool ok = GetThreadContext(h, &ctx);
-            ResumeThread(h);
-            if (!ok) continue;
-            std::lock_guard<std::mutex> g(g_prof_lock);
-            ++g_prof_hits[ctx.Rip - base];
-            ++g_prof_samples;
-        }
-        if (h) CloseHandle(h);
-    }).detach();
+            if (h) CloseHandle(h);
+        }).detach();
+    }
+}
+
+// The exported function of a loaded DLL an address is in: "ntdll.dll!NtDelayExecution".
+std::string dll_function(const uint8_t* at) {
+    HMODULE mod = nullptr;
+    if (!GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                            reinterpret_cast<LPCSTR>(at), &mod))
+        return "?";
+    char name[MAX_PATH] = "?";
+    GetModuleFileNameA(mod, name, sizeof(name));
+    const char* slash = std::strrchr(name, '\\');
+    const auto* base = reinterpret_cast<const uint8_t*>(mod);
+    const auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(base);
+    const auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS*>(base + dos->e_lfanew);
+    const IMAGE_DATA_DIRECTORY dir = nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_EXPORT];
+    const char* best = "";
+    if (dir.Size) {
+        const auto* ex = reinterpret_cast<const IMAGE_EXPORT_DIRECTORY*>(base + dir.VirtualAddress);
+        const auto* names = reinterpret_cast<const uint32_t*>(base + ex->AddressOfNames);
+        const auto* functions = reinterpret_cast<const uint32_t*>(base + ex->AddressOfFunctions);
+        const auto* ordinals = reinterpret_cast<const uint16_t*>(base + ex->AddressOfNameOrdinals);
+        uint32_t nearest = 0;
+        for (uint32_t i = 0; i < ex->NumberOfNames; ++i)
+            if (const uint32_t f = functions[ordinals[i]]; f <= at - base && f > nearest) {
+                nearest = f;
+                best = reinterpret_cast<const char*>(base + names[i]);
+            }
+    }
+    return std::string(slash ? slash + 1 : name) + "!" + best;
 }
 
 void Kernel::ppu_profile_print() const {
     std::lock_guard<std::mutex> g(g_prof_lock);
-    if (!g_prof_samples) return;
-    std::vector<std::pair<uint32_t, uint64_t>> top;
-    for (const auto& [rva, n] : g_prof_hits) top.push_back({n, rva});
-    std::sort(top.rbegin(), top.rend());
-    // Samples outside sly4.exe, by module (waits and locks in ntdll, memcpy in msvcrt...).
     const uint64_t base = reinterpret_cast<uint64_t>(GetModuleHandleW(nullptr));
-    std::map<std::string, uint64_t> modules;
-    for (const auto& [rva, n] : g_prof_hits) {
-        HMODULE mod = nullptr;
-        char name[MAX_PATH] = "?";
-        if (rva >= 0x10000000 &&
-            GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-                               reinterpret_cast<LPCSTR>(base + rva), &mod))
-            GetModuleFileNameA(mod, name, sizeof(name));
-        if (rva >= 0x10000000) {
-            const char* slash = std::strrchr(name, '\\');
-            modules[slash ? slash + 1 : name] += n;
+    for (const auto& [name, p] : g_profiles) {
+        SLY4_INFO("profile of %s: %" PRIu64 " samples (offsets in sly4.exe, see tools/play/prof.py)", name.c_str(), p.samples);
+        for (const auto& [rva, n] : p.hits) {
+            const std::string dll = rva >= 0x10000000 ? dll_function(reinterpret_cast<const uint8_t*>(base + rva)) : "";
+            std::fprintf(stderr, "  0x%08" PRIX64 " %6u %s\n", rva, n, dll.c_str());
         }
     }
-    for (const auto& [name, n] : modules)
-        SLY4_INFO("perfil PPU: %.1f%% em %s", 100.0 * double(n) / double(g_prof_samples), name.c_str());
-    SLY4_INFO("perfil PPU: %" PRIu64 " amostras; endereços (RVA no sly4.exe) mais frequentes:", g_prof_samples);
-    for (size_t i = 0; i < top.size() && i < 20000; ++i)
-        std::fprintf(stderr, "  0x%08" PRIX64 " %6u (%.1f%%)\n", top[i].second, top[i].first,
-                     100.0 * top[i].first / double(g_prof_samples));
 }
 
 void Kernel::print_summary() const {

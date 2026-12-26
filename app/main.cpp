@@ -20,7 +20,7 @@
 //   sly4.exe ... --call-times        time spent inside each HLE call and syscall, per thread
 //   sly4.exe ... --fs-reads          logs every file read with its position and size
 //   sly4.exe ... --spu-profile       samples the SPUs' PCs and prints the hottest with the summary
-//   sly4.exe ... --ppu-profile NAME  samples where the PPU thread NAME runs in sly4.exe (resolve with nm)
+//   sly4.exe ... --ppu-profile NAME[,NAME...]  samples where these threads run (read it with tools/play/prof.py)
 //   sly4.exe ... --verify-zlib       checks every block the SPU EDGE zlib task inflates (with --firmware)
 //   sly4.exe ... --rsx-capture N,f.txt[,K]  writes the RSX commands of frame N (counted in flips), or of K frames from N
 //                                    (one file each: f.N.txt, f.N+1.txt...)
@@ -171,6 +171,10 @@ bool parse_args(int argc, char** argv, Args& out) {
         } else if (std::strcmp(argv[i], "--bench") == 0) {  // AFTER,SECONDS
             std::string spec;
             ok = value(spec) && sly4::dev_bench(spec);
+        } else if (std::strcmp(argv[i], "--vblank") == 0) {  // display frequency in Hz
+            std::string spec;
+            ok = value(spec) && std::atof(spec.c_str()) >= 30;
+            if (ok) sly4::set_vblank_hz(std::atof(spec.c_str()));
         } else if (std::strcmp(argv[i], "--timeline") == 0) {  // AFTER,SECONDS,FILE
             std::string spec;
             ok = value(spec) && sly4::dev_timeline(spec);

@@ -204,6 +204,9 @@ struct AudioOptions {
     std::string dump_wav;
 };
 void audio_configure(const AudioOptions& o);
+// Frequency of the display the game sees, set before the game starts (59.94 Hz without it).
+void set_vblank_hz(double hz);
+double vblank_hz();
 void gcm_summary();                     // RSX counters for the end-of-run summary
 
 // A string from the game's PARAM.SFO ("" if missing), e.g. "TITLE_ID".

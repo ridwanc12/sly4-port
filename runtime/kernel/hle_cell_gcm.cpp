@@ -101,12 +101,13 @@ void gcm_callback(PPUContext& c, GuestMemory& m) {
     c.gpr[3] = CELL_OK;
 }
 
-// VBlank at 60 Hz: the counter, and the game's handler on an interrupt thread.
+// VBlank: the counter, and the game's handler on an interrupt thread.
+double g_vblank_hz = 60000.0 / 1001;
 void vblank_thread(PpuThread& t) {
     GuestMemory& m = kernel().mem();
     auto next = std::chrono::steady_clock::now();
     while (!kernel().exited()) {
-        next += std::chrono::microseconds(16683);
+        next += std::chrono::nanoseconds(int64_t(1e9 / g_vblank_hz));
         host_sleep_until(next);
         g.vblank_count.fetch_add(1);
         GuestAddr handler;
@@ -411,6 +412,9 @@ HleModule hle_cell_gcm_sys() {
                 {"cellGcmGetVBlankCount", cellGcmGetVBlankCount},
             }};
 }
+
+void set_vblank_hz(double hz) { g_vblank_hz = hz; }
+double vblank_hz() { return g_vblank_hz; }
 
 // For the summary.
 void gcm_summary() {
