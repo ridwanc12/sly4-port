@@ -48,9 +48,11 @@ std::deque<Warp> g_warps;  // in order of time
 bool g_log = false;
 
 // --bench AFTER,SECONDS and --timeline AFTER,SECONDS,FILE: AFTER counts from the end of the
-// level load that follows the last jump: ten short frames after a long one.
+// level load that follows the last jump: ten short frames after a long one. "jAFTER" counts
+// from the jump itself (only --timeline).
 struct Capture {
     double after = -1, seconds = 0;
+    bool from_jump = false;
     std::string file;
     bool running = false, done = false;
 };
@@ -187,11 +189,12 @@ void captures(double t, float frame_ms) {
             SLY4_INFO("dev: %.1f s ready", t);
         }
     }
-    if (g_ready_at < 0) return;
+    if (!g_warps.empty() || g_jump_at < 0) return;
     const auto due = [&](Capture& k) {  // 1 starts, 2 ends
-        if (k.after < 0 || k.done || t < g_ready_at + k.after) return 0;
+        const double from = k.from_jump ? g_jump_at : g_ready_at;
+        if (k.after < 0 || k.done || from < 0 || t < from + k.after) return 0;
         if (!k.running) return k.running = true, 1;
-        if (t < g_ready_at + k.after + k.seconds) return 0;
+        if (t < from + k.after + k.seconds) return 0;
         return k.done = true, 2;
     };
     if (g_bench.running && !g_bench.done) g_frame_ms.push_back(frame_ms);
@@ -242,8 +245,10 @@ bool dev_profile_now() { return g_bench.after < 0 || g_measuring; }
 
 bool dev_timeline(const std::string& spec) {
     int used = 0;
-    if (std::sscanf(spec.c_str(), "%lf,%lf,%n", &g_record.after, &g_record.seconds, &used) != 2 || !used) return false;
-    g_record.file = spec.substr(size_t(used));
+    g_record.from_jump = spec[0] == 'j';
+    const char* p = spec.c_str() + (g_record.from_jump ? 1 : 0);
+    if (std::sscanf(p, "%lf,%lf,%n", &g_record.after, &g_record.seconds, &used) != 2 || !used) return false;
+    g_record.file = p + used;
     return !g_record.file.empty();
 }
 
