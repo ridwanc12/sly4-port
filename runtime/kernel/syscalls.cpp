@@ -65,7 +65,10 @@ void sys_ppu_thread_get_stack_information(PPUContext& c, GuestMemory& m) {
 
 // ---------------------------------------------------------------- time
 void sys_timer_usleep(PPUContext& c, GuestMemory&) {
-    host_sleep_us(c.gpr[3]);
+    // The game waits for its jobs and for the RSX in loops of usleep(300). A frame has about ten
+    // such waits one after another, and each one noticed its result up to 300 us late.
+    constexpr uint64_t kGamePollUs = 300, kPollUs = 50;
+    host_sleep_us(c.gpr[3] == kGamePollUs ? kPollUs : c.gpr[3]);
     c.gpr[3] = CELL_OK;
 }
 void sys_timer_sleep(PPUContext& c, GuestMemory&) {
