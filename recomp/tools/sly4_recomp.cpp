@@ -54,7 +54,7 @@ int usage() {
                  "     sly4_recomp oracle-gen / oracle-check (ver docs/RECOMP.md)\n"
                  "     sly4_recomp spu-disasm --elf <programa SPU .elf> [--out arquivo]\n"
                  "     sly4_recomp spu-oracle --spu-elf <tarefa EDGE zlib .elf> --psarc <Sly4.psarc> [--blocks 200]\n"
-                 "     sly4_recomp spu-emit [--cache work\\spu_cache.bin] [--eboot EBOOT.elf] [--elf programa.elf ...] --out-dir generated\\spu\n"
+                 "     sly4_recomp spu-emit [--cache work\\spu_cache.bin] [--search arquivo ...] [--elf programa.elf ...] --out-dir generated\\spu\n"
                  "     sly4_recomp psarc-hash --psarc <Sly4.psarc> --out arquivo.txt\n");
     return 2;
 }
@@ -356,8 +356,8 @@ int cmd_spu_disasm(int argc, char** argv) {
 // C++ for SPU blocks: the ones the SPU cache recorded while the game ran (--cache) and
 // the ones found statically in SPU ELF files (--elf, any number).
 int cmd_spu_emit(int argc, char** argv) {
-    std::string cache, eboot, out_dir;
-    std::vector<std::string> elfs;
+    std::string cache, out_dir;
+    std::vector<std::string> searched, elfs;
     const auto read_file = [](const std::string& path, std::vector<uint8_t>& data) {
         std::ifstream in(path, std::ios::binary);
         if (!in) {
@@ -370,7 +370,7 @@ int cmd_spu_emit(int argc, char** argv) {
     for (int i = 2; i < argc; ++i) {
         if (i + 1 >= argc) return usage();
         if (std::strcmp(argv[i], "--cache") == 0) cache = argv[++i];
-        else if (std::strcmp(argv[i], "--eboot") == 0) eboot = argv[++i];
+        else if (std::strcmp(argv[i], "--search") == 0) searched.push_back(argv[++i]);
         else if (std::strcmp(argv[i], "--elf") == 0) elfs.push_back(argv[++i]);
         else if (std::strcmp(argv[i], "--out-dir") == 0) out_dir = argv[++i];
         else return usage();
@@ -381,11 +381,12 @@ int cmd_spu_emit(int argc, char** argv) {
         if (!sly4::spu_cache_read(cache, recorded)) return 3;
         SLY4_INFO("%s: %zu blocos", cache.c_str(), recorded.size());
     }
-    if (!eboot.empty()) {
+    for (const std::string& path : searched) {
         std::vector<uint8_t> file;
-        if (!read_file(eboot, file)) return 3;
+        if (!read_file(path, file)) return 3;
+        const size_t before = blocks.size();
         sly4::recomp::spu_blocks_in_file(file, recorded, blocks);
-        SLY4_INFO("%s: %zu blocos achados nos programas já vistos", eboot.c_str(), blocks.size());
+        SLY4_INFO("%s: %zu blocos achados nos programas já vistos", path.c_str(), blocks.size() - before);
     }
     auto ls = std::make_unique<sly4::SpuLocalStore>();
     for (const std::string& path : elfs) {

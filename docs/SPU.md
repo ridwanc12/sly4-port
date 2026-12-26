@@ -176,13 +176,13 @@ No PPU o código é fixo: o EBOOT inteiro vira C++ função por função. No SPU
 | Fonte | Como |
 |---|---|
 | Cache SPU | `sly4.exe --spu-cache work\spu_cache.bin` grava cada bloco que o interpretador executa (endereço e bytes). Cobre o que só existe em tempo de execução: o kernel SPURS e o módulo de *taskset* da `libsre`, tarefas e *jobs*. Execuções seguidas acumulam no mesmo arquivo |
-| EBOOT | os *jobs* do jogo estão no EBOOT sem cabeçalho. `spu-emit --eboot` acha os lugares pelos blocos gravados e analisa cada programa inteiro, também as partes que nenhuma execução visitou |
+| EBOOT e `libsre` | os *jobs* do jogo estão no EBOOT sem cabeçalho, e o kernel SPURS na `libsre`. `spu-emit --search` acha os lugares pelos blocos gravados e analisa cada programa inteiro, também as partes que nenhuma execução visitou |
 | ELFs SPU | os 10 programas do EBOOT, analisados de forma estática: a entrada, os alvos dos desvios diretos, os pontos de retorno das chamadas e a palavra depois de cada desvio incondicional |
 
 ```powershell
 .\build\mingw-release\sly4.exe --game PS3_GAME --no-window --seconds 30 --firmware work\firmware --spu-cache work\spu_cache.bin
 $elfs = Get-ChildItem work\spu\spu_*.elf | ForEach-Object { "--elf"; $_.FullName }
-.\build\mingw-release\sly4_recomp.exe spu-emit --cache work\spu_cache.bin --eboot EBOOT.elf @elfs --out-dir generated\spu
+.\build\mingw-release\sly4_recomp.exe spu-emit --cache work\spu_cache.bin --search EBOOT.elf --search work\firmware\libsre.prx @elfs --out-dir generated\spu
 .\docker\build.ps1
 ```
 

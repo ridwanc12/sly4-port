@@ -340,15 +340,25 @@ void spu_blocks_in_file(const std::vector<uint8_t>& file, const std::vector<SpuC
     const auto decode = [&](size_t at) { return spu::decode(load_be<uint32_t>(file.data() + at)); };
     for (const auto& [lo, hi] : programs) {
         std::set<size_t> entries;
+        const auto padding = [&](size_t at) { return decode(at).op == Op::lnop || decode(at).op == Op::nop; };
         for (size_t at = lo; at < hi; at += 4) {
             const Insn in = decode(at);
+            // Targets of computed jumps: where another program with the same code was entered, and
+            // code that padding aligns to 64 bytes.
+            if ((at + kKey <= end && by_start.count(start_of(file.data() + at))) || (at > lo && at % 64 == 0 && padding(at - 4)))
+                entries.insert(at);
             int64_t target = 0;
             if (relative_target(in, 0, target)) {
                 target = int64_t(at) + 4 * target;
                 if (target >= int64_t(lo) && target < int64_t(hi)) entries.insert(size_t(target));
             }
             const bool call = in.op == Op::brsl || in.op == Op::brasl || in.op == Op::bisl;
-            if ((call || spu::ends_block(in.op)) && in.op != Op::invalid && at + 4 < hi) entries.insert(at + 4);
+            if ((call || spu::ends_block(in.op)) && in.op != Op::invalid && at + 4 < hi) {
+                entries.insert(at + 4);
+                size_t next = at + 4;
+                while (next < hi && padding(next)) next += 4;
+                if (!call && next < hi) entries.insert(next);  // a function
+            }
         }
         for (size_t at : entries) {
             if (decode(at).op == Op::invalid) continue;

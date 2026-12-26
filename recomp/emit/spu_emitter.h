@@ -24,8 +24,8 @@ bool emit_spu_blocks(const std::vector<SpuCachedBlock>& blocks, const std::strin
 void spu_static_blocks(const uint8_t* ls, const std::vector<std::pair<uint32_t, uint32_t>>& code_ranges,
                        uint32_t entry, std::vector<SpuCachedBlock>& out);
 
-// The jobs of the game are programs without a header inside its EBOOT. Finds them by the `known`
-// (recorded) blocks and searches them as above, in the order of the file.
+// The jobs of the game are programs without a header inside its EBOOT, and those of SPURS inside
+// its module. Finds them by the `known` (recorded) blocks and searches them, in the order of the file.
 void spu_blocks_in_file(const std::vector<uint8_t>& file, const std::vector<SpuCachedBlock>& known,
                         std::vector<SpuCachedBlock>& out);
 
