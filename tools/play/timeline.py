@@ -1,4 +1,4 @@
-# timeline.py FILE [summary | slow N | chain N | waits NAME T0 T1 MIN | thread NAME T0 T1]: reads a --timeline file (runtime/core/timeline.h)
+# timeline.py FILE [summary | slow N | chain N | draw T0 MS PNG | waits NAME T0 T1 MIN | thread NAME T0 T1]: reads a --timeline file (runtime/core/timeline.h)
 import struct, sys, collections
 import numpy as np
 
@@ -46,6 +46,35 @@ def busy_spu(e, t, t0, t1):  # busy intervals of an SPU between t0 and t1: outsi
             asleep, start = False, x
     if not asleep and start < t1: out.append((max(start, t0), t1))
     return [(a, b) for a, b in out if b > a]
+
+def draw(threads, ms, names, owner, fr, t0, length, path):  # one lane for each thread, filled where it works
+    from PIL import Image, ImageDraw
+    lanes = [n for n in (owner, "AglRenderThread", "RSX") if n in threads] + sorted(n for n in threads if n.startswith("SPU"))
+    w, h, left = 1800, 46, 130; scale = (w - left) / length; t1 = t0 + length
+    img = Image.new("RGB", (w, 24 + h * len(lanes)), "white"); d = ImageDraw.Draw(img)
+    X = lambda t: left + (min(max(t, t0), t1) - t0) * scale
+    for k in range(int(length) + 1): d.line([(X(t0 + k), 14), (X(t0 + k), img.height)], fill=(225, 225, 225)); d.text((X(t0 + k), 2), str(k), fill="black")
+    for i, n in enumerate(lanes):
+        e, t = threads[n], ms[n]; y = 22 + i * h; d.text((4, y + 12), n[:18], fill="black")
+        if n.startswith("SPU"):
+            for a, b in busy_spu(e, t, t0, t1): d.rectangle([X(a), y, X(b), y + 30], fill=(70, 130, 180))
+        elif n == "RSX":
+            m = (e["kind"] == K["work"]) & (t > t0) & (t < t1 + 5)
+            for a, b, k in zip(e["b"][m] / 1000, t[m], e["a"][m]): d.rectangle([X(a), y, X(b), y + 30], fill=((60, 150, 80), (200, 160, 0), (150, 80, 160), (200, 40, 40))[k])
+            for x, k, a in zip(t, e["kind"], e["a"]):
+                if t0 <= x <= t1 and k in (K["label"], K["flip"], K["rwake"]): d.line([(X(x), y + 30), (X(x), y + 40)], fill=(200, 0, 0) if k != K["label"] else (120, 120, 120))
+        else:
+            d.rectangle([X(t0), y, X(t1), y + 30], fill=(205, 92, 60)); stack = []; last = 0; sel = (t > t0 - 50) & (t < t1 + 50)
+            for ev, x in zip(e[sel], t[sel]):
+                if ev["kind"] == K["call"] and "." not in names[int(ev["b"])]: stack.append((int(ev["a"]), x))
+                elif ev["kind"] == K["end"] and stack:
+                    lr, s = stack.pop()
+                    if x < t0 or s > t1 or x - s < 0.02: continue
+                    d.rectangle([X(s), y, X(x), y + 30], fill=(245, 225, 215))
+                    if X(s) > last + 44 and lr: d.text((X(s), y + 32), f"{lr:06X}", fill=(90, 90, 90)); last = X(s)
+    for f in fr:
+        if t0 <= f <= t1: d.line([(X(f), 14), (X(f), img.height)], fill="black", width=2)
+    img.save(path)
 
 def main():
     threads, ms, names = load(sys.argv[1])
@@ -114,6 +143,8 @@ def main():
         for ev, x in zip(e[(t >= t0) & (t <= t1)], t[(t >= t0) & (t <= t1)]):
             if ev["kind"] in (K["label"], K["flip"], K["rwake"]) and (x - last > 0.4 or ev["kind"] != K["label"]): print(f"  {x - t0:7.2f}  {[q for q, v in K.items() if v == ev['kind']][0]} {int(ev['a']):08X}")
             if ev["kind"] in (K["label"], K["flip"], K["rwake"]): last = x
+    elif cmd == "draw":  # draw T0 MS PNG: T0 counts from the first frame of the file
+        draw(threads, ms, names, owner, fr, fr[0] + float(sys.argv[3]), float(sys.argv[4]), sys.argv[5])
     elif cmd == "waits":  # waits NAME T0 T1 MIN: what a thread waited for, longer than MIN ms
         name, t0, t1, least = sys.argv[3], float(sys.argv[4]), float(sys.argv[5]), float(sys.argv[6])
         e, t = threads[name], ms[name]; stack = []; run = None
