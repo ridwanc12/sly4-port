@@ -225,7 +225,7 @@ A saída fica em `generated/ppu/`, que o Git ignora porque é derivada do jogo:
 
 O CMake só monta a biblioteca `sly4_gen` e o `sly4_gendiff` quando essa pasta existe. Por isso a CI, que não tem o jogo, continua compilando só o recompilador e o runtime.
 
-Com `SLY4_GEN_BUDGET` (ligado por padrão), cada bloco desconta de `c.budget`. O teste usa isso para parar laços infinitos causados pelo estado aleatório.
+Com `SLY4_GEN_BUDGET`, cada bloco desconta de `c.budget`. A opção fica desligada no jogo, porque custa tempo, e o `sly4_gendiff` só existe numa pasta de build com ela ligada (`cmake -S . -B build/diff -DSLY4_GEN_BUDGET=ON`). O teste usa isso para parar laços infinitos causados pelo estado aleatório.
 
 ### Teste diferencial contra o interpretador
 
