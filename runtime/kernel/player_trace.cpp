@@ -3,6 +3,7 @@
 #include <array>
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <algorithm>
 #include <map>
@@ -175,6 +176,35 @@ void watch_contacts(GuestMemory& m, uint32_t array) {
     }
 }
 
+// SLY4_SNAPSHOT=FILE,FUNCTION,COUNT: the whole memory after the COUNTth call of one of the recorded functions, for callfn.
+// "S4SN", u32 r1, r2, r13, r3; then for each page: u32 address, u32 kind (0: zeros, 1: 4096 bytes follow).
+void snapshot(PPUContext& c, GuestMemory& m, uint32_t function, uint32_t self) {
+    static const char* wanted = std::getenv("SLY4_SNAPSHOT");
+    if (!wanted) return;
+    static const std::string spec = wanted;
+    static const size_t comma = spec.find(',');
+    static uint32_t at = 0, count = 0;
+    static const int read = std::sscanf(spec.c_str() + comma + 1, "%x,%u", &at, &count);
+    if (read != 2 || function != at || !count || --count) return;
+    FILE* f = std::fopen(spec.substr(0, comma).c_str(), "wb");
+    if (!f) return;
+    std::setvbuf(f, nullptr, _IOFBF, 1 << 22);
+    const uint32_t head[] = {0x4E533453, uint32_t(c.gpr[1]), uint32_t(c.gpr[2]), uint32_t(c.gpr[13]), self};
+    std::fwrite(head, 4, 5, f);
+    static const std::array<uint8_t, 4096> zeros{};
+    size_t pages = 0;
+    for (uint64_t page = 0; page < GuestMemory::kSize; page += 4096) {
+        if (page == 0xC0000000) page = 0xD0000000;   // the video memory
+        if (!m.is_committed(GuestAddr(page), 4096)) continue;
+        const uint8_t* bytes = m.host(GuestAddr(page));
+        const uint32_t record[] = {uint32_t(page), std::memcmp(bytes, zeros.data(), 4096) ? 1u : 0u};
+        std::fwrite(record, 4, 2, f);
+        if (record[1]) std::fwrite(bytes, 1, 4096, f), ++pages;
+    }
+    std::fclose(f);
+    SLY4_INFO("snapshot: %zu pages in frame %u", pages, g_frame);
+}
+
 template <size_t N>
 void call(PPUContext& c, GuestMemory& m) {
     const uint32_t self = uint32_t(c.gpr[3]), event = uint32_t(c.gpr[4]), contacts = uint32_t(c.gpr[5]), surface = uint32_t(c.gpr[6]);
@@ -190,6 +220,7 @@ void call(PPUContext& c, GuestMemory& m) {
     if (g_address[N] == kSurface) watch(m, surface, 0x40);
     g_argument = self;
     mark(c, m, g_address[N], 1);
+    snapshot(c, m, g_address[N], self);
 }
 
 template <size_t... I>

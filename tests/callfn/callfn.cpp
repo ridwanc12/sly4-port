@@ -2,8 +2,11 @@
 // that it leaves. Each call starts with the program as loaded and zeroed scratch memory at 0x50000000 (16 MiB).
 // IN (host byte order): u32 function, regions, calls, watched; u64 r3..r10; f64 f1..f8; regions * {u32 address, size}; then per call the
 // bytes of all regions as the guest sees them, and u64 r3..r10, f64 f1..f8 if bit 31 of `watched` is set.
+// SLY4_CALL_SNAPSHOT=FILE: start each call with the memory of a running game (player_trace.cpp writes it) and its r1, r2
+// and r13. Then the value of `watched` + 1 (bits 0 to 30) says how many calls go on with the memory of the call before.
 // OUT: per call u64 r3 (all ones: it left the known code), f64 f1, u32 instructions, then the bytes of all regions.
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <map>
 #include <string>
@@ -12,7 +15,61 @@
 #include "cpu/ppu_interpreter.h"
 #include "loader/elf_loader.h"
 
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+
 using namespace sly4;
+
+namespace {
+
+// the pages of a snapshot are read only; the first write to one keeps its bytes, to put them back after the call
+uint8_t* g_base = nullptr;
+std::map<uint32_t, std::vector<uint8_t>> g_changed;
+LONG CALLBACK on_write(EXCEPTION_POINTERS* e) {
+    const EXCEPTION_RECORD& r = *e->ExceptionRecord;
+    if (r.ExceptionCode != EXCEPTION_ACCESS_VIOLATION || r.ExceptionInformation[0] != 1) return EXCEPTION_CONTINUE_SEARCH;
+    const uint64_t at = uint64_t(r.ExceptionInformation[1]) - uint64_t(g_base);
+    if (at >= GuestMemory::kSize) return EXCEPTION_CONTINUE_SEARCH;
+    uint8_t* page = g_base + (at & ~0xFFFull);
+    MEMORY_BASIC_INFORMATION info;
+    if (!VirtualQuery(page, &info, sizeof info) || info.State != MEM_COMMIT || info.Protect != PAGE_READONLY) return EXCEPTION_CONTINUE_SEARCH;
+    g_changed[uint32_t(at) & ~0xFFFu].assign(page, page + 4096);
+    DWORD old;
+    return VirtualProtect(page, 4096, PAGE_READWRITE, &old) ? EXCEPTION_CONTINUE_EXECUTION : EXCEPTION_CONTINUE_SEARCH;
+}
+void put_back() {
+    for (const auto& [at, bytes] : g_changed) {
+        std::memcpy(g_base + at, bytes.data(), 4096);
+        DWORD old;
+        VirtualProtect(g_base + at, 4096, PAGE_READONLY, &old);
+    }
+    g_changed.clear();
+}
+bool load_snapshot(const char* path, GuestMemory& mem, uint32_t (&head)[5]) {
+    std::FILE* f = std::fopen(path, "rb");
+    if (!f || std::fread(head, 4, 5, f) != 5 || head[0] != 0x4E533453) return false;
+    std::setvbuf(f, nullptr, _IOFBF, 1 << 22);
+    std::vector<uint32_t> pages;
+    for (uint32_t record[2]; std::fread(record, 4, 2, f) == 2;) {
+        if (!mem.is_committed(record[0], 4096) && !mem.commit(record[0], 4096, Protection::ReadWrite)) return false;
+        DWORD old;
+        VirtualProtect(mem.host(record[0]), 4096, PAGE_READWRITE, &old);
+        if (record[1]) {
+            if (std::fread(mem.host(record[0]), 1, 4096, f) != 4096) return false;
+        } else {
+            std::memset(mem.host(record[0]), 0, 4096);
+        }
+        pages.push_back(record[0]);
+    }
+    std::fclose(f);
+    DWORD old;
+    for (const uint32_t page : pages) VirtualProtect(mem.host(page), 4096, PAGE_READONLY, &old);
+    g_base = mem.base();
+    AddVectoredExceptionHandler(1, on_write);
+    return true;
+}
+
+}  // namespace
 
 int main(int argc, char** argv) {
     if (argc < 4) return std::fprintf(stderr, "callfn ELF IN OUT [COVERAGE]\n"), 2;
@@ -27,6 +84,10 @@ int main(int argc, char** argv) {
     // the thread's block (r13): the physics library keeps its timer stream there; an empty one records nothing
     constexpr GuestAddr kThread = kStack + 0x18000, kTimers = kStack + 0x20000;
     mem.write<uint32_t>(kThread - 0x6EA8, kTimers);
+
+    uint32_t state[5]{};
+    if (const char* path = std::getenv("SLY4_CALL_SNAPSHOT"))
+        if (!load_snapshot(path, mem, state)) return std::fprintf(stderr, "cannot read the snapshot\n"), 1;
 
     std::FILE* in = std::fopen(argv[2], "rb");
     std::FILE* out = std::fopen(argv[3], "wb");
@@ -43,7 +104,9 @@ int main(int argc, char** argv) {
     std::map<uint32_t, uint64_t> ran;
     std::vector<uint8_t> hits(argc > 4 ? 0x01200000 / 4 : 0);
     size_t failed = 0;
+    const uint32_t together = (head[3] & 0x7FFFFFFF) + 1;
     for (uint32_t call = 0; call < calls; ++call) {
+        if (state[0] && call % together == 0) put_back();
         for (const Region& r : regions)
             if (r.size && std::fread(mem.host(r.at), 1, r.size, in) != r.size) return std::fprintf(stderr, "input ends in call %u\n", call), 1;
         if (registers && (std::fread(gpr, 8, 8, in) != 8 || std::fread(fpr, 8, 8, in) != 8)) return 1;
@@ -52,6 +115,7 @@ int main(int argc, char** argv) {
         c.gpr[1] = kStack + kStackSize - 0x1000;
         c.gpr[2] = image.toc;
         c.gpr[13] = kThread;
+        if (state[0]) c.gpr[1] = state[1] - 0x1000, c.gpr[2] = state[2], c.gpr[13] = state[3];
         c.lr = kReturn;
         c.cia = function;
         uint32_t steps = 0;
