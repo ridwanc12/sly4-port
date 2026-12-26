@@ -132,6 +132,8 @@ void watch_raw_contacts(GuestMemory& m, uint32_t physics) {
     if (!body) return;
     const uint32_t entries = rd(m, body + 0x60), n = rd(m, body + 0x64);
     watch(m, body, 0x280);
+    watch(m, rd(m, body + 8), 0x400);  // the world with its step and solver settings
+    watch(m, 0xF94550, 0x10);          // the speeds at which contacts push out
     if (!entries || n > 256) return;
     watch(m, entries, n * 8);
     for (uint32_t i = 0; i < n; ++i) {
