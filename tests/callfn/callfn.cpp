@@ -104,6 +104,9 @@ int main(int argc, char** argv) {
     std::map<uint32_t, uint64_t> ran;
     std::vector<uint8_t> hits(argc > 4 ? 0x01200000 / 4 : 0);
     size_t failed = 0;
+    // a call that comes to this function ends there, with -2 as its result
+    const char* stop = std::getenv("SLY4_CALL_STOP");
+    const uint32_t stop_at = stop ? uint32_t(std::strtoul(stop, nullptr, 16)) : kReturn;
     const uint32_t together = (head[3] & 0x7FFFFFFF) + 1;
     for (uint32_t call = 0; call < calls; ++call) {
         if (state[0] && call % together == 0) put_back();
@@ -120,14 +123,15 @@ int main(int argc, char** argv) {
         c.cia = function;
         uint32_t steps = 0;
         bool good = true;
-        while (c.cia != kReturn && steps < 50'000'000) {
+        while (c.cia != kReturn && c.cia != stop_at && steps < 50'000'000) {
             if (!hits.empty() && c.cia / 4 < hits.size()) hits[c.cia / 4] = 1;
             if (ppu_step(c, mem) != PpuStep::Ok) { good = false; break; }
             ++steps;
         }
-        good &= c.cia == kReturn;
+        const bool stopped = c.cia == stop_at && stop_at != kReturn;
+        good &= c.cia == kReturn || stopped;
         if (!good && !failed++) std::fprintf(stderr, "call %u stopped at %08x\n", call, c.cia);
-        const uint64_t r3 = good ? c.gpr[3] : ~0ull;
+        const uint64_t r3 = stopped ? ~1ull : good ? c.gpr[3] : ~0ull;
         const double f1 = c.f(1);
         std::fwrite(&r3, 8, 1, out), std::fwrite(&f1, 8, 1, out), std::fwrite(&steps, 4, 1, out);
         for (const Region& r : regions) std::fwrite(mem.host(r.at), 1, r.size, out);
