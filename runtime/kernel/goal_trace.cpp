@@ -126,6 +126,8 @@ void look(GuestMemory& m, uint32_t goal, const std::string& path, std::set<uint3
         std::fprintf(line('N'), "%s %08x %x %u %x\n", p, now.hash, table, now.state, rd(m, goal + 0x14));
         for (uint32_t i = 0; i < 5; ++i)
             if (now.lists[i]) std::fprintf(line('L'), "%s %u %08x\n", p, i, now.lists[i]);
+        if (now.count) std::fprintf(line('C'), "%s %u\n", p, now.count);
+        if (now.value != 0) std::fprintf(line('V'), "%s %g\n", p, double(now.value));
     } else {
         const Seen& old = it->second;
         if (old.state != now.state) std::fprintf(line('s'), "%s %u %u\n", p, old.state, now.state);
@@ -219,6 +221,7 @@ void goal_trace_tick(PPUContext& c, GuestMemory& m) {
     if (job != g_job || level != g_level) {
         g_job = job;
         g_level = level;
+        g_goals.clear();  // a new goal can have the address of an old one
         std::fprintf(line('J'), "%x %08x\n", job, level);
     }
     const uint32_t queue = m.is_committed(game + 0x128214, 2) ? m.read<uint16_t>(game + 0x128214) : 0;
