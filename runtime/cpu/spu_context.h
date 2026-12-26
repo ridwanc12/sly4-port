@@ -45,6 +45,28 @@ static_assert(sizeof(SpuReg) == 16);
 constexpr uint32_t kSpuLsSize = 0x40000;
 constexpr uint32_t kSpuLsMask = kSpuLsSize - 1;  // local store limit (LSLR)
 
+// Quadwords of a local store. The register keeps the bytes reversed: one pshufb (two 64-bit
+// byte swaps without SSSE3).
+inline void ls_read_quad(const uint8_t* ls, uint32_t a, SpuReg& r) {
+    const uint8_t* p = ls + (a & kSpuLsMask & ~0xFu);
+#ifdef __SSSE3__
+    const __m128i v = _mm_loadu_si128(reinterpret_cast<const __m128i*>(p));
+    const __m128i reverse = _mm_set_epi8(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15);
+    _mm_storeu_si128(reinterpret_cast<__m128i*>(r.b), _mm_shuffle_epi8(v, reverse));
+#else
+    uint64_t hi, lo;
+    std::memcpy(&hi, p, 8);
+    std::memcpy(&lo, p + 8, 8);
+    r.d[1] = __builtin_bswap64(hi);
+    r.d[0] = __builtin_bswap64(lo);
+#endif
+}
+inline void ls_write_quad(uint8_t* ls, uint32_t a, const SpuReg& r) {
+    SpuReg swapped;
+    ls_read_quad(r.b, 0, swapped);
+    std::memcpy(ls + (a & kSpuLsMask & ~0xFu), swapped.b, 16);
+}
+
 // MFC command queue parameters as written through channels 16-21.
 struct SpuMfcParams {
     uint32_t lsa = 0, eah = 0, eal = 0, size = 0, tag = 0;
@@ -140,37 +162,16 @@ struct SPUContext {
     }
 
     uint32_t ls_u32(uint32_t a) const { return load_be<uint32_t>(ls + (a & kSpuLsMask)); }
-    // The register keeps the quadword's bytes reversed: one pshufb (two 64-bit byte swaps
-    // without SSSE3).
-    void read_quad(uint32_t a, SpuReg& r) const {
-        const uint8_t* p = ls + (a & kSpuLsMask & ~0xFu);
-#ifdef __SSSE3__
-        const __m128i v = _mm_loadu_si128(reinterpret_cast<const __m128i*>(p));
-        _mm_storeu_si128(reinterpret_cast<__m128i*>(r.b), _mm_shuffle_epi8(v, reverse_bytes()));
-#else
-        uint64_t hi, lo;
-        std::memcpy(&hi, p, 8);
-        std::memcpy(&lo, p + 8, 8);
-        r.d[1] = __builtin_bswap64(hi);
-        r.d[0] = __builtin_bswap64(lo);
-#endif
-    }
+    void read_quad(uint32_t a, SpuReg& r) const { ls_read_quad(ls, a, r); }
     void write_quad(uint32_t a, const SpuReg& r) {
+        store_over_code(a);
+        ls_write_quad(ls, a, r);
+    }
+    void store_over_code(uint32_t a) {
         const uint32_t page = (a & kSpuLsMask) >> 12;
         if (ls_code[page] >> ((a >> 7) & 31) & 1) [[unlikely]] ls_code_written(page);
-        uint8_t* p = ls + (a & kSpuLsMask & ~0xFu);
-#ifdef __SSSE3__
-        const __m128i v = _mm_loadu_si128(reinterpret_cast<const __m128i*>(r.b));
-        _mm_storeu_si128(reinterpret_cast<__m128i*>(p), _mm_shuffle_epi8(v, reverse_bytes()));
-#else
-        const uint64_t hi = __builtin_bswap64(r.d[1]), lo = __builtin_bswap64(r.d[0]);
-        std::memcpy(p, &hi, 8);
-        std::memcpy(p + 8, &lo, 8);
-#endif
     }
-#ifdef __SSSE3__
-    static __m128i reverse_bytes() { return _mm_set_epi8(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15); }
-#endif
+    SPUContext& context() { return *this; }
 };
 
 // Local store with the alignment SIMD loads like (one per SPU).

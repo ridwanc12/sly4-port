@@ -2,6 +2,9 @@
 //
 //     spusem::op<spu::Op::a>(c, insn)
 //
+// c is the SPUContext, or in a compiled block an SpuBlockState (spu_blocks.h) with the same
+// members, whose registers are local.
+//
 // Shared by the SPU interpreter and (phase 4c) the recompiled C++. Control flow sets
 // c.pc and returns Branch; everything else returns Ok and the caller advances the PC.
 // Channels (rdch/wrch/rchcnt) go through spu_channels.h.
@@ -134,27 +137,32 @@ SLY4_SPU_INLINE float ftz(float f) {
 SLY4_SPU_INLINE double dnan(double d) { return std::isnan(d) ? std::bit_cast<double>(0x7FF8000000000000ull) : d; }
 
 SLY4_SPU_INLINE u32 branch_target(u32 a) { return a & kSpuLsMask & ~3u; }
-SLY4_SPU_INLINE void set_link(SPUContext& c, u32 rt) {
+template <class C>
+SLY4_SPU_INLINE void set_link(C& c, u32 rt) {
     SpuReg r{};
     r.u32(0) = (c.pc + 4) & kSpuLsMask;
     c.gpr[rt] = r;
 }
 
 template <Op O>
-inline SpuStep op(SPUContext& c, Insn in);
+struct Sem;  // run(c, in)
+template <Op O, class C>
+SLY4_SPU_INLINE SpuStep op(C& c, Insn in) {
+    return Sem<O>::run(c, in);
+}
 
-
-// SPU_SEM(name, statements...): defines op<Op::name>. t/a/b/cc are the register fields
+#define SPU_SEM_BODY(name) \
+    template <> struct Sem<Op::name> { template <class C> static SLY4_SPU_INLINE SpuStep run([[maybe_unused]] C& c, [[maybe_unused]] Insn in)
+// SPU_SEM(name, statements...): defines Sem<Op::name>. t/a/b/cc are the register fields
 // T, A, B and C (binutils naming); RT/RA/RB/RC the registers themselves.
 #define SPU_SEM(name, ...)                                                        \
-    template <>                                                                   \
-    SLY4_SPU_INLINE SpuStep op<Op::name>(SPUContext & c, Insn in) {                        \
+    SPU_SEM_BODY(name) {                                                          \
         [[maybe_unused]] const u32 t = in.rt(), a = in.ra(), b = in.rb(), cc = in.rc(); \
         [[maybe_unused]] SpuReg& RT = c.gpr[t];                                   \
         [[maybe_unused]] const SpuReg RA = c.gpr[a], RB = c.gpr[b], RC = c.gpr[cc];       \
         __VA_ARGS__;                                                              \
         return SpuStep::Ok;                                                       \
-    }
+    } };
 
 // Element-wise forms: r.<lane accessor>(i) = expression of i.
 #define SPU_WORDS(name, ...) SPU_SEM(name, SpuReg r; for (int i = 3; i >= 0; --i) r.u32(i) = (__VA_ARGS__); RT = r)

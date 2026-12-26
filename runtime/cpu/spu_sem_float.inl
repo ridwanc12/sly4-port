@@ -35,10 +35,28 @@ SLY4_SPU_INLINE __m128i vftz(__m128i v) {
     return blend(z, vset(0x7FC00000u), _mm_cmpgt_epi32(_mm_and_si128(v, vset(0x7FFFFFFFu)), vset(0x7F800000u)));
 }
 
+// Both rules only matter where the host's plain result is a NaN (zero times infinity or NaN is
+// one, zero times a number has the right sign already), so the plain result is taken and the
+// rules are applied out of line in the rare case: a branch never taken instead of ten
+// operations in the way of every result.
+SLY4_SPU_INLINE bool any_nan(__m128 f) { return __builtin_expect(_mm_movemask_ps(_mm_cmpunord_ps(f, f)), 0) != 0; }
+[[gnu::cold, gnu::noinline]] inline __m128i fnan_rare(__m128 f) { return vfnan(f); }
+[[gnu::cold, gnu::noinline]] inline __m128i fm_rare(__m128i a, __m128i b) { return vfnan(_mm_mul_ps(nz(a, b), nz(b, a))); }
+[[gnu::cold, gnu::noinline]] inline __m128i fma_rare(__m128i a, __m128i b, __m128 t) {
+    return vfnan(_mm_fmadd_ps(nz(a, b), nz(b, a), t));
+}
+[[gnu::cold, gnu::noinline]] inline __m128i fms_rare(__m128i a, __m128i b, __m128 t) {
+    return vfnan(_mm_fmsub_ps(nz(a, b), nz(b, a), t));
+}
+[[gnu::cold, gnu::noinline]] inline __m128i fnms_rare(__m128i a, __m128i b, __m128 t) {
+    return vfnan(_mm_xor_ps(_mm_fmsub_ps(nz(a, b), nz(b, a), t), _mm_castsi128_ps(vset(0x80000000u))));
+}
+
 // Denormal operands and results are zero through DAZ/FTZ (SpuFloatMode).
-SPU_SEM(fa, set_vq(RT, vfnan(_mm_add_ps(vf(RA), vf(RB)))))
-SPU_SEM(fs, set_vq(RT, vfnan(_mm_sub_ps(vf(RA), vf(RB)))))
-SPU_SEM(fm, set_vq(RT, vfnan(_mm_mul_ps(nz(vq(RA), vq(RB)), nz(vq(RB), vq(RA))))))
+SPU_SEM(fa, const __m128 r = _mm_add_ps(vf(RA), vf(RB)); set_vq(RT, any_nan(r) ? fnan_rare(r) : _mm_castps_si128(r)))
+SPU_SEM(fs, const __m128 r = _mm_sub_ps(vf(RA), vf(RB)); set_vq(RT, any_nan(r) ? fnan_rare(r) : _mm_castps_si128(r)))
+SPU_SEM(fm, const __m128 r = _mm_mul_ps(vf(RA), vf(RB));
+        set_vq(RT, any_nan(r) ? fm_rare(vq(RA), vq(RB)) : _mm_castps_si128(r)))
 
 // frest/frsqest give an estimate in the form fi completes: the result carries the
 // estimate's sign and exponent, a 13-bit base in mantissa bits 10..22 and a 10-bit step in
@@ -103,8 +121,8 @@ SPU_SEM(frsqest, SpuReg r; for (int i = 3; i >= 0; --i) r.u32(i) = spu_frsqest(s
 SPU_SEM(fi, set_vq(RT, spu_fi(vftz(vq(RA)), vq(RB))))
 
 // RRR fused forms: C = A * B (+/-) T.
-#define SPU_FMA(name, ...) SPU_SEM(name, const __m128 x = nz(vq(RA), vq(RB)), y = nz(vq(RB), vq(RA)), z = vf(RT); \
-    set_vq(c.gpr[cc], vfnan(__VA_ARGS__)))
+#define SPU_FMA(name, ...) SPU_SEM(name, const __m128 x = vf(RA), y = vf(RB), z = vf(RT), r = __VA_ARGS__; \
+    set_vq(c.gpr[cc], any_nan(r) ? name##_rare(vq(RA), vq(RB), z) : _mm_castps_si128(r)))
 SPU_FMA(fma, _mm_fmadd_ps(x, y, z))
 SPU_FMA(fms, _mm_fmsub_ps(x, y, z))
 SPU_FMA(fnms, _mm_xor_ps(_mm_fmsub_ps(x, y, z), _mm_castsi128_ps(vset(0x80000000u))))

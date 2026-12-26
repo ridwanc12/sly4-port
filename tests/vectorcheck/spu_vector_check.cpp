@@ -5,7 +5,11 @@
 namespace sly4::ref {
 using namespace sly4::spusem;
 template <spu::Op O>
-inline SpuStep op(SPUContext& c, spu::Insn in);
+struct Sem;
+template <spu::Op O>
+SpuStep op(SPUContext& c, spu::Insn in) {
+    return Sem<O>::run(c, in);
+}
 }  // namespace sly4::ref
 
 #define spusem ref

@@ -47,6 +47,33 @@ private:
     uint32_t page0_, page1_, epoch0_, epoch1_, turns_ = 1000;
 };
 
+// What a compiled block works on: the context, with the registers the block names in local
+// copies that the compiler keeps in host registers. Every way out of the block writes back
+// the ones that may have changed; until then those of the context are old.
+struct SpuBlockState {
+    SPUContext& ctx;
+    uint8_t* const ls;
+    SpuReg gpr[128];
+    uint32_t &pc, &srr0, &stop_code, &event_stat, &event_mask;
+    uint32_t (&fpscr)[4];
+    bool& irq;
+
+    SLY4_SPU_INLINE explicit SpuBlockState(SPUContext& c)
+        : ctx(c), ls(c.ls), pc(c.pc), srr0(c.srr0), stop_code(c.stop_code), event_stat(c.event_stat),
+          event_mask(c.event_mask), fpscr(c.fpscr), irq(c.irq) {}
+    template <int... R>
+    SLY4_SPU_INLINE void load() { ((gpr[R] = ctx.gpr[R]), ...); }
+    template <int... R>
+    SLY4_SPU_INLINE void save() const { ((ctx.gpr[R] = gpr[R]), ...); }
+
+    SLY4_SPU_INLINE void read_quad(uint32_t a, SpuReg& r) const { ls_read_quad(ls, a, r); }
+    SLY4_SPU_INLINE void write_quad(uint32_t a, const SpuReg& r) {
+        ctx.store_over_code(a);
+        ls_write_quad(ls, a, r);
+    }
+    SLY4_SPU_INLINE SPUContext& context() { return ctx; }
+};
+
 struct SpuBlockEntry {
     uint32_t pc;
     uint32_t size;        // bytes of code

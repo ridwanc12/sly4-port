@@ -1,11 +1,12 @@
 #include "emit/spu_emitter.h"
 
 #include <algorithm>
+#include <array>
+#include <bitset>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <map>
-#include <set>
 #include <set>
 #include <string>
 
@@ -31,6 +32,42 @@ std::string block_name(uint32_t pc, size_t index) {
 // Instructions that read c.pc besides the ones that may leave the block.
 bool reads_pc(Op op) { return op == Op::lqr || op == Op::stqr; }
 
+using RegSet = std::bitset<128>;
+
+// The registers an instruction names (some may be bits of an immediate: loading one too many
+// costs nothing, the compiler drops it).
+RegSet named(const Insn& in) {
+    RegSet s;
+    s.set(in.rt()).set(in.ra()).set(in.rb());
+    if (spu::form(in.op) == spu::Form::RRR) s.set(in.rc());
+    return s;
+}
+// The register an instruction may write.
+RegSet written(const Insn& in) {
+    RegSet s;
+    switch (in.op) {
+        case Op::stqd: case Op::stqx: case Op::stqa: case Op::stqr:
+        case Op::br: case Op::bra: case Op::brz: case Op::brnz: case Op::brhz: case Op::brhnz:
+        case Op::bi: case Op::iret: case Op::biz: case Op::binz: case Op::bihz: case Op::bihnz:
+        case Op::hbr: case Op::hbra: case Op::hbrr: case Op::nop: case Op::lnop: case Op::sync: case Op::dsync:
+        case Op::stop: case Op::stopd: case Op::wrch: case Op::mtspr: case Op::fscrwr: case Op::invalid:
+        case Op::heq: case Op::heqi: case Op::hgt: case Op::hgti: case Op::hlgt: case Op::hlgti:
+            return s;
+        default: return s.set(spu::form(in.op) == spu::Form::RRR ? in.rc() : in.rt());
+    }
+}
+bool indirect_branch(Op op) {
+    return op == Op::biz || op == Op::binz || op == Op::bihz || op == Op::bihnz || op == Op::bisl || op == Op::bisled;
+}
+std::string register_call(const char* what, const RegSet& s) {
+    if (s.none()) return "";
+    std::string t = std::string("c.") + what + "<";
+    for (int r = 0; r < 128; ++r)
+        if (s[size_t(r)]) t += std::to_string(r) + ",";
+    t.back() = '>';
+    return t + "();";
+}
+
 void write_block(std::ostream& o, const SpuCachedBlock& b, size_t index, SpuEmitStats& stats) {
     const std::string name = block_name(b.pc, index);
     const uint32_t words = uint32_t(b.code.size() / 4);
@@ -55,18 +92,36 @@ void write_block(std::ostream& o, const SpuCachedBlock& b, size_t index, SpuEmit
         return true;
     };
     bool loops = false;
+    RegSet used;
     for (uint32_t i = 0, j; i < words; ++i) {
         const Insn in = spu::decode(load_be<uint32_t>(b.code.data() + 4 * i));
+        used |= named(in);
         if (inside(in, i, j)) {
             labels.insert(j);
             loops |= j <= i;
         }
         if (spu::ends_block(in.op)) break;
     }
-    o << "SpuStep " << name << "(SPUContext& __restrict c, uint64_t& __restrict n) {\n    SpuStep st;\n";
+    // dirty[i]: the registers that may have changed when the block leaves after instruction i.
+    std::vector<RegSet> dirty(words), before(words + 1);
+    for (bool changed = true; changed;) {
+        changed = false;
+        for (uint32_t i = 0, j; i < words; ++i) {
+            const Insn in = spu::decode(load_be<uint32_t>(b.code.data() + 4 * i));
+            dirty[i] = before[i] | written(in);
+            if (inside(in, i, j) && (before[j] | dirty[i]) != before[j]) {
+                before[j] |= dirty[i];
+                changed |= j <= i;
+            }
+            if (spu::ends_block(in.op)) break;
+            before[i + 1] |= dirty[i];
+        }
+    }
+    o << "SpuStep " << name << "(SPUContext& __restrict x, uint64_t& __restrict n) {\n    SpuStep st;\n"
+      << "    SpuBlockState c(x);\n    " << register_call("load", used) << "\n";
     if (loops) {
         char line[128];
-        std::snprintf(line, sizeof(line), "    SpuBlockGuard guard(c, %u, %u);\n", b.pc >> 12, (b.pc + 4 * words - 1) >> 12);
+        std::snprintf(line, sizeof(line), "    SpuBlockGuard guard(x, %u, %u);\n", b.pc >> 12, (b.pc + 4 * words - 1) >> 12);
         o << line;
     }
     bool ended = false;
@@ -78,18 +133,18 @@ void write_block(std::ostream& o, const SpuCachedBlock& b, size_t index, SpuEmit
         if (labels.count(i)) o << "L_" << i << ":\n";
         o << line;
         ++stats.instructions;
+        const std::string save = register_call("save", dirty[i]);
         uint32_t to = 0;
         const bool stays = inside(in, i, to);
         std::string stay;
         if (stays) {
             char text[128];
             std::snprintf(text, sizeof(text), "{ n += uint64_t(int64_t(%d)); goto L_%u; }", int(i) + 1 - int(to), to);
-            stay = to <= i ? std::string("if (guard.again(c)) ") + text : std::string(text);
+            stay = to <= i ? std::string("if (guard.again(x)) ") + text : std::string(text);
         }
         if (in.op == Op::invalid) {
-            std::snprintf(line, sizeof(line), "    c.pc = 0x%05Xu;\n    return spu_block_leave(SpuStep::Invalid, n, %u);\n",
-                          ip, i);
-            o << line;
+            std::snprintf(line, sizeof(line), "    c.pc = 0x%05Xu;\n", ip);
+            o << line << "    " << save << "\n    return spu_block_leave(SpuStep::Invalid, n, " << i << ");\n";
             ended = true;
             break;
         }
@@ -99,24 +154,27 @@ void write_block(std::ostream& o, const SpuCachedBlock& b, size_t index, SpuEmit
         if (spu::ends_block(in.op)) {
             if (stays) {
                 std::snprintf(line, sizeof(line), "    c.pc = 0x%05Xu;\n    st = %s;\n", ip, call);
-                o << line << "    " << stay << "\n    return spu_block_leave(st, n, " << i << ");\n";
+                o << line << "    " << stay << "\n";
             } else {
-                std::snprintf(line, sizeof(line), "    c.pc = 0x%05Xu;\n    return spu_block_leave(%s, n, %u);\n", ip,
-                              call, i);
+                std::snprintf(line, sizeof(line), "    c.pc = 0x%05Xu;\n    st = %s;\n", ip, call);
                 o << line;
             }
+            o << "    " << save << "\n    return spu_block_leave(st, n, " << i << ");\n";
             ended = true;
             break;
         }
         if (stays) {
             std::snprintf(line, sizeof(line), "    c.pc = 0x%05Xu;\n    if ((st = %s) != SpuStep::Ok) {\n        ", ip, call);
-            o << line << stay << "\n        return spu_block_leave(st, n, " << i << ");\n    }\n";
+            o << line << stay << "\n        " << save << "\n        return spu_block_leave(st, n, " << i << ");\n    }\n";
             continue;
         }
         if (spu::may_leave(in.op)) {
-            std::snprintf(line, sizeof(line),
-                          "    c.pc = 0x%05Xu;\n    if ((st = %s) != SpuStep::Ok) return spu_block_leave(st, n, %u);\n", ip,
-                          call, i);
+            // Halts and channels that wait are rare; a branch may go either way.
+            const bool rare = spu::form(in.op) != spu::Form::RI16 && !indirect_branch(in.op);
+            std::snprintf(line, sizeof(line), "    c.pc = 0x%05Xu;\n    if ((st = %s) != SpuStep::Ok) %s{\n        ", ip, call,
+                          rare ? "[[unlikely]] " : "");
+            o << line << save << "\n        return spu_block_leave(st, n, " << i << ");\n    }\n";
+            continue;
         } else if (reads_pc(in.op)) {
             std::snprintf(line, sizeof(line), "    c.pc = 0x%05Xu;\n    %s;\n", ip, call);
         } else {
@@ -126,6 +184,7 @@ void write_block(std::ostream& o, const SpuCachedBlock& b, size_t index, SpuEmit
     }
     if (!ended) {  // the block was cut (size limit or end of local store): go on from there
         char line[128];
+        o << "    " << register_call("save", dirty[words - 1]) << "\n";
         std::snprintf(line, sizeof(line), "    c.pc = 0x%05Xu;\n    n += %u;\n    return SpuStep::Branch;\n",
                       (b.pc + 4 * words) & (kSpuLsSize - 1), words);
         o << line;

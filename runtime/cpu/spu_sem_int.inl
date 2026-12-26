@@ -150,14 +150,11 @@ SLY4_SPU_INLINE SpuReg shufb(const SpuReg& a, const SpuReg& b, const SpuReg& sel
     std::memcpy(&va, a.b, 16);
     std::memcpy(&vb, b.b, 16);
     std::memcpy(&vs, sel.b, 16);
-    const __m128i idx = _mm_andnot_si128(vs, _mm_set1_epi8(0x0F));
-    const __m128i use_b = _mm_cmpeq_epi8(_mm_and_si128(vs, _mm_set1_epi8(0x10)), _mm_set1_epi8(0x10));
-    __m128i r = _mm_blendv_epi8(_mm_shuffle_epi8(va, idx), _mm_shuffle_epi8(vb, idx), use_b);
-    const __m128i top3 = _mm_and_si128(vs, _mm_set1_epi8(char(0xE0)));
-    const __m128i ff = _mm_cmpeq_epi8(top3, _mm_set1_epi8(char(0xC0)));                       // 110xxxxx
-    const __m128i x80 = _mm_and_si128(_mm_cmpeq_epi8(top3, _mm_set1_epi8(char(0xE0))), _mm_set1_epi8(char(0x80)));
-    const __m128i special = _mm_or_si128(ff, x80);                                            // 10xxxxxx: 0
-    r = _mm_blendv_epi8(r, special, vs);  // blendv takes the top bit of each selector byte
+    const __m128i idx = _mm_xor_si128(vs, _mm_set1_epi8(0x0F));  // pshufb gives 0 where the top bit is set
+    // blendv takes the top bit of each byte: the selector's 0x10 there.
+    __m128i r = _mm_blendv_epi8(_mm_shuffle_epi8(va, idx), _mm_shuffle_epi8(vb, idx), _mm_slli_epi16(vs, 3));
+    const __m128i special = _mm_setr_epi8(0, 0, 0, 0, 0, 0, char(0xFF), char(0x80), 0, 0, 0, 0, 0, 0, 0, 0);
+    r = _mm_or_si128(r, _mm_shuffle_epi8(special, _mm_and_si128(_mm_srli_epi16(vs, 5), _mm_set1_epi8(7))));
     SpuReg out;
     std::memcpy(out.b, &r, 16);
     return out;
@@ -258,12 +255,11 @@ SPU_WORDS(clgti, SPU_MASK(RA.u32(i) > u32(in.i10())))
 
 // Halt: stop the SPU when the preferred words compare true.
 #define SPU_HALT(name, cond) \
-    template <>              \
-    SLY4_SPU_INLINE SpuStep op<Op::name>(SPUContext & c, Insn in) { \
+    SPU_SEM_BODY(name) {     \
         const u32 x = c.gpr[in.ra()].pref(), y = c.gpr[in.rb()].pref(); \
         (void)y; \
         return (cond) ? SpuStep::Halt : SpuStep::Ok; \
-    }
+    } };
 SPU_HALT(heq, x == y)
 SPU_HALT(heqi, x == u32(in.i10()))
 SPU_HALT(hgt, s32(x) > s32(y))
