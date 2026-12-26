@@ -213,6 +213,13 @@ No jogo, com a `libsre` e os blocos compilados, só 1 bloco novo passou pelo int
 - **45.674 blocos, 2,75 milhões de instruções**, em 116 arquivos (5 minutos de compilação);
 - o diferencial deu **700.328 casos, todos iguais** (16 por bloco; 1.852 blocos deixados de lado por DMA ou decrementador).
 
+### Laços escritos à mão
+
+Os laços mais quentes do EDGE (pele, normais, projeção e descarte de triângulos) têm versões em AVX2 em `runtime/cpu/spu_native_edge.cpp`, de 2,5 a 13 vezes mais rápidas que o código traduzido. A lista `spu_native_list.inl` dá o endereço, o tamanho, o hash do código original e os registradores que o laço deixa vivos. Uma versão só entra quando o código na local store tem esse hash, e ela devolve o caso ao código traduzido (`SPU_NATIVE_DECLINE`) quando a entrada sai do que foi previsto. O resultado tem de ser igual byte a byte na local store inteira e nesses registradores.
+
+- `--spu-native on|off|check[,N]|capture,PASTA`: `check` compara uma chamada em N com o interpretador durante o jogo, `capture` grava estados de entrada (dados do jogo, nunca no git).
+- `sly4_spunative PASTA [LAÇO]` compara os estados gravados e mede o ganho.
+
 ## 4f. Saída da fase
 
 O critério pede o conteúdo descomprimido igual ao das ferramentas Python e as threads de áudio e física rodando. Para o jogo chegar lá foi preciso:
