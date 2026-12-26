@@ -345,7 +345,13 @@ void cellGcmSetVBlankHandler(PPUContext& c, GuestMemory&) {
     g.vblank_handler = a32(c, 3);
 }
 void cellGcmSetFlipMode(PPUContext& c, GuestMemory&) { g.flip_mode = a32(c, 3); }
-void cellGcmGetVBlankCount(PPUContext& c, GuestMemory&) { c.gpr[3] = uint32_t(g.vblank_count.load()); }
+// When the RSX has already shown the last frame, the game waits for one more VBlank before it
+// sends the next one: made for 30 fps, at 60 a frame that is 1 ms late loses a whole VBlank.
+// The RSX shows one frame per VBlank anyway, so the loop that waits sees the count change at once.
+constexpr uint32_t kWaitForVBlankLoop = 0x00531FC0;
+void cellGcmGetVBlankCount(PPUContext& c, GuestMemory&) {
+    c.gpr[3] = uint32_t(g.vblank_count.load()) + (uint32_t(c.lr) == kWaitForVBlankLoop ? 1 : 0);
+}
 
 // The flip command in the FIFO: (count 1 << 18) | 0xFEAC, then the buffer id. Writes a
 // callback first if the fragment has no room for it.
