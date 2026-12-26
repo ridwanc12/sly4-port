@@ -22,12 +22,29 @@ SLY4_SPU_INLINE float nz(float x, float y) {
     return std::bit_cast<float>(std::bit_cast<u32>(x) & ((std::bit_cast<u32>(y) & 0x7F800000u) ? ~0u : 0x80000000u));
 }
 
+// The largest number (0x7FFFFFFF, either sign) is a number where a NaN would come out.
+inline double number(float f) {
+    const u32 v = std::bit_cast<u32>(f), e = v >> 23 & 0xFF;
+    return e ? std::ldexp(v >> 31 ? -1.0 : 1.0, int(e) - 127) * (1.0 + (v & 0x7FFFFF) / 8388608.0) : 0.0;
+}
+inline float with_largest(float r, float x, float y, float z, double exact) {
+    const auto largest = [](float f) { return (std::bit_cast<u32>(f) | 0x80000000u) == ~0u; };
+    r = fnan(r);
+    if (r == r || !(largest(x) || largest(y) || largest(z))) return r;
+    int e = 0;
+    const double m = std::frexp(std::fabs(exact), &e);  // [0.5, 1) * 2^e
+    if (e <= 128) return float(exact);
+    const u32 sign = exact < 0 ? 0x80000000u : 0u;
+    return std::bit_cast<float>(e > 129 ? sign | 0x7FFFFFFFu : sign | 0x7F800000u | (u32(m * 16777216.0) & 0x7FFFFFu));
+}
+
 // Denormal operands and results are zero through DAZ/FTZ (SpuFloatMode).
-#define SPU_FLOATS(name, expr) SPU_SEM(name, SpuReg r; for (int i = 3; i >= 0; --i) { \
-    const float x = RA.f32(i), y = RB.f32(i); (void)x; (void)y; r.f32(i) = fnan(expr); } RT = r)
-SPU_FLOATS(fa, x + y)
-SPU_FLOATS(fs, x - y)
-SPU_FLOATS(fm, nz(x, y) * nz(y, x))
+#define SPU_FLOATS(name, expr, exact) SPU_SEM(name, SpuReg r; for (int i = 3; i >= 0; --i) { \
+    const float x = RA.f32(i), y = RB.f32(i); const double a = number(x), b = number(y); \
+    r.f32(i) = with_largest(expr, x, y, 0, exact); } RT = r)
+SPU_FLOATS(fa, x + y, a + b)
+SPU_FLOATS(fs, x - y, a - b)
+SPU_FLOATS(fm, nz(x, y) * nz(y, x), a * b)
 #undef SPU_FLOATS
 
 // frest/frsqest give an estimate in the form fi completes: the result carries the
@@ -78,12 +95,12 @@ SPU_SEM(frsqest, SpuReg r; for (int i = 3; i >= 0; --i) r.u32(i) = spu_frsqest(s
 SPU_SEM(fi, SpuReg r; for (int i = 3; i >= 0; --i) r.f32(i) = spu_fi(std::bit_cast<u32>(ftz(RA.f32(i))), RB.u32(i)); RT = r)
 
 // RRR fused forms: C = A * B (+/-) T.
-#define SPU_FMA(name, expr) SPU_SEM(name, SpuReg r; for (int i = 3; i >= 0; --i) { \
+#define SPU_FMA(name, expr, exact) SPU_SEM(name, SpuReg r; for (int i = 3; i >= 0; --i) { \
     const float x = nz(RA.f32(i), RB.f32(i)), y = nz(RB.f32(i), RA.f32(i)), z = RT.f32(i); \
-    r.f32(i) = fnan(expr); } c.gpr[cc] = r)
-SPU_FMA(fma, std::fma(x, y, z))
-SPU_FMA(fms, std::fma(x, y, -z))
-SPU_FMA(fnms, -std::fma(x, y, -z))
+    r.f32(i) = with_largest(expr, RA.f32(i), RB.f32(i), z, exact); } c.gpr[cc] = r)
+SPU_FMA(fma, std::fma(x, y, z), number(RA.f32(i)) * number(RB.f32(i)) + number(z))
+SPU_FMA(fms, std::fma(x, y, -z), number(RA.f32(i)) * number(RB.f32(i)) - number(z))
+SPU_FMA(fnms, -std::fma(x, y, -z), number(z) - number(RA.f32(i)) * number(RB.f32(i)))
 #undef SPU_FMA
 
 // Comparisons on the bits: sign and magnitude ordered as integers, zero and denormals

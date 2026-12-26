@@ -207,6 +207,17 @@ TEST(spu_single_float) {
     CHECK(s.w(4, 0) == 0 && s.w(4, 1) == 0x80000000u && s.w(4, 2) == 0 && s.w(4, 3) == 0x7FC00000u);
     s.rrr(Op::fma, 4, 2, 1, 3);  // 0 * inf + 1.0
     CHECK(s.f(4, 2) == 1.0f);
+    // The largest number is one: EDGE joins the masks "outside" and "back side" of a triangle
+    // with fnms, and gathers the last bits of the result.
+    s.words(1, 0, ~0u, 0, ~0u);
+    s.words(2, ~0u, ~0u, ~0u, ~0u);
+    s.words(3, 0, 0, ~0u, ~0u);
+    s.rrr(Op::fnms, 4, 1, 2, 3);
+    CHECK(s.w(4, 0) == 0 && s.w(4, 1) == ~0u && s.w(4, 2) == ~0u && s.w(4, 3) == ~0u);
+    s.words(1, 0x7FFFFFFFu, 0x7FFFFFFFu, 0xFFFFFFFFu, 0x7FFFFFFFu);
+    s.floats(2, 1.0f, 0.5f, 2.0f, 0.0f);
+    s.rr(Op::fm, 4, 1, 2);
+    CHECK(s.w(4, 0) == 0x7FFFFFFFu && s.w(4, 1) == 0x7F7FFFFFu && s.w(4, 2) == ~0u && s.w(4, 3) == 0);
     // Comparisons read exponent 255 as a number: 0x7FFFFFFF is greater than any other value
     // (the starting "best distance" of the physics' nearest-pair search); +0, -0 and
     // denormals are equal.

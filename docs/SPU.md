@@ -79,6 +79,7 @@ Os registradores usam o mesmo layout do VMX do PPU (bytes invertidos), então a 
 - denormais zerados na entrada e na saída;
 - comparações feitas nos bits (sinal e magnitude como inteiros), o que vale para o expoente 255;
 - zero vezes qualquer coisa é zero nas multiplicações;
+- `0x7FFFFFFF` (com qualquer sinal) como operando é um número, o maior, nos casos em que o host daria NaN. Nenhuma conta daqui produz esse valor, então ele vem sempre do programa, como máscara ou limite. O EDGE junta duas máscaras com `fnms` (`c − a × ~0` é `~0` quando uma delas está ligada) e lê o último bit: com o NaN padrão, esse bit era 0 e nenhum triângulo fora da tela ou de costas era descartado (pelas regras do PS3, 85 a 87% deles);
 - o resto é a IEEE do host, com todo NaN feito o NaN padrão (`0x7FC00000`; no duplo, `0x7FF8000000000000`). Qual NaN de entrada uma FMA do x86 repassa depende da ordem de operandos que o compilador escolhe, e sem isso o interpretador e o código gerado divergiam (4e).
 
 O arredondamento é o do host (ao mais próximo). `frest`/`frsqest` entregam a estimativa no formato do SPU (base de 13 bits e passo de 10 bits na mantissa, por intervalo da mantissa do operando) e `fi` completa a interpolação; a estimativa fica um pouco abaixo do exato mesmo para potências de dois (`1/1,0 = 1 − 2⁻¹⁴`), e o antisserrilhado do jogo depende disso (FASE7.md, 7i). O ponto flutuante duplo é IEEE, como no SPU.

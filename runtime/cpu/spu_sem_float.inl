@@ -35,26 +35,59 @@ SLY4_SPU_INLINE __m128i vftz(__m128i v) {
     return blend(z, vset(0x7FC00000u), _mm_cmpgt_epi32(_mm_and_si128(v, vset(0x7FFFFFFFu)), vset(0x7F800000u)));
 }
 
-// Both rules only matter where the host's plain result is a NaN (zero times infinity or NaN is
+// These rules only matter where the host's plain result is a NaN (zero times infinity or NaN is
 // one, zero times a number has the right sign already), so the plain result is taken and the
 // rules are applied out of line in the rare case: a branch never taken instead of ten
 // operations in the way of every result.
 SLY4_SPU_INLINE bool any_nan(__m128 f) { return __builtin_expect(_mm_movemask_ps(_mm_cmpunord_ps(f, f)), 0) != 0; }
-[[gnu::cold, gnu::noinline]] inline __m128i fnan_rare(__m128 f) { return vfnan(f); }
-[[gnu::cold, gnu::noinline]] inline __m128i fm_rare(__m128i a, __m128i b) { return vfnan(_mm_mul_ps(nz(a, b), nz(b, a))); }
+// The third rule is for the largest number, 0x7FFFFFFF with either sign. No arithmetic here gives
+// it, so it is a mask or a limit of the program, and the program counts on what the SPU makes of
+// it: EDGE joins two masks with fnms (c - a * ~0 is ~0 where either is set), and as a NaN they
+// lost the last bit, so that no triangle was ever culled. Such a lane is worked out in doubles.
+SLY4_SPU_INLINE bool spu_largest(u32 v) { return (v & 0x7FFFFFFFu) == 0x7FFFFFFFu; }
+inline double spu_number(u32 v) {
+    const int e = int(v >> 23 & 0xFF);
+    const double m = e ? double(0x800000u | (v & 0x7FFFFFu)) * pow2(e - 150) : 0.0;
+    return v >> 31 ? -m : m;
+}
+inline u32 spu_bits(double v) {
+    const double m = std::fabs(v);
+    if (m < 0x1p128) return std::bit_cast<u32>(ftz(float(v)));
+    return (v < 0 ? 0x80000000u : 0u) | (m >= 0x1p129 ? 0x7FFFFFFFu : 0x7F800000u | u32((m * 0x1p-128 - 1.0) * 0x1p23));
+}
+// The lanes of r that are a NaN and come from the largest number: a * b * product + t * term.
+[[gnu::cold, gnu::noinline]] inline __m128i with_largest(__m128i r, __m128i a, __m128i b, __m128i t, double product, double term) {
+    alignas(16) u32 w[4][4];
+    const __m128i in[4] = {r, a, b, t};
+    for (int k = 0; k < 4; ++k) _mm_store_si128(reinterpret_cast<__m128i*>(w[k]), in[k]);
+    for (int i = 0; i < 4; ++i)
+        if (w[0][i] == 0x7FC00000u && (spu_largest(w[1][i]) || spu_largest(w[2][i]) || spu_largest(w[3][i])))
+            w[0][i] = spu_bits(spu_number(w[1][i]) * spu_number(w[2][i]) * product + spu_number(w[3][i]) * term);
+    return _mm_load_si128(reinterpret_cast<const __m128i*>(w[0]));
+}
+[[gnu::cold, gnu::noinline]] inline __m128i fa_rare(__m128 a, __m128 b) {
+    return with_largest(vfnan(_mm_add_ps(a, b)), _mm_castps_si128(a), vset(0x3F800000u), _mm_castps_si128(b), 1, 1);
+}
+[[gnu::cold, gnu::noinline]] inline __m128i fs_rare(__m128 a, __m128 b) {
+    return with_largest(vfnan(_mm_sub_ps(a, b)), _mm_castps_si128(a), vset(0x3F800000u), _mm_castps_si128(b), 1, -1);
+}
+[[gnu::cold, gnu::noinline]] inline __m128i fm_rare(__m128i a, __m128i b) {
+    return with_largest(vfnan(_mm_mul_ps(nz(a, b), nz(b, a))), a, b, _mm_setzero_si128(), 1, 0);
+}
 [[gnu::cold, gnu::noinline]] inline __m128i fma_rare(__m128i a, __m128i b, __m128 t) {
-    return vfnan(_mm_fmadd_ps(nz(a, b), nz(b, a), t));
+    return with_largest(vfnan(_mm_fmadd_ps(nz(a, b), nz(b, a), t)), a, b, _mm_castps_si128(t), 1, 1);
 }
 [[gnu::cold, gnu::noinline]] inline __m128i fms_rare(__m128i a, __m128i b, __m128 t) {
-    return vfnan(_mm_fmsub_ps(nz(a, b), nz(b, a), t));
+    return with_largest(vfnan(_mm_fmsub_ps(nz(a, b), nz(b, a), t)), a, b, _mm_castps_si128(t), 1, -1);
 }
 [[gnu::cold, gnu::noinline]] inline __m128i fnms_rare(__m128i a, __m128i b, __m128 t) {
-    return vfnan(_mm_xor_ps(_mm_fmsub_ps(nz(a, b), nz(b, a), t), _mm_castsi128_ps(vset(0x80000000u))));
+    return with_largest(vfnan(_mm_xor_ps(_mm_fmsub_ps(nz(a, b), nz(b, a), t), _mm_castsi128_ps(vset(0x80000000u)))), a, b,
+                        _mm_castps_si128(t), -1, 1);
 }
 
 // Denormal operands and results are zero through DAZ/FTZ (SpuFloatMode).
-SPU_SEM(fa, const __m128 r = _mm_add_ps(vf(RA), vf(RB)); set_vq(RT, any_nan(r) ? fnan_rare(r) : _mm_castps_si128(r)))
-SPU_SEM(fs, const __m128 r = _mm_sub_ps(vf(RA), vf(RB)); set_vq(RT, any_nan(r) ? fnan_rare(r) : _mm_castps_si128(r)))
+SPU_SEM(fa, const __m128 r = _mm_add_ps(vf(RA), vf(RB)); set_vq(RT, any_nan(r) ? fa_rare(vf(RA), vf(RB)) : _mm_castps_si128(r)))
+SPU_SEM(fs, const __m128 r = _mm_sub_ps(vf(RA), vf(RB)); set_vq(RT, any_nan(r) ? fs_rare(vf(RA), vf(RB)) : _mm_castps_si128(r)))
 SPU_SEM(fm, const __m128 r = _mm_mul_ps(vf(RA), vf(RB));
         set_vq(RT, any_nan(r) ? fm_rare(vq(RA), vq(RB)) : _mm_castps_si128(r)))
 
