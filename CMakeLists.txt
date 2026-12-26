@@ -38,23 +38,24 @@ add_subdirectory(recomp)
 # when present; sly4.exe then runs the game, otherwise it stops after loading.
 # SLY4_GEN_BUDGET adds the block budget used by the differential test.
 set(SLY4_GEN_DIR "${CMAKE_SOURCE_DIR}/generated/ppu" CACHE PATH "Directory written by sly4_recomp emit")
-option(SLY4_GEN_BUDGET "Budget checks in the generated code (differential tests)" ON)
+option(SLY4_GEN_BUDGET "Budget checks in the generated code, for sly4_gendiff (a build of its own: they slow the game down)" OFF)
+# The SPU code needs AVX2 and FMA too.
+set(SLY4_PPU_GEN_FLAGS -O2 -march=x86-64-v3 -Wno-unused-label -frounding-math -fno-fast-math -ffp-contract=off)
 if(EXISTS "${SLY4_GEN_DIR}/sources.cmake")
     include("${SLY4_GEN_DIR}/sources.cmake")
     add_library(sly4_gen STATIC ${SLY4_GEN_SOURCES})
     target_include_directories(sly4_gen PUBLIC ${SLY4_GEN_DIR})
     target_link_libraries(sly4_gen PUBLIC sly4_cpu)
-    # Same FP rules as the interpreter's inline semantics (VMX float uses fmaf); -O1
-    # keeps the build of millions of generated lines reasonable for now.
-    target_compile_options(sly4_gen PRIVATE -O1 -Wno-unused-label -frounding-math -fno-fast-math -ffp-contract=off -mfma)
+    # Same FP rules as the interpreter's inline semantics (VMX float uses fmaf).
+    target_compile_options(sly4_gen PRIVATE ${SLY4_PPU_GEN_FLAGS})
     if(SLY4_GEN_BUDGET)
         target_compile_definitions(sly4_gen PUBLIC SLY4_GEN_BUDGET)
+        add_executable(sly4_gendiff tests/gendiff/gendiff.cpp)
+        target_link_libraries(sly4_gendiff PRIVATE sly4_gen)
+        target_compile_options(sly4_gendiff PRIVATE -frounding-math -mfma)
+        target_link_options(sly4_gendiff PRIVATE -static -static-libgcc -static-libstdc++ -mconsole)
+        set_target_properties(sly4_gendiff PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})
     endif()
-    add_executable(sly4_gendiff tests/gendiff/gendiff.cpp)
-    target_link_libraries(sly4_gendiff PRIVATE sly4_gen)
-    target_compile_options(sly4_gendiff PRIVATE -frounding-math -mfma)
-    target_link_options(sly4_gendiff PRIVATE -static -static-libgcc -static-libstdc++ -mconsole)
-    set_target_properties(sly4_gendiff PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})
 endif()
 
 # Firmware modules run as they are (docs/SPU.md, 4c): generated/fw_<name> from
@@ -70,7 +71,7 @@ foreach(dir ${SLY4_FW_GEN_DIRS})
         add_library(sly4_gen_${mod} STATIC ${SLY4_GEN_SOURCES})
         target_include_directories(sly4_gen_${mod} PRIVATE "${dir}")
         target_link_libraries(sly4_gen_${mod} PUBLIC sly4_cpu)
-        target_compile_options(sly4_gen_${mod} PRIVATE -O1 -Wno-unused-label -frounding-math -fno-fast-math -ffp-contract=off -mfma)
+        target_compile_options(sly4_gen_${mod} PRIVATE ${SLY4_PPU_GEN_FLAGS})
         list(APPEND SLY4_FW_MODULES ${mod})
     endif()
 endforeach()

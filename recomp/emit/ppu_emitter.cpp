@@ -32,6 +32,10 @@ std::string label(uint32_t a) {
     return b;
 }
 
+// Guest memory never overlaps the context, so a guest store does not make the compiler read
+// the registers again.
+constexpr const char* kParameters = "(PPUContext& __restrict c, GuestMemory& __restrict m)";
+
 bool can_fail(Op op) { return op == Op::mfspr || op == Op::mtspr || op == Op::mftb || op == Op::mfocrf; }
 bool always(uint32_t bo) { return (bo & 0x14) == 0x14; }
 
@@ -43,7 +47,7 @@ public:
     void write(const Function& f, EmitStats& st) {
         std::set<uint32_t> starts;
         for (const Block& b : f.blocks) starts.insert(b.start);
-        o_ << "void " << fname(f.entry) << "(PPUContext& c, GuestMemory& m) {\n"
+        o_ << "void " << fname(f.entry) << kParameters << " {\n"
            << "    [[maybe_unused]] const uint32_t ret = uint32_t(c.lr) & ~3u;\n";
         // Blocks are emitted in address order; the entry may not be the lowest block.
         std::vector<const Block*> order;
@@ -243,7 +247,7 @@ bool emit_program(const Program& prog, const GuestMemory& mem, const EmitOptions
              "#define SLY4_BLOCK() if (--c.budget < 0) { rt::budget_exceeded(c, m); return; }\n"
              "#else\n#define SLY4_BLOCK()\n#endif\n\n"
              "namespace sly4::gen {\n\nusing namespace sly4;\nusing ppu::Insn;\nusing ppu::Op;\n\n";
-        for (const Function* f : funcs) h << "void " << fname(f->entry) << "(PPUContext& c, GuestMemory& m);\n";
+        for (const Function* f : funcs) h << "void " << fname(f->entry) << kParameters << ";\n";
         h << "\nvoid " << reg << "();\n\n}  // namespace sly4::gen\n";
     }
 

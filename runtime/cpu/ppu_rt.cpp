@@ -3,6 +3,7 @@
 #include "cpu/ppu_rt_trace.h"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cstdlib>
 #include <utility>
@@ -18,6 +19,22 @@ namespace {
 // Every generated table registered so far (the game's and each firmware module's),
 // merged and sorted by address.
 std::vector<FnEntry> g_functions;
+
+// The same functions by address, for call_indirect: one array for each MiB that has code.
+constexpr uint32_t kSegmentBits = 20;
+using Segment = std::array<GenFn, (1u << kSegmentBits) / 4>;
+Segment g_no_code{};
+std::array<Segment*, 1u << (32 - kSegmentBits)> g_segments = [] {
+    std::array<Segment*, 1u << (32 - kSegmentBits)> s;
+    s.fill(&g_no_code);
+    return s;
+}();
+GenFn& slot(uint32_t addr) { return (*g_segments[addr >> kSegmentBits])[(addr & ((1u << kSegmentBits) - 1)) >> 2]; }
+void set_slot(uint32_t addr, GenFn fn) {
+    Segment*& s = g_segments[addr >> kSegmentBits];
+    if (s == &g_no_code) s = new Segment{};
+    slot(addr) = fn;
+}
 
 constexpr uint64_t kCellEnosys = 0x80010003;
 
@@ -41,6 +58,7 @@ Hooks& hooks() {
 void set_function_table(const FnEntry* table, size_t count) {
     g_functions.insert(g_functions.end(), table, table + count);
     std::sort(g_functions.begin(), g_functions.end(), [](const FnEntry& a, const FnEntry& b) { return a.addr < b.addr; });
+    for (size_t i = 0; i < count; ++i) set_slot(table[i].addr, table[i].fn);
 }
 
 const FnEntry* function_table(size_t& count) {
@@ -49,14 +67,15 @@ const FnEntry* function_table(size_t& count) {
 }
 
 GenFn find_function(uint32_t addr) {
-    auto it = std::lower_bound(g_functions.begin(), g_functions.end(), addr,
-                               [](const FnEntry& e, uint32_t a) { return e.addr < a; });
-    return it != g_functions.end() && it->addr == addr ? it->fn : nullptr;
+    return addr & 3 ? nullptr : slot(addr);
 }
 
 GenFn replace_function(uint32_t addr, GenFn fn) {
     for (FnEntry& e : g_functions)
-        if (e.addr == addr) return std::exchange(e.fn, fn);
+        if (e.addr == addr) {
+            set_slot(addr, fn);
+            return std::exchange(e.fn, fn);
+        }
     return nullptr;
 }
 
