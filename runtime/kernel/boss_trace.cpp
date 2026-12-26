@@ -2,6 +2,7 @@
 
 #include <bit>
 #include <cstdio>
+#include <iterator>
 
 #include "core/log.h"
 #include "cpu/ppu_hook.h"
@@ -10,14 +11,14 @@
 namespace sly4 {
 namespace {
 
-constexpr GuestAddr kSetup = 0x4A5A8, kFrame = 0x4CCF8;
+constexpr GuestAddr kSetup = 0x4A5A8, kFrame = 0x4CCF8, kProjectile = 0xEC5B8;
 constexpr GuestAddr kGame = 0xF65CA0, kTimers = 0x1164AA0, kFrameTime = 0x11DE098;
 
 BossTraceOptions g_options;
 FILE* g_file = nullptr;
 bool g_installed = false, g_fight = false;
 double g_time = 0;
-rt::GenFn g_setup = nullptr, g_frame = nullptr, g_timer = nullptr, g_damage = nullptr, g_lose = nullptr;
+rt::GenFn g_setup = nullptr, g_frame = nullptr, g_timer = nullptr, g_projectile = nullptr, g_lose = nullptr;
 int g_ticks = 0, g_setup_tick = 0;
 
 uint32_t rd(GuestMemory& m, uint32_t at) { return m.is_committed(at, 4) ? m.read<uint32_t>(at) : 0; }
@@ -30,14 +31,27 @@ void timer(PPUContext& c, GuestMemory& m) {
     if (g_fight && g_options.step > 0) m.write<uint32_t>(kFrameTime, std::bit_cast<uint32_t>(g_options.step));
 }
 
-// Virtual function +0x158 of the player: (entity, damage record).
-void damage(PPUContext& c, GuestMemory& m) {
+// Virtual functions +0x14C to +0x15C of the player are its hit handlers: (entity, damage record).
+constexpr uint32_t kHitSlots[] = {0x14C, 0x150, 0x154, 0x158, 0x15C};
+rt::GenFn g_hit[std::size(kHitSlots)]{};
+
+template <size_t N>
+void hit(PPUContext& c, GuestMemory& m) {
     const uint32_t entity = uint32_t(c.gpr[3]), record = uint32_t(c.gpr[4]);
-    const float before = rf(m, entity + 0x15C);
-    std::fprintf(g_file, "! %.4f damage lr %x words", g_time, uint32_t(c.lr));
-    for (uint32_t i = 0; i < 16; ++i) std::fprintf(g_file, " %08x", rd(m, record + i * 4));
-    g_damage(c, m);
-    std::fprintf(g_file, " health %.2f -> %.2f\n", before, rf(m, entity + 0x15C));
+    std::fprintf(g_file, "! %.4f hit %x lr %x health %.2f words", g_time, kHitSlots[N], uint32_t(c.lr), rf(m, entity + 0x15C));
+    for (uint32_t i = 0; i < 26; ++i) std::fprintf(g_file, " %08x", rd(m, record + i * 4));
+    std::fprintf(g_file, "\n");
+    g_hit[N](c, m);
+}
+constexpr rt::GenFn kHitHooks[] = {hit<0>, hit<1>, hit<2>, hit<3>, hit<4>};
+
+// The update of one projectile: (seconds, projectile).
+void projectile(PPUContext& c, GuestMemory& m) {
+    const uint32_t p = uint32_t(c.gpr[3]);
+    g_projectile(c, m);
+    if (!g_fight) return;
+    std::fprintf(g_file, "! %.4f projectile %x state %d reason %d at %.3f %.3f %.3f dir %.4f %.4f %.4f\n", g_time, p, int(rd(m, p + 0x190)),
+                 int(rd(m, p + 0x254)), rf(m, p + 0x90), rf(m, p + 0x94), rf(m, p + 0x98), rf(m, p + 0x80), rf(m, p + 0x84), rf(m, p + 0x88));
 }
 
 // Virtual function +0x160 of the player takes health away. The return addresses of the callers follow.
@@ -70,7 +84,8 @@ void frame(PPUContext& c, GuestMemory& m) {
     if (g_time == 0) std::fprintf(g_file, "! first frame %d ticks after the setup\n", g_ticks - g_setup_tick);
     g_time += dt;
     const uint32_t body = rd(m, boss + 0x3C), player = rd(m, rd(m, kGame) + 0x1078);
-    if (!g_damage && player) g_damage = rt::replace_function(rd(m, rd(m, rd(m, player) + 0x158)), damage);
+    for (size_t i = 0; i < std::size(kHitSlots); ++i)
+        if (!g_hit[i] && player) g_hit[i] = rt::replace_function(rd(m, rd(m, rd(m, player) + kHitSlots[i])), kHitHooks[i]);
     if (!g_lose && player) g_lose = rt::replace_function(rd(m, rd(m, rd(m, player) + 0x160)), lose);
     std::fprintf(g_file, "%.4f,%.4f,%d,%d,%d,%d,%d,%08x,%08x,%.2f", g_time, dt, int(rd(m, boss + 4)), int(rd(m, boss + 0x6DC)),
                  int(rd(m, boss + 0x6E0)), int(rd(m, boss + 0x6E4)), int(rd(m, boss + 0x704)), rd(m, boss + 0x708), rd(m, boss + 0x20),
@@ -104,6 +119,7 @@ void boss_trace_tick(PPUContext&, GuestMemory& m) {
     }
     g_setup = rt::replace_function(kSetup, setup);
     g_frame = rt::replace_function(kFrame, frame);
+    g_projectile = rt::replace_function(kProjectile, projectile);
     for (uint32_t node = rd(m, timers + 4); node; node = rd(m, node)) {
         const uint32_t object = node + 0x10, fn = rd(m, rd(m, rd(m, object) + 0x10));
         SLY4_INFO("boss: timer 0x%x runs 0x%x", object, fn);
