@@ -68,6 +68,7 @@
 #include "gpu/rsx_vk.h"
 #include "gpu/vulkan_context.h"
 #include "kernel/boss_trace.h"
+#include "kernel/goal_trace.h"
 #include "kernel/dev_tools.h"
 #include "kernel/hle.h"
 #include "kernel/kernel.h"
@@ -184,6 +185,10 @@ bool parse_args(int argc, char** argv, Args& out) {
         } else if (std::strcmp(argv[i], "--timeline") == 0) {  // AFTER,SECONDS,FILE
             std::string spec;
             ok = value(spec) && sly4::dev_timeline(spec);
+        } else if (std::strcmp(argv[i], "--goal-trace") == 0) {  // FILE
+            std::string file;
+            ok = value(file);
+            if (ok) sly4::goal_trace(file);
         } else if (std::strcmp(argv[i], "--goal-log") == 0) {
             sly4::dev_goal_log(true);
         } else if (std::strcmp(argv[i], "--no-window") == 0) {
