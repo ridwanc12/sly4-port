@@ -107,12 +107,21 @@ public:
             s_.set(r, kDmaLocal);
     }
     void run();
+    void report_path();
 
 private:
     GuestMemory& m_;
     State s_;
     uint32_t call_return_ = 0;
     bool in_call_ = false;
+    struct Step {
+        double ms;
+        uint32_t ea, cmd, next;
+        bool waited;
+    };
+    static constexpr size_t kPath = 24;
+    Step path_[kPath] = {};  // the last jumps, calls and returns
+    size_t path_count_ = 0;
     DrawCommand draw_;
     bool in_draw_ = false;
 
@@ -464,10 +473,26 @@ void Processor::scaled_blit() {
     if (g_backend) g_backend->invalidate(dst + out_y * dst_pitch, out_h * dst_pitch);
 }
 
+// Where the FIFO came from, when it ends in memory that holds no commands.
+void Processor::report_path() {
+    const size_t n = std::min<size_t>(path_count_, kPath);
+    for (size_t i = path_count_ - n; i < path_count_; ++i) {
+        const Step& p = path_[i % kPath];
+        std::fprintf(stderr, "  %10.3f ms at 0x%08X: 0x%08X -> offset 0x%08X%s\n", p.ms, p.ea, p.cmd, p.next,
+                     p.waited ? " (after a wait)" : "");
+    }
+    if (!n) return;
+    const uint32_t last = path_[(path_count_ - 1) % kPath].ea;
+    for (uint32_t a = (last & ~31u) - 256; a < last + 160; a += 4)
+        std::fprintf(stderr, "%s%08X%s", a % 32 ? " " : "\n  ", m_.read<uint32_t>(a), a == last ? "<" : "");
+    std::fprintf(stderr, "\n  now %.3f ms\n", steady_ms());
+}
+
 // Runs the FIFO from get to put, as long as the game keeps moving put.
 void Processor::run() {
     uint32_t idle = 0;  // consecutive polls with nothing to do
     double waiting_since = 0;  // steady ms when the current jump-to-itself wait began
+    bool waited_here = false;  // in a jump to itself
     uint32_t bad_jump_retries = 0;  // re-reads of a jump to an unmapped offset
     while (!kernel().exited()) {
         uint32_t get = m_.read<uint32_t>(g_control + 4);
@@ -483,10 +508,12 @@ void Processor::run() {
         uint32_t ea;
         if (!io_to_ea(get, ea)) {
             SLY4_ERROR("RSX: FIFO em offset 0x%08X sem mapeamento de IO; parando", get);
+            report_path();
             return;
         }
         const uint32_t cmd = m_.read<uint32_t>(ea);
         uint32_t next = get + 4;
+        bool linear = false;
         if ((cmd & kOldJumpMask) == kOldJump || (cmd & 3) == kNewJump) {
             next = (cmd & kOldJumpMask) == kOldJump ? cmd & 0x1FFFFFFC : cmd & ~3u;
             uint32_t target;
@@ -498,6 +525,7 @@ void Processor::run() {
             bad_jump_retries = 0;
             if (next == get) {  // a jump to itself: the PPU will rewrite it, wait instead of spinning
                 g_count.self_jumps.fetch_add(1, std::memory_order_relaxed);
+                waited_here = true;
                 ++g_self_jump_at[ea];  // where (guest address): who rewrites it, see --watch-line
                 if (!waiting_since) waiting_since = steady_ms();
                 Span sp{g_count.t_self};
@@ -530,6 +558,11 @@ void Processor::run() {
                 method((cmd & kNonIncrement) ? reg : reg + 4 * i, m_.read<uint32_t>(arg_ea), i);
             }
             next = get + 4 + 4 * count;
+            linear = true;
+        }
+        if (waited_here || (!linear && next != get + 4)) {
+            path_[path_count_++ % kPath] = {steady_ms(), ea, cmd, next, waited_here};
+            waited_here = false;
         }
         m_.write<uint32_t>(g_control + 4, next);
     }
