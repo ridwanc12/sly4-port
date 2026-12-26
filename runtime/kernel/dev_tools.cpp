@@ -168,6 +168,17 @@ std::string frame_stats(std::vector<float> v) {
     return line;
 }
 
+// Processor time that all other programs used so far, in seconds: a measurement that they spoil
+// must be recognisable.
+double time_of_others() {
+    FILETIME idle, kernel_time, user, created, exited, own_kernel, own_user;
+    if (!GetSystemTimes(&idle, &kernel_time, &user) ||
+        !GetProcessTimes(GetCurrentProcess(), &created, &exited, &own_kernel, &own_user))
+        return 0;
+    const auto s = [](const FILETIME& f) { return double(uint64_t(f.dwHighDateTime) << 32 | f.dwLowDateTime) * 1e-7; };
+    return s(kernel_time) - s(idle) + s(user) - s(own_kernel) - s(own_user);  // the kernel time includes the idle time
+}
+
 // The frames at each place that --warp jumps to, without the first seconds, in which the jump
 // itself loads things. A level load (a frame of more than a second) starts it again.
 struct Place {
@@ -177,6 +188,7 @@ struct Place {
     std::vector<float> ms;
     uint64_t flips = 0;
     int late = 0, half_rate = 0;
+    double others = 0;  // time_of_others when it began
 } g_place;
 constexpr double kPlaceSettles = 3;
 std::atomic<double> g_place_since{-1};
@@ -184,8 +196,9 @@ void place_done() {
     g_place_since = -1;
     if (!g_place.name.empty() && g_place.ms.empty()) SLY4_INFO("place %s: no frames", g_place.name.c_str());
     else if (!g_place.name.empty())
-        SLY4_INFO("place %s: %s, %d late, %d at 30 fps by the game, %" PRIu64 " pictures", g_place.name.c_str(), frame_stats(g_place.ms).c_str(),
-                  g_place.late, g_place.half_rate, rsx::flip_count() - g_place.flips);
+        SLY4_INFO("place %s: %s, %d late, %d at 30 fps by the game, %" PRIu64 " pictures, other programs used %.1f cores",
+                  g_place.name.c_str(), frame_stats(g_place.ms).c_str(), g_place.late, g_place.half_rate, rsx::flip_count() - g_place.flips,
+                  (time_of_others() - g_place.others) / std::max(now() - g_place.from, 0.001));
     g_place = {};
 }
 void place_frame(double t, float ms, uint32_t refreshes) {
@@ -203,7 +216,8 @@ void place_frame(double t, float ms, uint32_t refreshes) {
     } else if (t > g_place.from) {
         if (g_place.ms.empty()) {
             g_place.flips = rsx::flip_count() - 1;
-            g_place_since = t;
+            g_place_since = g_place.from = t;
+            g_place.others = time_of_others();
         }
         g_place.ms.push_back(ms);
         const int n = std::max(1, int(refreshes));
