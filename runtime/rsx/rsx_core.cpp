@@ -174,6 +174,7 @@ void Processor::method(uint32_t reg, uint32_t arg, uint32_t index) {
         const uint32_t slot = (reg - SetTransformProgram) / 4 % 4;
         const uint32_t at = (s_.transform_program_load % kTransformProgramSize) * 4 + slot;
         s_.transform_program[at] = arg;
+        ++s_.program_version;
         if (slot == 3) ++s_.transform_program_load;
         return;
     }
@@ -181,6 +182,7 @@ void Processor::method(uint32_t reg, uint32_t arg, uint32_t index) {
         const uint32_t i = (reg - SetTransformConstant) / 4;
         const uint32_t at = (s_.reg(SetTransformConstantLoad) + i / 4) * 4 + i % 4;
         if (at < s_.transform_constants.size()) std::memcpy(&s_.transform_constants[at], &arg, 4);
+        ++s_.constants_version;
         return;
     }
     if (vertex_data(reg, arg)) return;
@@ -627,6 +629,10 @@ void set_capture(uint32_t frame, const std::string& path, uint32_t count) {
     g_capture_end = frame + std::max(count, 1u);
     g_capture_path = path;
 }
+
+std::atomic<uint64_t> g_gpu_ns{0};
+void add_gpu_time(uint64_t ns) { g_gpu_ns.fetch_add(ns, std::memory_order_relaxed); }
+uint64_t gpu_time_ns() { return g_gpu_ns.load(std::memory_order_relaxed); }
 
 uint64_t flip_count() { return g_count.flips.load(std::memory_order_relaxed); }
 

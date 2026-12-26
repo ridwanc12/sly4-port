@@ -53,6 +53,13 @@ namespace sly4::vk {
     X(vkCmdEndRendering)             \
     X(vkCreateSemaphore)             \
     X(vkDestroySemaphore)            \
+    X(vkWaitSemaphores)              \
+    X(vkGetSemaphoreCounterValue)    \
+    X(vkCreateQueryPool)             \
+    X(vkDestroyQueryPool)            \
+    X(vkGetQueryPoolResults)         \
+    X(vkCmdResetQueryPool)           \
+    X(vkCmdWriteTimestamp2)          \
     X(vkCreateFence)                 \
     X(vkDestroyFence)                \
     X(vkWaitForFences)               \
@@ -86,7 +93,6 @@ namespace sly4::vk {
     X(vkDestroySampler)              \
     X(vkCmdBindPipeline)             \
     X(vkCmdBindDescriptorSets)       \
-    X(vkCmdBindVertexBuffers)        \
     X(vkCmdBindIndexBuffer)          \
     X(vkCmdDraw)                     \
     X(vkCmdDrawIndexed)              \

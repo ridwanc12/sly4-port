@@ -1,6 +1,8 @@
 // Vector helpers shared by the RSX shader translators (on top of spirv.h).
 #pragma once
 
+#include <cstring>
+
 #include "gpu/spirv.h"
 
 namespace sly4::rsx {
@@ -74,10 +76,29 @@ struct Vec {
     }
 };
 
-inline uint64_t fnv1a64(const void* data, size_t n, uint64_t h = 0xCBF29CE484222325ull) {
+// Change detection and cache keys: four independent lanes of 8 bytes per round (in the
+// style of xxHash), so the multiplies overlap; then the tail.
+inline uint64_t hash_bytes(const void* data, size_t n, uint64_t seed = 0) {
+    constexpr uint64_t k1 = 0x9E3779B185EBCA87ull, k2 = 0xC2B2AE3D27D4EB4Full;
     const auto* p = static_cast<const uint8_t*>(data);
-    for (size_t i = 0; i < n; ++i) h = (h ^ p[i]) * 0x100000001B3ull;
-    return h;
+    uint64_t acc[4] = {k1 ^ n ^ seed, k2, n * k1, ~k2};
+    size_t i = 0;
+    for (; i + 32 <= n; i += 32)
+        for (int l = 0; l < 4; ++l) {
+            uint64_t v;
+            std::memcpy(&v, p + i + 8 * l, 8);
+            acc[l] = (acc[l] + v * k2);
+            acc[l] = ((acc[l] << 31) | (acc[l] >> 33)) * k1;
+        }
+    uint64_t h = acc[0] ^ (acc[1] * k1) ^ (acc[2] * k2) ^ ((acc[3] << 17) | (acc[3] >> 47));
+    for (; i + 8 <= n; i += 8) {
+        uint64_t v;
+        std::memcpy(&v, p + i, 8);
+        h = (h ^ v) * 0xFF51AFD7ED558CCDull;
+        h ^= h >> 29;
+    }
+    for (; i < n; ++i) h = (h ^ p[i]) * 0x100000001B3ull;
+    return h ^ (h >> 31);
 }
 
 }  // namespace sly4::rsx

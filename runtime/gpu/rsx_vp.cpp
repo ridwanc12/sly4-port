@@ -1,10 +1,12 @@
 // RSX vertex programs (NV40 VP) -> SPIR-V. Field layout as in RPCS3's RSXVertexProgram.h
 // (checked against the game's own programs: see docs/GPU.md, 5d).
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 
 #include "gpu/rsx_shader_util.h"
 #include "gpu/rsx_shaders.h"
+#include "gpu/rsx_vertex_fetch.h"
 
 namespace sly4::rsx {
 
@@ -80,20 +82,26 @@ constexpr uint32_t kCallDepth = 8;
 
 VertexProgramInfo scan_vertex_program(const uint32_t* program, uint32_t start) {
     VertexProgramInfo info;
-    uint64_t h = 0xCBF29CE484222325ull;
+    uint64_t h = 0;
     for (uint32_t i = start; i < start + kVpSlots; ++i) {
         const Insn in = fetch(program, i);
-        h = fnv1a64(&in, sizeof(in), h);
+        h = hash_bytes(&in, sizeof(in), h);
         ++info.instructions;
-        for (int s = 0; s < 3; ++s)
-            if ((in.src(s) & 3) == 2) info.inputs |= 1u << in.input_src();
+        for (int s = 0; s < 3; ++s) {
+            const uint32_t kind = in.src(s) & 3;
+            if (kind == 2) info.inputs |= 1u << in.input_src();
+            if (kind == 3) {
+                const uint32_t end = in.index_const() ? shader_if::kVsConstants : in.const_src() + 1;
+                info.constants = std::clamp(end, info.constants, shader_if::kVsConstants);
+            }
+        }
         if (in.end()) break;
     }
     info.hash = h;
     return info;
 }
 
-ShaderResult translate_vertex_program(const uint32_t* program, uint32_t start) {
+ShaderResult translate_vertex_program(const uint32_t* program, uint32_t start, const VertexFormats& formats) {
     ShaderResult r;
     spv::Builder b;
     Vec v(b);
@@ -102,28 +110,27 @@ ShaderResult translate_vertex_program(const uint32_t* program, uint32_t start) {
     // Uniforms.
     const Id arr = b.t_array(v.v4, kVsConstants);
     b.decorate(arr, spv::ArrayStride, {16});
-    const Id ubo_t = b.t_struct({arr, v.v4, v.v4, v.v4});
+    const Id ubo_t = b.t_struct({arr});
     b.decorate(ubo_t, spv::Block);
     b.member_decorate(ubo_t, 0, spv::Offset, {0});
-    b.member_decorate(ubo_t, 1, spv::Offset, {kVsConstants * 16});
-    b.member_decorate(ubo_t, 2, spv::Offset, {kVsConstants * 16 + 16});
-    b.member_decorate(ubo_t, 3, spv::Offset, {kVsConstants * 16 + 32});
     const Id ubo = b.variable(b.t_pointer(spv::Uniform, ubo_t), spv::Uniform);
     b.decorate(ubo, spv::DescriptorSet, {0});
     b.decorate(ubo, spv::Binding, {0});
     const Id pu4 = b.t_pointer(spv::Uniform, v.v4);
+    const Id uv4 = b.t_vec(b.t_uint(), 4), attrs_t = b.t_array(uv4, 16);
+    b.decorate(attrs_t, spv::ArrayStride, {16});
+    const Id draw_t = b.t_struct({v.v4, v.v4, v.v4, attrs_t});
+    b.decorate(draw_t, spv::Block);
+    for (uint32_t m = 0; m < 4; ++m) b.member_decorate(draw_t, m, spv::Offset, {16 * m});
+    const Id draw = b.variable(b.t_pointer(spv::Uniform, draw_t), spv::Uniform);
+    b.decorate(draw, spv::DescriptorSet, {0});
+    b.decorate(draw, spv::Binding, {kDrawBinding});
 
     // Inputs (the ones the program reads) and outputs.
     const VertexProgramInfo info = scan_vertex_program(program, start);
     std::vector<Id> interface;
-    Id inputs[16] = {};
-    const Id pi4 = b.t_pointer(spv::Input, v.v4);
-    for (uint32_t i = 0; i < 16; ++i)
-        if (info.inputs & (1u << i)) {
-            inputs[i] = b.variable(pi4, spv::Input);
-            b.decorate(inputs[i], spv::Location, {i});
-            interface.push_back(inputs[i]);
-        }
+    VertexFetch fetcher(b, v);
+    interface.push_back(fetcher.index_variable());
     const Id po4 = b.t_pointer(spv::Output, v.v4);
     const Id position = b.variable(po4, spv::Output);
     b.decorate(position, spv::BuiltIn, {spv::Position});
@@ -158,6 +165,13 @@ ShaderResult translate_vertex_program(const uint32_t* program, uint32_t start) {
     for (Id c : cc) b.op_void(spv::OpStore, {c, v.zero()});
     for (Id a : addr) b.op_void(spv::OpStore, {a, v.zero()});
 
+    Id inputs[16] = {};
+    for (uint32_t i = 0; i < 16; ++i) {
+        if (!(info.inputs & (1u << i))) continue;
+        const Id attr = b.op(spv::OpAccessChain, b.t_pointer(spv::Uniform, uv4), {draw, b.c_int(3), b.c_int(int32_t(i))});
+        inputs[i] = fetcher.value(formats.code[i], b.op(spv::OpLoad, uv4, {attr}));
+    }
+
     auto constant = [&](const Insn& in) -> Id {
         Id index = b.c_int(int32_t(in.const_src()));
         if (in.index_const()) {
@@ -172,7 +186,7 @@ ShaderResult translate_vertex_program(const uint32_t* program, uint32_t start) {
         Id val;
         switch (w & 3) {
             case 1: val = b.op(spv::OpLoad, v.v4, {temps[(w >> 2) & 0x3F]}); break;
-            case 2: val = inputs[in.input_src()] ? b.op(spv::OpLoad, v.v4, {inputs[in.input_src()]}) : v.zero(); break;
+            case 2: val = inputs[in.input_src()] ? inputs[in.input_src()] : v.zero(); break;
             case 3: val = constant(in); break;
             default: val = v.zero(); break;
         }
@@ -256,7 +270,7 @@ ShaderResult translate_vertex_program(const uint32_t* program, uint32_t start) {
             }
             case S_BRB: case S_CLB: {  // on bit branch_index of SET_TRANSFORM_BRANCH_BITS
                 const Id u32 = b.t_uint();
-                const Id target = b.op(spv::OpLoad, v.v4, {b.op(spv::OpAccessChain, pu4, {ubo, b.c_int(3)})});
+                const Id target = b.op(spv::OpLoad, v.v4, {b.op(spv::OpAccessChain, pu4, {draw, b.c_int(2)})});
                 const Id bits = b.op(spv::OpBitcast, u32, {v.comp(target, 2)});
                 const Id bit = b.op(spv::OpBitwiseAnd, u32,
                                     {b.op(spv::OpShiftRightLogical, u32, {bits, b.c_uint(in.branch_index())}), b.c_uint(1)});
@@ -431,9 +445,9 @@ ShaderResult translate_vertex_program(const uint32_t* program, uint32_t start) {
     for (uint32_t o = 1; o < 16; ++o)
         if (varyings[o]) b.op_void(spv::OpStore, {varyings[o], b.op(spv::OpLoad, v.v4, {outs[o]})});
     const Id pos = b.op(spv::OpLoad, v.v4, {outs[0]});
-    const Id scale = b.op(spv::OpLoad, v.v4, {b.op(spv::OpAccessChain, pu4, {ubo, b.c_int(1)})});
-    const Id offset = b.op(spv::OpLoad, v.v4, {b.op(spv::OpAccessChain, pu4, {ubo, b.c_int(2)})});
-    const Id target = b.op(spv::OpLoad, v.v4, {b.op(spv::OpAccessChain, pu4, {ubo, b.c_int(3)})});
+    const Id scale = b.op(spv::OpLoad, v.v4, {b.op(spv::OpAccessChain, pu4, {draw, b.c_int(0)})});
+    const Id offset = b.op(spv::OpLoad, v.v4, {b.op(spv::OpAccessChain, pu4, {draw, b.c_int(1)})});
+    const Id target = b.op(spv::OpLoad, v.v4, {b.op(spv::OpAccessChain, pu4, {draw, b.c_int(2)})});
     const Id w = v.comp(pos, 3);
     const Id window = v.add(v.mul(pos, scale), b.op(spv::OpVectorTimesScalar, v.v4, {offset, w}));
     // Vulkan clip: x = window.x * 2 / width - w (same for y), z = window.z, w = w.

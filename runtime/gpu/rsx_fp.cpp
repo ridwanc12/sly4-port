@@ -65,7 +65,7 @@ FragmentProgramInfo scan_fragment_program(const uint8_t* code, uint32_t max) {
     uint32_t at = 0;
     while (at + 16 <= max) {
         const Insn in = fetch(code + at);
-        h = fnv1a64(&in, sizeof(in), h);
+        h = hash_bytes(&in, sizeof(in), h);
         const uint32_t op = in.opcode();
         if (op == TEX || op == TXP || op == TXD || op == TXL || op == TXB) info.textures |= 1u << in.tex();
         at += 16;
@@ -142,8 +142,8 @@ ShaderResult translate_fragment_program(const uint8_t* code, const FragmentProgr
         const spv::Dim dim = d == 3 ? spv::Dim3D : d == 6 ? spv::DimCube : spv::Dim2D;
         sampler_types[t] = b.t_sampled_image(dim, (key.shadow >> t) & 1);
         samplers[t] = b.variable(b.t_pointer(spv::UniformConstant, sampler_types[t]), spv::UniformConstant);
-        b.decorate(samplers[t], spv::DescriptorSet, {0});
-        b.decorate(samplers[t], spv::Binding, {kTextureBinding0 + t});
+        b.decorate(samplers[t], spv::DescriptorSet, {kTextureSet});
+        b.decorate(samplers[t], spv::Binding, {t});
     }
 
     // Outputs.

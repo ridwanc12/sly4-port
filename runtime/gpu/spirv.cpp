@@ -44,6 +44,11 @@ Id Builder::t_int() { return type(OpTypeInt, {32, 1}); }
 Id Builder::t_uint() { return type(OpTypeInt, {32, 0}); }
 Id Builder::t_vec(Id component, uint32_t n) { return type(OpTypeVector, {component, n}); }
 Id Builder::t_array(Id element, uint32_t length) { return type(OpTypeArray, {element, c_uint(length)}); }
+Id Builder::t_runtime_array(Id element) {
+    const Id id = fresh();
+    emit(globals_, OpTypeRuntimeArray, {id, element});
+    return id;
+}
 Id Builder::t_struct(const std::vector<Id>& members) {
     const Id id = fresh();
     std::vector<uint32_t> w{id};

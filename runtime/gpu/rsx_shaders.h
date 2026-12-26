@@ -13,14 +13,18 @@ namespace sly4::rsx {
 
 // Shader interface shared by both translators and the Vulkan backend.
 namespace shader_if {
-// Vertex shader: inputs v[i] at location i (vec4, already converted to float).
-// Uniform block (set 0, binding 0): vec4 c[468]; vec4 scale; vec4 offset; vec4 target
-// (surface width, height). Outputs at these locations:
+// Vertex shader, set 0. Binding 0: vec4 c[468]. Binding 2: vec4 scale; vec4 offset; vec4
+// target (surface width, height); uvec4 attr[16]. Binding 3: the raw bytes of the vertex
+// arrays as words. The input v[i] of vertex n is decoded from the bytes at
+// attr[i].x + n * attr[i].y, or is attr[i] itself when it is a constant (VertexFormats).
+// Outputs at these locations:
 constexpr uint32_t kCol0 = 1, kCol1 = 2, kFog = 3, kTex0 = 4;  // TEX0..TEX9 at 4..13
 constexpr uint32_t kVsConstants = 468;
+constexpr uint32_t kDrawBinding = 2, kVertexBytesBinding = 3;
+constexpr uint32_t kDrawBlockSize = (3 + 16) * 16;
 // Fragment shader: uniform block (set 0, binding 1): vec4 fc[N] (the inline constants, in
-// order) followed by vec4 alpha_ref; textures at binding 2 + unit.
-constexpr uint32_t kFsUniformBinding = 1, kTextureBinding0 = 2;
+// order) followed by vec4 alpha_ref; textures in set 1 at binding `unit`.
+constexpr uint32_t kFsUniformBinding = 1, kTextureSet = 1;
 }  // namespace shader_if
 
 struct ShaderResult {
@@ -33,11 +37,20 @@ struct ShaderResult {
 struct VertexProgramInfo {
     uint32_t instructions = 0;
     uint32_t inputs = 0;   // bitmask of v[i] read
+    uint32_t constants = 0;  // c[0, constants) may be read
     uint64_t hash = 0;     // of the instructions, for caching
 };
 // Decodes from `start` (instruction index) up to the instruction with END set.
 VertexProgramInfo scan_vertex_program(const uint32_t* program, uint32_t start);
-ShaderResult translate_vertex_program(const uint32_t* program, uint32_t start);
+// How each input is laid out in memory: 0 for a constant, else make().
+struct VertexFormats {
+    uint8_t code[16] = {};
+    // type: SET_VERTEX_DATA_ARRAY_FORMAT's (VertexType), size: 1 to 4 components.
+    static uint8_t make(uint32_t type, uint32_t size, bool unaligned) {
+        return uint8_t((type & 7) | (size & 7) << 3 | (unaligned ? 0x40 : 0));
+    }
+};
+ShaderResult translate_vertex_program(const uint32_t* program, uint32_t start, const VertexFormats& formats = {});
 
 // ---------------------------------------------------------------- fragment program
 // Texture dimensions the fragment program samples, per unit (2 = 2D, 3 = 3D, 6 = cube).

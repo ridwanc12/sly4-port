@@ -69,3 +69,5 @@ add_library(sly4_kernel STATIC
     rsx/rsx_state.cpp
 )
 target_link_libraries(sly4_kernel PUBLIC sly4_cpu)
+
+set_source_files_properties(gpu/rsx_vk.cpp PROPERTIES COMPILE_OPTIONS "-mavx2")  # like the SPU code, which needs it anyway

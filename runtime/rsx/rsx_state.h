@@ -67,6 +67,8 @@ public:
     std::array<uint32_t, kTransformProgramSize * 4> transform_program{};
     uint32_t transform_program_load = 0;
     std::array<float, kTransformConstants * 4> transform_constants{};
+    // Counted up by every write to the two memories above.
+    uint64_t program_version = 1, constants_version = 1;
     // Attribute values used when an attribute has no array (SET_VERTEX_DATA*_M).
     std::array<float, kVertexAttributes * 4> vertex_data{};
 
