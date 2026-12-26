@@ -189,6 +189,12 @@ bool parse_args(int argc, char** argv, Args& out) {
             std::string file;
             ok = value(file);
             if (ok) sly4::goal_trace(file);
+        } else if (std::strcmp(argv[i], "--goal-events") == 0) {  // FRAMES[,STEP]
+            std::string spec;
+            int frames = 0;
+            float step = 0;
+            ok = value(spec) && std::sscanf(spec.c_str(), "%d,%f", &frames, &step) >= 1;
+            if (ok) sly4::goal_events(frames, step);
         } else if (std::strcmp(argv[i], "--goal-log") == 0) {
             sly4::dev_goal_log(true);
         } else if (std::strcmp(argv[i], "--no-window") == 0) {

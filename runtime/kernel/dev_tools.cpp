@@ -284,6 +284,8 @@ bool dev_warp(const std::string& spec) {
     return !g_warps.empty();
 }
 
+uint32_t dev_call(PPUContext& c, GuestMemory& m, uint32_t fn, std::initializer_list<uint64_t> args) { return call(c, m, fn, args); }
+
 void dev_goal_log(bool on) { g_log = on; }
 
 bool dev_bench(const std::string& spec) {
