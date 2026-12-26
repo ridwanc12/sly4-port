@@ -20,7 +20,7 @@ set_target_properties(sly4_tests PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BIN
 # Vector forms of the PPU and SPU instructions against a lane by lane reference.
 foreach(check ppu_float ppu_vector spu_vector)
     add_executable(sly4_${check} vectorcheck/${check}_check.cpp)
-    target_compile_options(sly4_${check} PRIVATE -frounding-math -mfma)
+    target_compile_options(sly4_${check} PRIVATE -frounding-math -fno-fast-math -ffp-contract=off -mfma)
     target_link_libraries(sly4_${check} PRIVATE sly4_cpu)
     target_link_options(sly4_${check} PRIVATE -static -static-libgcc -static-libstdc++ -mconsole)
     set_target_properties(sly4_${check} PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})
