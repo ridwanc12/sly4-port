@@ -166,6 +166,7 @@ struct Walk {
     int active = -1, busy = 0, completed = 0, reached = -1;
     double since = 0, begun = 0, queued = 0;  // queued: since when the cutscene queue has not changed
     std::map<int, int> failures;
+    uint32_t before = 0;  // the job that was there when the next one was started
 };
 Walk g_walk;
 int g_queue_since = 0;  // the frame of the last change of the cutscene queue
@@ -208,6 +209,7 @@ void walk(PPUContext& c, GuestMemory& m, uint32_t game) {
             return kernel().request_exit(0);
         }
         SLY4_INFO("walk: %.1f s job %d", t - start, g_walk.job);
+        g_walk.before = g_job;
         g_walk.failures.clear();
         g_walk.queued = t;
         g_walk.active = g_walk.reached = -1, g_walk.busy = g_walk.completed = 0, g_walk.since = g_walk.begun = t;
@@ -217,6 +219,8 @@ void walk(PPUContext& c, GuestMemory& m, uint32_t game) {
         g_walk.started = true;
         return next_job(true);
     }
+    if (g_walk.before && g_job == g_walk.before && t - g_walk.begun < 20) return;
+    g_walk.before = 0;
     const uint32_t list = rd(m, game + 0x10C0), n = m.is_committed(game + 0x10C8, 2) ? m.read<uint16_t>(game + 0x10C8) : 0;
     int active = -1, failed = -1, complete = 0;
     for (uint32_t i = 0; list && i < n; ++i) {
