@@ -72,6 +72,14 @@ FILE* line(char kind) {
     return g_file;
 }
 
+// The cutscene queue after a call: a cutscene can start and end between two frames.
+void queue_after_call(GuestMemory& m) {
+    static uint32_t told = 0;
+    const uint32_t game = rd(m, kGame), at = game + 0x128214;
+    const uint32_t queue = game && m.is_committed(at, 2) ? m.read<uint16_t>(at) : 0;
+    if (queue != told) std::fprintf(line('q'), "%u\n", told = queue);
+}
+
 struct Hooks {
     std::set<uint32_t> done;
     std::array<rt::GenFn, kSlots> original{};
@@ -98,6 +106,7 @@ void update(PPUContext& c, GuestMemory& m) {
     depth += top;
     g_update.original[N](c, m);
     depth -= top;
+    if (top && !depth) queue_after_call(m);
 }
 
 template <size_t N>
