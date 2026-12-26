@@ -47,8 +47,8 @@ void put_back() {
 }
 bool load_snapshot(const char* path, GuestMemory& mem, uint32_t (&head)[5]) {
     std::FILE* f = std::fopen(path, "rb");
+    if (f) std::setvbuf(f, nullptr, _IOFBF, 1 << 22);
     if (!f || std::fread(head, 4, 5, f) != 5 || head[0] != 0x4E533453) return false;
-    std::setvbuf(f, nullptr, _IOFBF, 1 << 22);
     std::vector<uint32_t> pages;
     for (uint32_t record[2]; std::fread(record, 4, 2, f) == 2;) {
         if (!mem.is_committed(record[0], 4096) && !mem.commit(record[0], 4096, Protection::ReadWrite)) return false;
@@ -99,6 +99,8 @@ int main(int argc, char** argv) {
     const uint32_t function = head[0], calls = head[2];
     const bool registers = head[3] >> 31;
     struct Region { uint32_t at, size; };
+    // not given but only read after the call; at a pointer; in a list of pointers, the number is in the last two bits
+    constexpr uint32_t kOnlyRead = 0x80000000, kPointer = 0x40000000, kList = 0x20000000;
     std::vector<Region> regions(head[1]);
     if (!regions.empty() && std::fread(regions.data(), 8, regions.size(), in) != regions.size()) return 1;
     std::map<uint32_t, uint64_t> ran;
@@ -111,7 +113,7 @@ int main(int argc, char** argv) {
     for (uint32_t call = 0; call < calls; ++call) {
         if (state[0] && call % together == 0) put_back();
         for (const Region& r : regions)
-            if (r.size && std::fread(mem.host(r.at), 1, r.size, in) != r.size) return std::fprintf(stderr, "input ends in call %u\n", call), 1;
+            if (r.size && !(r.size & kOnlyRead) && std::fread(mem.host(r.at), 1, r.size, in) != r.size) return std::fprintf(stderr, "input ends in call %u\n", call), 1;
         if (registers && (std::fread(gpr, 8, 8, in) != 8 || std::fread(fpr, 8, 8, in) != 8)) return 1;
         PPUContext c;
         for (int i = 0; i < 8; ++i) c.gpr[3 + i] = gpr[i], c.set_f(uint32_t(1 + i), fpr[i]);
@@ -134,7 +136,15 @@ int main(int argc, char** argv) {
         const uint64_t r3 = stopped ? ~1ull : good ? c.gpr[3] : ~0ull;
         const double f1 = c.f(1);
         std::fwrite(&r3, 8, 1, out), std::fwrite(&f1, 8, 1, out), std::fwrite(&steps, 4, 1, out);
-        for (const Region& r : regions) std::fwrite(mem.host(r.at), 1, r.size, out);
+        for (const Region& r : regions) {
+            const uint32_t size = r.size & ~(kOnlyRead | kPointer | kList);
+            uint32_t at = r.at;
+            const auto follow = [&](uint32_t a) { return mem.is_committed(a, 4) ? mem.read<uint32_t>(a) : 0; };
+            if (r.size & kPointer) at = follow(at);
+            if (r.size & kList) at = follow(follow(at & ~3u) + (at & 3) * 4);
+            const std::vector<uint8_t> nothing(size);
+            std::fwrite(size && mem.is_committed(at, size) ? mem.host(at) : nothing.data(), 1, size, out);
+        }
     }
     std::fclose(out);
     if (argc > 4)
