@@ -6,6 +6,8 @@
 
 #include "core/log.h"
 #include "cpu/ppu_hook.h"
+#include "kernel/boss_bot.h"
+#include "kernel/hle.h"
 #include "kernel/kernel.h"
 
 namespace sly4 {
@@ -20,6 +22,8 @@ bool g_installed = false, g_fight = false;
 double g_time = 0;
 rt::GenFn g_setup = nullptr, g_frame = nullptr, g_timer = nullptr, g_projectile = nullptr, g_lose = nullptr;
 int g_ticks = 0, g_setup_tick = 0;
+BossBot g_bot;
+float g_ball = -1;  // metres to the nearest fireball that flies to the player, below 0: none
 
 uint32_t rd(GuestMemory& m, uint32_t at) { return m.is_committed(at, 4) ? m.read<uint32_t>(at) : 0; }
 float rf(GuestMemory& m, uint32_t at) { return std::bit_cast<float>(rd(m, at)); }
@@ -50,6 +54,15 @@ void projectile(PPUContext& c, GuestMemory& m) {
     const uint32_t p = uint32_t(c.gpr[3]);
     g_projectile(c, m);
     if (!g_fight) return;
+    const uint32_t player = rd(m, rd(m, kGame) + 0x1078);
+    float distance = 0, closing = 0;
+    for (uint32_t i = 0; i < 12; i += 4) {
+        const float way = rf(m, player + 0x90 + i) + (i == 4 ? 0.9f : 0.0f) - rf(m, p + 0x90 + i);
+        distance += way * way;
+        closing += way * rf(m, p + 0x80 + i);
+    }
+    distance = std::sqrt(distance);
+    if (rd(m, p + 0x190) == 2 && closing > 0 && (g_ball < 0 || distance < g_ball)) g_ball = distance;
     std::fprintf(g_file, "! %.4f projectile %x state %d reason %d at %.3f %.3f %.3f dir %.4f %.4f %.4f\n", g_time, p, int(rd(m, p + 0x190)),
                  int(rd(m, p + 0x254)), rf(m, p + 0x90), rf(m, p + 0x94), rf(m, p + 0x98), rf(m, p + 0x80), rf(m, p + 0x84), rf(m, p + 0x88));
 }
@@ -68,13 +81,40 @@ void lose(PPUContext& c, GuestMemory& m) {
     std::fprintf(g_file, " health %.2f -> %.2f\n", before, rf(m, entity + 0x15C));
 }
 
+BossBotPad play(GuestMemory& m, uint32_t boss, uint32_t player, float dt) {
+    BossBotView v;
+    const uint32_t body = rd(m, boss + 0x3C), camera = rd(m, rd(m, kGame) + 0x1281E0);
+    v.dt = dt;
+    for (uint32_t i = 0; i < 3; ++i) v.player[i] = rf(m, player + 0x90 + i * 4), v.boss[i] = rf(m, body + 0x90 + i * 4);
+    float x = rf(m, camera + 0x80), z = rf(m, camera + 0x88);
+    if (x * (v.player[0] - rf(m, camera + 0x90)) + z * (v.player[2] - rf(m, camera + 0x98)) < 0) x = -x, z = -z;
+    const float length = std::hypot(x, z);
+    if (length > 0) v.camera[0] = x / length, v.camera[1] = z / length;
+    v.state = int(rd(m, boss + 4));
+    v.swords = rb(m, boss + 0x6F9) || rb(m, boss + 0x6FA);
+    v.armour = rd(m, player + 0xBC) & 0x20;
+    v.control = !(rd(m, body + 0xAC) >> 5 & 3) && rf(m, player + 0x15C) > 0;
+    v.ball = g_ball;
+    g_ball = -1;
+    const BossBotPad pad = g_bot.step(v);
+    PadState s;
+    s.left_x = uint16_t(std::clamp(128 + pad.x * 127, 0.0f, 255.0f));
+    s.left_y = uint16_t(std::clamp(128 - pad.y * 127, 0.0f, 255.0f));
+    s.digital2 = uint16_t((pad.l2 ? 0x01 : 0) | (pad.cross ? 0x40 : 0) | (pad.square ? 0x80 : 0));
+    if (pad.cross) s.pressure[6] = 255;
+    if (pad.square) s.pressure[7] = 255;
+    if (pad.l2) s.pressure[10] = 255;
+    set_pad_state(s, PadSource::Script);
+    return pad;
+}
+
 void setup(PPUContext& c, GuestMemory& m) {
     g_setup(c, m);
     g_fight = true;
     g_time = 0;
     g_setup_tick = g_ticks;
     SLY4_INFO("boss: setup");
-    std::fprintf(g_file, "# t,dt,state,traverse,pattern,hits,slot,stage,clip,health,bx,by,bz,fx,fz,px,py,pz,phealth,rings,swords,cells,flags,cine\n");
+    std::fprintf(g_file, "# t,dt,state,traverse,pattern,hits,slot,stage,clip,health,bx,by,bz,fx,fz,px,py,pz,phealth,rings,swords,cells,flags,cine,armour,pad\n");
 }
 
 void frame(PPUContext& c, GuestMemory& m) {
@@ -97,7 +137,9 @@ void frame(PPUContext& c, GuestMemory& m) {
     std::fprintf(g_file, ",%u%u,", rb(m, boss + 0x6F9), rb(m, boss + 0x6FA));
     for (uint32_t i = 0, r = boss + 0x450; i < 20; ++i, r += 0x20)
         if (rf(m, r) > 0) std::fprintf(g_file, "%u:%.3f:%.2f:%.2f ", i, rf(m, r), rf(m, r + 0x10), rf(m, r + 0x18));
-    std::fprintf(g_file, ",%u%u%u,%u\n", rb(m, boss + 0x70C), rb(m, boss + 0x70D), rb(m, boss + 0x70E), rd(m, body + 0xAC) >> 5 & 3);
+    const BossBotPad pad = g_options.bot && player ? play(m, boss, player, float(dt)) : BossBotPad{};
+    std::fprintf(g_file, ",%u%u%u,%u", rb(m, boss + 0x70C), rb(m, boss + 0x70D), rb(m, boss + 0x70E), rd(m, body + 0xAC) >> 5 & 3);
+    std::fprintf(g_file, ",%d,%.2f:%.2f:%s%s%s\n", player && (rd(m, player + 0xBC) & 0x20) ? 1 : 0, pad.x, pad.y, pad.l2 ? "L" : "", pad.cross ? "X" : "", pad.square ? "S" : "");
     std::fflush(g_file);
     if (g_options.refill && player && rf(m, player + 0x15C) > 0) m.write<uint32_t>(player + 0x15C, rd(m, player + 0x158));
     if (g_options.end > 0 && g_time >= g_options.end) kernel().request_exit(0);

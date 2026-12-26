@@ -22,7 +22,7 @@ def load(path):
             continue
         r = dict(zip(cols, v))
         for k in cols:
-            if k not in ('stage', 'clip', 'rings', 'swords', 'cells', 'flags'):
+            if k not in ('stage', 'clip', 'rings', 'swords', 'cells', 'flags', 'pad'):
                 r[k] = float(r[k])
         rows.append(r)
     return rows
@@ -60,6 +60,8 @@ def events(rows):
                 out.append((r['t'], 'hits %d' % r['hits']))
             if r['cine'] != prev['cine']:
                 out.append((r['t'], 'cine %d' % r['cine']))
+            if r.get('armour') != prev.get('armour'):
+                out.append((r['t'], 'armour %d' % r['armour']))
             if r['flags'] != prev['flags']:
                 out.append((r['t'], 'started ' + r['flags']))
         prev = r

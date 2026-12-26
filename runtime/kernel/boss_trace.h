@@ -12,6 +12,7 @@ struct BossTraceOptions {
     float step = 0;       // seconds of game time per frame from the start of the fight, 0: real time
     bool refill = false;  // the player's health is full again after each frame
     float end = 0;        // the run stops at this time of the fight, 0: never
+    bool bot = false;     // the player of boss_bot.h fights
 };
 void boss_trace(const BossTraceOptions& options);
 
