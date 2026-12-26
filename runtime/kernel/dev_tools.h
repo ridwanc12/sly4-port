@@ -21,6 +21,9 @@ double dev_place_time();  // seconds since the measurement at a place began, or 
 bool dev_profile_now();  // --ppu-profile samples only the time --bench measures, or the whole run without it
 // Calls a function of the game that has no descriptor. The arguments go to r3, r4 ...
 uint32_t dev_call(PPUContext& c, GuestMemory& m, uint32_t fn, std::initializer_list<uint64_t> args);
+// Starts a job by its number, at the goal with this name hash or at its first goal. false: there is no such job.
+bool dev_start_job(PPUContext& c, GuestMemory& m, int job, uint32_t goal = 0);
+void dev_go_to_goal(PPUContext& c, GuestMemory& m, uint32_t goal);
 void dev_goal_log(bool on);  // logs every job, goal and level change
 
 // Called by the game's main thread once per frame (cellSysutilCheckCallback).

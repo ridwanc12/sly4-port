@@ -185,6 +185,9 @@ bool parse_args(int argc, char** argv, Args& out) {
         } else if (std::strcmp(argv[i], "--timeline") == 0) {  // AFTER,SECONDS,FILE
             std::string spec;
             ok = value(spec) && sly4::dev_timeline(spec);
+        } else if (std::strcmp(argv[i], "--goal-walk") == 0) {  // FIRST,LAST[,UPDATES]
+            std::string spec;
+            ok = value(spec) && sly4::goal_walk(spec);
         } else if (std::strcmp(argv[i], "--goal-trace") == 0) {  // FILE
             std::string file;
             ok = value(file);

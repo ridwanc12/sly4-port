@@ -286,6 +286,17 @@ bool dev_warp(const std::string& spec) {
 
 uint32_t dev_call(PPUContext& c, GuestMemory& m, uint32_t fn, std::initializer_list<uint64_t> args) { return call(c, m, fn, args); }
 
+bool dev_start_job(PPUContext& c, GuestMemory& m, int job, uint32_t goal) {
+    const uint32_t mgr = rd(m, kEpisodeManager), jobs = mgr ? rd(m, mgr + 28) : 0, count = mgr ? rd(m, mgr + 32) : 0;
+    if (!jobs || job < 0 || uint32_t(job) >= count) return false;
+    call(c, m, kStartJob, {mgr, jobs + uint32_t(job) * kJobSize, goal, 0, 0, 0, 0, 0, 1});
+    return true;
+}
+
+void dev_go_to_goal(PPUContext& c, GuestMemory& m, uint32_t goal) {
+    call(c, m, kTeleportToGoal, {rd(m, kEpisodeManager), goal, 1, 0});
+}
+
 void dev_goal_log(bool on) { g_log = on; }
 
 bool dev_bench(const std::string& spec) {

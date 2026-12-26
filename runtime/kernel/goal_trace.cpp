@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <chrono>
 #include <cstdio>
 #include <map>
 #include <set>
@@ -12,10 +13,13 @@
 #include "core/log.h"
 #include "cpu/ppu_hook.h"
 #include "kernel/dev_tools.h"
+#include "kernel/hle.h"
+#include "kernel/kernel.h"
 
 // Lines: FRAME KIND PATH ... with PATH = place in the goal tree, "3.0.1". The first line of a goal names it.
 //   N path hash table state flags       a goal of the job
 //   E path player w0..w7                an event for a top goal
+//   R path player w0..w7                the same for an event that comes while a goal handles another one
 //   U path seconds                      its update of each frame
 //   S path old new caller               its set-state function
 //   s path old new                      a state that changed by another way
@@ -26,6 +30,7 @@
 //   T seconds                           game time, with each frame that has other lines
 //   W path                              a jump of --warp to that goal
 //   J job level                         another job or level
+//   X path                              the walk completes this goal, which is a call of its set-state function
 namespace sly4 {
 namespace {
 
@@ -39,6 +44,7 @@ constexpr size_t kSlots = 64;
 std::string g_path;
 FILE* g_file = nullptr;
 int g_frame = 0, g_told = -1, g_every = 0;
+int g_updated = -1;  // the frame of the last update of a top goal
 uint32_t g_random = 0x2545F491;
 float g_step = 0;
 rt::GenFn g_timer = nullptr;
@@ -76,16 +82,22 @@ Hooks g_update, g_set;
 template <size_t N>
 void update(PPUContext& c, GuestMemory& m) {
     const uint32_t goal = uint32_t(c.gpr[3]), event = uint32_t(c.gpr[5]);
+    static int depth = 0;
+    bool top = false;
     if (const auto it = g_goals.find(goal); it != g_goals.end() && it->second.path.find('.') == std::string::npos) {
+        top = true;
         if (rd(m, event) == kEachFrame) {
+            g_updated = g_frame;
             std::fprintf(line('U'), "%s %.6f\n", it->second.path.c_str(), double(std::bit_cast<float>(rd(m, kFrameTime))));
         } else {
-            std::fprintf(line('E'), "%s %u", it->second.path.c_str(), uint32_t(c.gpr[4]));
+            std::fprintf(line(depth ? 'R' : 'E'), "%s %u", it->second.path.c_str(), uint32_t(c.gpr[4]));
             for (uint32_t i = 0; i < 8; ++i) std::fprintf(g_file, " %08x", rd(m, event + i * 4));
             std::fprintf(g_file, "\n");
         }
     }
+    depth += top;
     g_update.original[N](c, m);
+    depth -= top;
 }
 
 template <size_t N>
@@ -148,6 +160,128 @@ void timer(PPUContext& c, GuestMemory& m) {
     if (!g_goals.empty()) m.write<uint32_t>(kFrameTime, std::bit_cast<uint32_t>(g_step));
 }
 
+struct Walk {
+    int job = -1, last = -1, updates = 90;
+    bool started = false;
+    int active = -1, busy = 0, completed = 0, reached = -1;
+    double since = 0, begun = 0, queued = 0;  // queued: since when the cutscene queue has not changed
+    std::map<int, int> failures;
+};
+Walk g_walk;
+int g_queue_since = 0;  // the frame of the last change of the cutscene queue
+constexpr int kCutsceneFrames = 20;
+
+double seconds() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
+
+// Marks the state of a cutscene's script and of its child scripts as over, so that the queue (FUN_0048b830) ends it.
+void end_script(GuestMemory& m, uint32_t script, int depth = 0) {
+    if (!script || depth > 8 || !m.is_committed(script, 0x8C)) return;
+    if (const uint32_t state = rd(m, script + 4); state && m.is_committed(state, 0x34)) {
+        m.write<uint8_t>(state + 0x30, 0);  // loops
+        m.write<uint8_t>(state + 0x31, 0);  // holds
+        m.write<uint8_t>(state + 0x32, 1);  // its time is over
+    }
+    const uint32_t list = rd(m, script + 0x70), n = m.read<uint16_t>(script + 0x78);
+    for (uint32_t i = 0; list && i < n && n <= 64; ++i) end_script(m, rd(m, list + i * 4), depth + 1);
+}
+
+void end_cutscenes(GuestMemory& m, uint32_t game) {
+    const uint32_t list = rd(m, game + 0x12820C);
+    for (uint32_t i = 0; list && i < g_queue && g_queue <= 16; ++i) {
+        const uint32_t entry = rd(m, list + i * 4);
+        if (!entry || !m.is_committed(entry, 0x34)) continue;
+        m.write<uint32_t>(entry + 0x28, 0);  // the sequence that it waits for
+        end_script(m, rd(m, entry + 0x1C));
+    }
+}
+
+void walk(PPUContext& c, GuestMemory& m, uint32_t game) {
+    constexpr double kFirstJob = 20, kStuck = 12, kLoading = 60;
+    static const double start = seconds();
+    const double t = seconds();
+    if (g_walk.job < 0) return;
+    if (g_walk.started && g_queue && g_frame - g_queue_since > kCutsceneFrames) end_cutscenes(m, game);
+    const auto next_job = [&](bool first) {
+        if (!first) ++g_walk.job;
+        if (g_walk.job > g_walk.last || !dev_start_job(c, m, g_walk.job)) {
+            g_walk.job = -1;
+            return kernel().request_exit(0);
+        }
+        SLY4_INFO("walk: %.1f s job %d", t - start, g_walk.job);
+        g_walk.failures.clear();
+        g_walk.queued = t;
+        g_walk.active = g_walk.reached = -1, g_walk.busy = g_walk.completed = 0, g_walk.since = g_walk.begun = t;
+    };
+    if (!g_walk.started) {
+        if (t - start < kFirstJob) return;
+        g_walk.started = true;
+        return next_job(true);
+    }
+    const uint32_t list = rd(m, game + 0x10C0), n = m.is_committed(game + 0x10C8, 2) ? m.read<uint16_t>(game + 0x10C8) : 0;
+    int active = -1, failed = -1, complete = 0;
+    for (uint32_t i = 0; list && i < n; ++i) {
+        const uint8_t state = rb(m, rd(m, list + i * 4) + 0x12);
+        if (state == 4 && active < 0) active = int(i);
+        if (state == 6 && failed < 0) failed = int(i);
+        complete += state == 5;
+    }
+    if (active != g_walk.active) g_walk.active = active, g_walk.busy = g_walk.completed = 0, g_walk.since = t;
+    if (active >= 0) g_walk.reached = std::max(g_walk.reached, active);
+    if (g_updated == g_frame - 1) ++g_walk.busy, g_walk.since = t;
+    // The fail screen: Cross tries again.
+    static int held = 0, wait = 0;
+    static uint32_t queue_before = 0;
+    const auto push = [&](uint16_t first, uint16_t second, int pause) {
+        PadState pad;
+        pad.digital1 = first, pad.digital2 = second;
+        if (second & 0x40) pad.pressure[6] = 255;
+        set_pad_state(pad, PadSource::Script);
+        held = 5, wait = pause;
+    };
+    if (g_queue != queue_before) queue_before = g_queue, g_walk.queued = t;
+    static int failed_before = -1;
+    if (failed >= 0 && failed != failed_before) ++g_walk.failures[failed];
+    failed_before = failed;
+    if (held > 0 && --held == 0) set_pad_state(PadState{}, PadSource::Script);
+    if (failed >= 0 && active < 0 && --wait <= 0) {
+        push(0, 0x40, 30);
+    }
+    // A message box holds the game until Cross, a movie until Start.
+    static int paused = 0;
+    paused = rb(m, game + 0x1F) ? paused + 1 : 0;
+    if (paused > 20 && --wait <= 0) {
+        if (paused > 200 && paused / 40 % 2) push(0x08, 0, 40);
+        else push(0, 0x40, 20);
+    } else if (g_queue && t - g_walk.queued > 4 && --wait <= 0) {
+        const uint32_t entry = rd(m, rd(m, game + 0x12820C)), script = rd(m, entry + 0x1C);
+        SLY4_INFO("walk: %.1f s cutscene stays: game %08x %08x entry %08x script %x flags %08x state %x", t - start, rd(m, game + 0x1C),
+                  rd(m, game + 0x20), rd(m, entry + 0x30), script, rd(m, script + 0x88), rd(m, script + 4));
+        wait = 60;
+    }
+    const int updates = g_walk.failures[active] >= 2 ? 5 : g_walk.updates;
+    if (n && complete == int(n) && t - g_walk.since > 1) return next_job(false);
+    if (active >= 0 && g_walk.busy >= updates && !g_walk.completed && !g_queue) {
+        const uint32_t goal = rd(m, list + uint32_t(active) * 4);
+        std::fprintf(line('X'), "%d\n", active);
+        dev_call(c, m, rd(m, rd(m, rd(m, goal) + kSetState)), {goal, 5, 0});
+        g_walk.completed = 1;
+        return;
+    }
+    const double limit = n ? kStuck : kLoading;
+    const bool stays = g_walk.completed && g_walk.busy >= g_walk.updates * 3;
+    if (t - g_walk.since < limit && !stays) return;
+    const uint32_t to = uint32_t(g_walk.reached + 1);
+    if (!n || to >= n) return next_job(false);
+    const uint32_t goal = rd(m, list + to * 4);
+    SLY4_INFO("walk: %.1f s job %d jumps to goal %u of %u", t - start, g_walk.job, to, n);
+    goal_trace_jump(goal);
+    g_walk.reached = int(to), g_walk.since = t, g_walk.busy = g_walk.completed = 0;
+    // The jump does not work from the fail screen, or while an earlier jump waits.
+    const uint32_t name = rd(m, goal + 0xA00);
+    if (name && (failed >= 0 || active < 0)) dev_start_job(c, m, g_walk.job, name);
+    else dev_go_to_goal(c, m, goal);
+}
+
 uint32_t next_random(uint32_t below) {
     g_random ^= g_random << 13;
     g_random ^= g_random >> 17;
@@ -168,6 +302,15 @@ void send_event(PPUContext& c, GuestMemory& m, uint32_t game) {
     }
     if (open.empty()) return;
     std::sort(open.begin(), open.end(), [](uint32_t a, uint32_t b) { return g_goals[a].path < g_goals[b].path; });
+    // An event that makes the job fail is seldom.
+    constexpr uint32_t kGoalSet = 0xB1E410, kOp = 0xA0C, kNor = 4;
+    const auto fails = [&](uint32_t goal) {
+        for (uint32_t up = rd(m, goal + 0xA08); up; up = rd(m, up + 0xA08))
+            if (rd(m, up) == kGoalSet && rd(m, up + kOp) == kNor) return true;
+        return false;
+    };
+    if (g_walk.started && next_random(40)) std::erase_if(open, fails);
+    if (open.empty()) return;
     const uint32_t goal = open[next_random(uint32_t(open.size()))], wrong = next_random(10);
     uint32_t number = 0, event[8]{};
     while (number < 32 && rd(m, kScoreTypes + number * 4) != rd(m, goal + 0xA48)) ++number;
@@ -195,6 +338,10 @@ void send_event(PPUContext& c, GuestMemory& m, uint32_t game) {
 void goal_events(int frames, float step) {
     g_every = frames;
     g_step = step;
+}
+
+bool goal_walk(const std::string& spec) {
+    return std::sscanf(spec.c_str(), "%d,%d,%d", &g_walk.job, &g_walk.last, &g_walk.updates) >= 2;
 }
 
 void goal_trace(const std::string& file) { g_path = file; }
@@ -225,12 +372,13 @@ void goal_trace_tick(PPUContext& c, GuestMemory& m) {
         std::fprintf(line('J'), "%x %08x\n", job, level);
     }
     const uint32_t queue = m.is_committed(game + 0x128214, 2) ? m.read<uint16_t>(game + 0x128214) : 0;
-    if (queue != g_queue) std::fprintf(line('Q'), "%u\n", g_queue = queue);
+    if (queue != g_queue) std::fprintf(line('Q'), "%u\n", g_queue = queue), g_queue_since = g_frame;
     const uint32_t list = rd(m, game + 0x10C0), n = m.is_committed(game + 0x10C8, 2) ? m.read<uint16_t>(game + 0x10C8) : 0;
     std::set<uint32_t> alive;
     for (uint32_t i = 0; list && i < n && n <= 400; ++i) look(m, rd(m, list + i * 4), std::to_string(i), alive, 0);
     std::erase_if(g_goals, [&](const auto& g) { return !alive.contains(g.first); });
     if (g_every > 0 && g_frame % g_every == 0) send_event(c, m, game);
+    walk(c, m, game);
     std::fflush(g_file);
 }
 
