@@ -61,6 +61,7 @@
 #include "cpu/spu_blocks.h"
 #include "gpu/rsx_vk.h"
 #include "gpu/vulkan_context.h"
+#include "kernel/boss_trace.h"
 #include "kernel/dev_tools.h"
 #include "kernel/hle.h"
 #include "kernel/kernel.h"
@@ -155,6 +156,17 @@ bool parse_args(int argc, char** argv, Args& out) {
         } else if (std::strcmp(argv[i], "--warp") == 0) {
             std::string spec;
             ok = value(spec) && sly4::dev_warp(spec);
+        } else if (std::strcmp(argv[i], "--boss-trace") == 0) {  // FILE,STEP,REFILL (0 or 1),END
+            std::string spec;
+            ok = value(spec);
+            const size_t comma = spec.find(',');
+            sly4::BossTraceOptions o;
+            int refill = 0;
+            if (ok && (ok = comma != std::string::npos && std::sscanf(spec.c_str() + comma, ",%f,%d,%f", &o.step, &refill, &o.end) == 3)) {
+                o.file = spec.substr(0, comma);
+                o.refill = refill != 0;
+                sly4::boss_trace(o);
+            }
         } else if (std::strcmp(argv[i], "--goal-log") == 0) {
             sly4::dev_goal_log(true);
         } else if (std::strcmp(argv[i], "--no-window") == 0) {

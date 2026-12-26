@@ -52,6 +52,7 @@ add_library(sly4_kernel STATIC
     kernel/hle_sys_prx_for_user.cpp
     kernel/hle_system.cpp
     kernel/dev_tools.cpp
+    kernel/boss_trace.cpp
     kernel/kernel.cpp
     kernel/spurs_tasks.cpp
     kernel/memory.cpp
