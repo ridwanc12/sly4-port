@@ -256,10 +256,11 @@ TEST(vfs_paths_and_files) {
 TEST(sync_mutex_hands_off_to_waiter) {
     auto mx = std::make_shared<Mutex>();
     CHECK_EQ(mx->lock(1, 0), CELL_OK);
-    std::atomic<bool> got{false};
+    std::atomic<bool> got{false}, tried{false};
     std::thread other([&] {
         CHECK_EQ(mx->lock(2, 0), CELL_OK);
         got = true;
+        while (!tried) std::this_thread::yield();  // it can get here before the trylock below
         CHECK_EQ(mx->unlock(2), CELL_OK);
     });
     for (;;) {
@@ -271,6 +272,7 @@ TEST(sync_mutex_hands_off_to_waiter) {
     }
     CHECK_EQ(mx->unlock(1), CELL_OK);
     CHECK_EQ(mx->trylock(1), CELL_EBUSY);  // already thread 2's, even before it runs
+    tried = true;
     other.join();
     CHECK(got.load());
     CHECK_EQ(mx->trylock(1), CELL_OK);
