@@ -96,7 +96,7 @@ void update(PPUContext& c, GuestMemory& m) {
         top = true;
         if (rd(m, event) == kEachFrame) {
             g_updated = g_frame;
-            std::fprintf(line('U'), "%s %.6f\n", it->second.path.c_str(), double(std::bit_cast<float>(rd(m, kFrameTime))));
+            std::fprintf(line('U'), "%s %.6f\n", it->second.path.c_str(), double(std::bit_cast<float>(rd(m, event + 0x18))));
         } else {
             std::fprintf(line(depth ? 'R' : 'E'), "%s %u", it->second.path.c_str(), uint32_t(c.gpr[4]));
             for (uint32_t i = 0; i < 8; ++i) std::fprintf(g_file, " %08x", rd(m, event + i * 4));
