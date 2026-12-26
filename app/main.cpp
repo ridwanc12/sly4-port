@@ -69,6 +69,7 @@
 #include "gpu/vulkan_context.h"
 #include "kernel/boss_trace.h"
 #include "kernel/goal_trace.h"
+#include "kernel/player_trace.h"
 #include "kernel/dev_tools.h"
 #include "kernel/hle.h"
 #include "kernel/kernel.h"
@@ -188,6 +189,9 @@ bool parse_args(int argc, char** argv, Args& out) {
         } else if (std::strcmp(argv[i], "--goal-walk") == 0) {  // FIRST,LAST[,UPDATES]
             std::string spec;
             ok = value(spec) && sly4::goal_walk(spec);
+        } else if (std::strcmp(argv[i], "--player-trace") == 0) {  // FILE[,SEED[,AFTER]]
+            std::string spec;
+            ok = value(spec) && sly4::player_trace(spec);
         } else if (std::strcmp(argv[i], "--goal-trace") == 0) {  // FILE
             std::string file;
             ok = value(file);

@@ -8,6 +8,7 @@
 
 #include "kernel/boss_trace.h"
 #include "kernel/goal_trace.h"
+#include "kernel/player_trace.h"
 #include "kernel/dev_tools.h"
 #include "core/log.h"
 #include "kernel/hle.h"
@@ -55,6 +56,7 @@ void cellSysutilCheckCallback(PPUContext& c, GuestMemory& m) {
     dev_tick(c, m);
     boss_trace_tick(c, m);
     goal_trace_tick(c, m);
+    player_trace_tick(c, m);
     c.gpr[3] = CELL_OK;
 }
 

@@ -59,6 +59,7 @@ add_library(sly4_kernel STATIC
     kernel/dev_tools.cpp
     kernel/boss_trace.cpp
     kernel/goal_trace.cpp
+    kernel/player_trace.cpp
     kernel/kernel.cpp
     kernel/spurs_tasks.cpp
     kernel/memory.cpp
