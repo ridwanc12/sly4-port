@@ -30,7 +30,7 @@ constexpr uint32_t kPlayer = 0x1078, kComponents = 0xF8, kAnimation = 0x190, kCh
 constexpr size_t kSlots = 96;
 
 FILE* g_file = nullptr;
-uint32_t g_random = 0, g_frame = 0, g_player = 0;
+uint32_t g_random = 0, g_frame = 0, g_player = 0, g_argument = 0;
 double g_from = 30, g_to = 1e9;
 bool g_on = false;
 int g_depth = 0;
@@ -125,9 +125,36 @@ void watch_player(GuestMemory& m) {
     }
 }
 
+// Every contact point of the player's rigid body as the physics library keeps it: the entries of its collidable
+// {agent, partner}, the contact manager of the agent, its point ids and its points with their properties.
+void watch_raw_contacts(GuestMemory& m, uint32_t physics) {
+    const uint32_t body = rd(m, rd(m, physics + 0x20) + 0x10);
+    if (!body) return;
+    const uint32_t entries = rd(m, body + 0x60), n = rd(m, body + 0x64);
+    watch(m, body, 0x280);
+    if (!entries || n > 256) return;
+    watch(m, entries, n * 8);
+    for (uint32_t i = 0; i < n; ++i) {
+        const uint32_t agent = rd(m, entries + i * 8), manager = rd(m, agent + 8);
+        watch(m, agent, 0x40);
+        if (!manager) continue;
+        watch(m, manager, 0x80);
+        for (const uint32_t collidable : {rd(m, agent + 0x10), rd(m, agent + 0x14)})
+            if (collidable) watch(m, collidable + uint32_t(int32_t(int8_t(m.read<uint8_t>(collidable + 0x10)))), 0x240);
+        if (rd(m, manager + 8)) continue;
+        const uint32_t points = rd(m, manager + 0x3C);
+        watch(m, rd(m, manager + 0x20), rd(m, manager + 0x24));
+        if (!points) continue;
+        const uint32_t most = m.read<uint16_t>(points + 6), size = m.read<uint8_t>(points + 10);
+        if (most < 512) watch(m, points, 0x30 + most * (0x20 + size));
+    }
+}
+
 void mark(PPUContext& c, GuestMemory& m, uint32_t function, int phase) {
     watch_player(m);
     watch(m, uint32_t(c.gpr[4]), 0x40);
+    // before and after the physics step
+    if ((function == 0x269860 && phase == 1) || (function == 0x26C920 && phase == 0)) watch_raw_contacts(m, g_argument);
     put(uint32_t('C')), put(function), put(uint8_t(phase)), put(uint8_t(g_depth)), put(uint16_t(0)), put(g_frame);
     std::fwrite(&c.gpr[3], 8, 8, g_file);
     std::fwrite(&c.fpr[1], 8, 8, g_file);
@@ -151,6 +178,7 @@ void call(PPUContext& c, GuestMemory& m) {
     const uint32_t self = uint32_t(c.gpr[3]), event = uint32_t(c.gpr[4]), contacts = uint32_t(c.gpr[5]), surface = uint32_t(c.gpr[6]);
     const bool ours = g_on && std::this_thread::get_id() == g_thread && (self == g_player || g_components.contains(self));
     if (!ours) return g_original[N](c, m);
+    g_argument = self;
     mark(c, m, g_address[N], 0);
     ++g_depth;
     g_original[N](c, m);
@@ -158,6 +186,7 @@ void call(PPUContext& c, GuestMemory& m) {
     watch(m, event, 0x40);
     if (g_address[N] == kContacts) watch(m, event, 0x60), watch_contacts(m, contacts);
     if (g_address[N] == kSurface) watch(m, surface, 0x40);
+    g_argument = self;
     mark(c, m, g_address[N], 1);
 }
 
