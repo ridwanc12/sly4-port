@@ -25,14 +25,19 @@ namespace {
 // the pages of a snapshot are read only; the first write to one keeps its bytes, to put them back after the call
 uint8_t* g_base = nullptr;
 std::map<uint32_t, std::vector<uint8_t>> g_changed;
+const PPUContext* g_context = nullptr;
+LONG stopped_by(uint64_t at) {
+    if (g_context) std::printf("no memory at %08llx: instruction %08x, called from %08x\n", static_cast<unsigned long long>(at), g_context->cia, uint32_t(g_context->lr)), std::fflush(stdout);
+    return EXCEPTION_CONTINUE_SEARCH;
+}
 LONG CALLBACK on_write(EXCEPTION_POINTERS* e) {
     const EXCEPTION_RECORD& r = *e->ExceptionRecord;
-    if (r.ExceptionCode != EXCEPTION_ACCESS_VIOLATION || r.ExceptionInformation[0] != 1) return EXCEPTION_CONTINUE_SEARCH;
+    if (r.ExceptionCode != EXCEPTION_ACCESS_VIOLATION) return EXCEPTION_CONTINUE_SEARCH;
     const uint64_t at = uint64_t(r.ExceptionInformation[1]) - uint64_t(g_base);
-    if (at >= GuestMemory::kSize) return EXCEPTION_CONTINUE_SEARCH;
+    if (r.ExceptionInformation[0] != 1 || at >= GuestMemory::kSize) return stopped_by(at);
     uint8_t* page = g_base + (at & ~0xFFFull);
     MEMORY_BASIC_INFORMATION info;
-    if (!VirtualQuery(page, &info, sizeof info) || info.State != MEM_COMMIT || info.Protect != PAGE_READONLY) return EXCEPTION_CONTINUE_SEARCH;
+    if (!VirtualQuery(page, &info, sizeof info) || info.State != MEM_COMMIT || info.Protect != PAGE_READONLY) return stopped_by(at);
     g_changed[uint32_t(at) & ~0xFFFu].assign(page, page + 4096);
     DWORD old;
     return VirtualProtect(page, 4096, PAGE_READWRITE, &old) ? EXCEPTION_CONTINUE_EXECUTION : EXCEPTION_CONTINUE_SEARCH;
@@ -103,7 +108,7 @@ int main(int argc, char** argv) {
     constexpr uint32_t kOnlyRead = 0x80000000, kPointer = 0x40000000, kList = 0x20000000;
     std::vector<Region> regions(head[1]);
     if (!regions.empty() && std::fread(regions.data(), 8, regions.size(), in) != regions.size()) return 1;
-    std::map<uint32_t, uint64_t> ran;
+    std::map<uint32_t, uint64_t> system;
     std::vector<uint8_t> hits(argc > 4 ? 0x01200000 / 4 : 0);
     size_t failed = 0;
     // a call that comes to this function ends there, with -2 as its result
@@ -116,6 +121,7 @@ int main(int argc, char** argv) {
             if (r.size && !(r.size & kOnlyRead) && std::fread(mem.host(r.at), 1, r.size, in) != r.size) return std::fprintf(stderr, "input ends in call %u\n", call), 1;
         if (registers && (std::fread(gpr, 8, 8, in) != 8 || std::fread(fpr, 8, 8, in) != 8)) return 1;
         PPUContext c;
+        g_context = &c;
         for (int i = 0; i < 8; ++i) c.gpr[3 + i] = gpr[i], c.set_f(uint32_t(1 + i), fpr[i]);
         c.gpr[1] = kStack + kStackSize - 0x1000;
         c.gpr[2] = image.toc;
@@ -127,12 +133,16 @@ int main(int argc, char** argv) {
         bool good = true;
         while (c.cia != kReturn && c.cia != stop_at && steps < 50'000'000) {
             if (!hits.empty() && c.cia / 4 < hits.size()) hits[c.cia / 4] = 1;
+            if (state[0] && mem.is_committed(c.cia, 4) && mem.read<uint32_t>(c.cia) == 0) {   // the place of a system function: only one thread runs, so a lock is always free
+                ++system[c.cia], c.gpr[3] = 0, c.cia = uint32_t(c.lr);
+                continue;
+            }
             if (ppu_step(c, mem) != PpuStep::Ok) { good = false; break; }
             ++steps;
         }
         const bool stopped = c.cia == stop_at && stop_at != kReturn;
         good &= c.cia == kReturn || stopped;
-        if (!good && !failed++) std::fprintf(stderr, "call %u stopped at %08x\n", call, c.cia);
+        if (!good && !failed++) std::fprintf(stderr, "call %u stopped at %08x from %08x, r1 %08x\n", call, c.cia, uint32_t(c.lr), uint32_t(c.gpr[1]));
         const uint64_t r3 = stopped ? ~1ull : good ? c.gpr[3] : ~0ull;
         const double f1 = c.f(1);
         std::fwrite(&r3, 8, 1, out), std::fwrite(&f1, 8, 1, out), std::fwrite(&steps, 4, 1, out);
@@ -153,6 +163,7 @@ int main(int argc, char** argv) {
                 if (hits[i]) std::fprintf(f, "%x\n", unsigned(i * 4));
             std::fclose(f);
         }
+    for (const auto& [at, times] : system) std::printf("system function %08x: %llu times\n", at, static_cast<unsigned long long>(times));
     std::printf("%u calls, %zu failed\n", calls, failed);
     return failed ? 1 : 0;
 }
