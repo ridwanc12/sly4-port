@@ -55,7 +55,7 @@ GuestAddr g_control = 0, g_labels = 0;
 
 struct Counters {
     std::atomic<uint64_t> commands{0}, flips{0}, draws{0}, vertices{0}, clears{0}, copies{0}, blits{0}, self_jumps{0};
-    // Where the RSX thread spends its time (ns), for the summary.
+    // Where the RSX thread spends its time (ticks of the time stamp counter), for the summary.
     std::atomic<uint64_t> t_idle{0}, t_self{0}, t_acquire{0}, t_draw{0}, t_flip{0}, t_clear{0}, t_blit{0};
 };
 Counters g_count;
@@ -70,14 +70,14 @@ std::map<uint32_t, uint64_t> g_self_jump_at;  // RSX thread only
 struct Span {
     std::atomic<uint64_t>& acc;
     uint32_t work = ~0u;  // for the timeline
-    std::chrono::steady_clock::time_point t0 = std::chrono::steady_clock::now();
     uint64_t tsc0 = __rdtsc();
     ~Span() {
         if (work != ~0u) timeline::event(timeline::Kind::RsxWork, work, tsc0);
-        acc.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count()),
-                      std::memory_order_relaxed);
+        acc.fetch_add(__rdtsc() - tsc0, std::memory_order_relaxed);
     }
 };
+double g_start_ms = 0;  // steady_ms and the time stamp counter when the RSX started
+uint64_t g_start_tsc = 0;
 
 // Frame capture (--rsx-capture): frames [g_capture_frame, g_capture_end), one file each
 // when there are several ("f.txt" becomes "f.6100.txt"...).
@@ -106,6 +106,20 @@ public:
         for (uint32_t r : {SetContextDmaColorA, SetContextDmaColorB, SetContextDmaColorC, SetContextDmaColorD,
                            SetContextDmaZeta, SetContextDmaVertexA, SetContextDmaVertexB})
             s_.set(r, kDmaLocal);
+        const auto acts = [&](uint32_t first, uint32_t bytes) { std::fill_n(acts_ + first / 4, bytes / 4, true); };
+        acts(SetTransformProgram, 0x80);
+        acts(SetTransformConstant, 0x80);
+        acts(SetVertexData4fM, 0x100);
+        acts(SetVertexData3fM, 0xC0);
+        acts(SetVertexData2fM, 0x80);
+        acts(SetVertexData1fM, 0x40);
+        acts(SetVertexData4ubM, 0x40);
+        acts(nv308a::Color, 0x700 * 4);
+        for (uint32_t r : {SetTransformProgramLoad, nv406e::SetReference, nv406e::SemaphoreAcquire, nv406e::SemaphoreRelease,
+                           BackEndWriteSemaphoreRelease, TextureReadSemaphoreRelease, GetReport, ClearSurface, SetBeginEnd, DrawArrays,
+                           DrawIndexArray, InlineArray, ArrayElement16, ArrayElement32, nv0039::BufferNotify, nv3089::ImageIn,
+                           GcmFlipCommand})
+            acts(r, 4);
     }
     void run();
     void report_path();
@@ -128,6 +142,8 @@ private:
 
     GuestAddr dma_address(uint32_t dma, uint32_t offset);
     void method(uint32_t reg, uint32_t arg, uint32_t index);
+    void methods(uint32_t reg, const uint8_t* words, uint32_t n, uint32_t index, bool fixed);
+    bool acts_[0x10000 / 4] = {};  // methods that do more than store their argument
     void end_draw();
     void copy_buffer();  // NV0039
     void image_from_cpu(uint32_t index, uint32_t arg);  // NV308A
@@ -175,6 +191,31 @@ void Processor::capture(uint32_t reg, uint32_t arg) {
         std::fprintf(g_capture, "%04X ? = 0x%08X\n", reg, arg);
 }
 
+// The n arguments of a command that lie together in memory, from the index-th on.
+void Processor::methods(uint32_t reg, const uint8_t* words, uint32_t n, uint32_t index, bool fixed) {
+    using namespace nv4097;
+    const bool capturing = g_capture_frame != UINT32_MAX;
+    for (uint32_t i = 0; i < n;) {
+        const uint32_t to = fixed ? reg : reg + 4 * i;
+        if (to >= SetTransformConstant && to < SetTransformConstant + 0x80 && !fixed && !capturing) {
+            const uint32_t first = (to - SetTransformConstant) / 4, run = std::min(n - i, 0x20 - first);
+            const uint32_t at = s_.reg(SetTransformConstantLoad) * 4 + first;
+            for (uint32_t k = 0; k < run && at + k < s_.transform_constants.size(); ++k) {
+                const uint32_t v = load_be<uint32_t>(words + 4 * (i + k));
+                std::memcpy(&s_.transform_constants[at + k], &v, 4);
+            }
+            ++s_.constants_version;
+            i += run;
+            continue;
+        }
+        const uint32_t arg = load_be<uint32_t>(words + 4 * i);
+        if (to < 0x10000 && !acts_[to / 4] && !capturing) s_.set(to, arg);
+        else method(to, arg, index + i);
+        ++i;
+    }
+}
+
+// A method that does more than store its argument also needs its place in acts_.
 void Processor::method(uint32_t reg, uint32_t arg, uint32_t index) {
     using namespace nv4097;
     if (g_capture_frame != UINT32_MAX) capture(reg, arg);
@@ -253,7 +294,9 @@ void Processor::method(uint32_t reg, uint32_t arg, uint32_t index) {
             break;
         case SetBeginEnd:
             if (arg) {
-                draw_ = DrawCommand{};
+                draw_.kind = DrawCommand::Kind::Arrays;
+                draw_.ranges.clear();
+                draw_.inline_data.clear();
                 draw_.primitive = Primitive(arg);
                 in_draw_ = true;
             } else if (in_draw_) {
@@ -554,10 +597,13 @@ void Processor::run() {
             in_call_ = false;
         } else if (cmd != 0) {
             const uint32_t count = (cmd >> 18) & 0x7FF, reg = cmd & 0xFFFC;
-            for (uint32_t i = 0; i < count; ++i) {
+            const bool fixed = cmd & kNonIncrement;
+            for (uint32_t i = 0; i < count;) {
                 uint32_t arg_ea;
                 if (!io_to_ea(get + 4 + 4 * i, arg_ea)) break;
-                method((cmd & kNonIncrement) ? reg : reg + 4 * i, m_.read<uint32_t>(arg_ea), i);
+                const uint32_t n = std::min(count - i, (0x100000 - (arg_ea & 0xFFFFF)) / 4);  // to the end of the page
+                methods(fixed ? reg : reg + 4 * i, m_.host(arg_ea), n, i, fixed);
+                i += n;
             }
             next = get + 4 + 4 * count;
             linear = true;
@@ -641,6 +687,8 @@ void start(GuestMemory& mem, GuestAddr control, GuestAddr labels) {
     g_mem = &mem;
     g_control = control;
     g_labels = labels;
+    g_start_ms = steady_ms();
+    g_start_tsc = __rdtsc();
     std::thread([&mem] {
         name_host_thread("RSX");
         Processor p(mem);
@@ -684,7 +732,8 @@ void summary() {
     std::sort(jumps.rbegin(), jumps.rend());
     for (size_t i = 0; i < jumps.size() && i < 5; ++i)
         SLY4_INFO("RSX: %" PRIu64 " esperas no salto para si em 0x%08X", jumps[i].first, jumps[i].second);
-    auto sec = [](const std::atomic<uint64_t>& n) { return double(n.load()) * 1e-9; };
+    const double second = (steady_ms() - g_start_ms) * 1e-3 / double(__rdtsc() - g_start_tsc);
+    auto sec = [&](const std::atomic<uint64_t>& n) { return double(n.load()) * second; };
     SLY4_INFO("RSX, tempo da thread: ocioso %.1f s, salto para si %.1f s, semáforo %.1f s, draws %.1f s, clears %.1f s, "
               "cópias escaladas %.1f s, flips %.1f s",
               sec(g_count.t_idle), sec(g_count.t_self), sec(g_count.t_acquire), sec(g_count.t_draw), sec(g_count.t_clear),
