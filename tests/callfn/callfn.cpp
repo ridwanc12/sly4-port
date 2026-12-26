@@ -24,6 +24,10 @@ int main(int argc, char** argv) {
     constexpr uint32_t kScratchSize = 16u << 20, kStackSize = 1u << 20, kReturn = 0xFFFFFFF0u;
     if (!mem.commit(kScratch, kScratchSize, Protection::ReadWrite) || !mem.commit(kStack, kStackSize, Protection::ReadWrite)) return 1;
 
+    // the thread's block (r13): the physics library keeps its timer stream there; an empty one records nothing
+    constexpr GuestAddr kThread = kStack + 0x18000, kTimers = kStack + 0x20000;
+    mem.write<uint32_t>(kThread - 0x6EA8, kTimers);
+
     std::FILE* in = std::fopen(argv[2], "rb");
     std::FILE* out = std::fopen(argv[3], "wb");
     if (!in || !out) return std::fprintf(stderr, "cannot open the files\n"), 1;
@@ -47,6 +51,7 @@ int main(int argc, char** argv) {
         for (int i = 0; i < 8; ++i) c.gpr[3 + i] = gpr[i], c.set_f(uint32_t(1 + i), fpr[i]);
         c.gpr[1] = kStack + kStackSize - 0x1000;
         c.gpr[2] = image.toc;
+        c.gpr[13] = kThread;
         c.lr = kReturn;
         c.cia = function;
         uint32_t steps = 0;
