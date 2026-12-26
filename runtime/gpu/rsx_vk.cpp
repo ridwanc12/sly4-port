@@ -23,6 +23,7 @@
 #include "gpu/rsx_texture.h"
 #include "gpu/spirv.h"
 #include "rsx/rsx.h"
+#include "memory/write_watch.h"
 
 namespace sly4::rsx {
 
@@ -55,6 +56,7 @@ struct Image {
     uint32_t width = 0, height = 0, layers = 1, levels = 1;
     VkImageLayout layout = VK_IMAGE_LAYOUT_UNDEFINED;
     uint64_t hash = 0;          // textures: hash of the guest bytes uploaded
+    uint64_t watched = 0;  // textures: WriteWatch stamp of the last check
     uint64_t hashed_flip = ~0ull;  // textures: the frame the bytes were last hashed in
     GuestAddr src = 0;
     uint32_t src_size = 0;      // textures: the guest bytes they come from
@@ -414,6 +416,7 @@ private:
     uint64_t flips_ = 0;
 
     // Counters.
+    WriteWatch write_watch_;
     uint64_t draws_ = 0, skipped_ = 0, texture_uploads_ = 0, pipelines_built_ = 0, flushes_ = 0, gpu_copies_ = 0, hashed_bytes_ = 0, vertex_bytes_ = 0;
     uint64_t image_ids_ = 0;
     uint64_t cpu_overwrites_ = 0;  // surfaces the CPU wrote over before they were read back
@@ -1507,12 +1510,19 @@ Image* Renderer::texture(GuestMemory& mem, const Texture& t, uint32_t dims) {
     flush(mem, ea, size);  // a surface drawn at another address or size, read as plain memory
     from_memory_ = true;
     auto& slot = textures_[key];
-    // Hashed once per frame: the CPU rarely rewrites a texture in the middle of one, and the
+    // Checked once per frame, and hashed when a page of it was written: the CPU rarely rewrites a texture in the middle of one, and the
     // RSX's own writes clear hashed_flip (invalidate).
     if (slot && slot->hashed_flip == flips_) return slot.get();
+    uint64_t stamp = slot ? slot->watched : 0;
+    if (!write_watch_.written_since(mem, ea, size, stamp) && slot) {
+        slot->watched = stamp;
+        slot->hashed_flip = flips_;
+        return slot.get();
+    }
     const uint64_t hash = hash_bytes(mem.host(ea), size);
     hashed_bytes_ += size;
     if (slot && slot->hash == hash) {
+        slot->watched = stamp;
         slot->hashed_flip = flips_;
         return slot.get();
     }
@@ -1537,6 +1547,7 @@ Image* Renderer::texture(GuestMemory& mem, const Texture& t, uint32_t dims) {
     vkCmdCopyBufferToImage(cmd(), ring_, slot->image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, data.levels, copies);
     transition(*slot, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
     slot->hash = hash;
+    slot->watched = stamp;
     slot->hashed_flip = flips_;
     slot->src = ea;
     slot->src_size = size;

@@ -16,6 +16,7 @@ add_library(sly4_runtime STATIC
     loader/prx_loader.cpp
     loader/spu_elf.cpp
     memory/guest_memory.cpp
+    memory/write_watch.cpp
 )
 target_include_directories(sly4_runtime PUBLIC ${CMAKE_CURRENT_SOURCE_DIR} ${VULKAN_HEADERS_DIR})
 target_compile_definitions(sly4_runtime PUBLIC VK_NO_PROTOTYPES)

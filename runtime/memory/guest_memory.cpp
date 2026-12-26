@@ -51,7 +51,8 @@ void mark_pages(uint8_t* base, uint64_t start, uint64_t length, uint8_t committe
 
 bool GuestMemory::reserve() {
     if (base_) return true;
-    void* p = VirtualAlloc(nullptr, kSize + kPageMapSize, MEM_RESERVE, PAGE_NOACCESS);
+    // Windows records the pages that are written (write_watch.h).
+    void* p = VirtualAlloc(nullptr, kSize + kPageMapSize, MEM_RESERVE | MEM_WRITE_WATCH, PAGE_NOACCESS);
     if (!p || !VirtualAlloc(page_map(static_cast<uint8_t*>(p)), kPageMapSize, MEM_COMMIT, PAGE_READWRITE)) {
         SLY4_ERROR("não foi possível reservar 4 GiB para a memória do PS3 (erro %lu)", GetLastError());
         return false;

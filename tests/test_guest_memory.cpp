@@ -2,6 +2,7 @@
 
 #include "core/endian.h"
 #include "memory/guest_memory.h"
+#include "memory/write_watch.h"
 
 using namespace sly4;
 
@@ -124,4 +125,29 @@ TEST(guest_memory_tracked_writes) {
     untrack_writes(0x50000, 0x1000);
     mem.write<uint32_t>(0x50000, 2);
     CHECK_EQ(mem.read<uint32_t>(0x50000), 2u);
+}
+
+// The write watch reports a page to every range that shares it, once for each write.
+TEST(write_watch_reports_written_pages) {
+    GuestMemory mem;
+    CHECK(mem.reserve());
+    CHECK(mem.commit(0x10000000, 0x400000, Protection::ReadWrite));
+    WriteWatch w;
+    uint64_t a = 0, b = 0, all = 0;
+    mem.write<uint32_t>(0x10000000, 1);
+    mem.write<uint32_t>(0x10001000, 1);
+    CHECK(w.written_since(mem, 0x10000000, 0x1800, a));
+    CHECK(w.written_since(mem, 0x10001800, 0x1000, b));  // page 1 again, though reset by the first call
+    CHECK(!w.written_since(mem, 0x10000000, 0x1800, a));
+    CHECK(!w.written_since(mem, 0x10001800, 0x1000, b));
+    mem.write<uint32_t>(0x10001004, 2);
+    CHECK(w.written_since(mem, 0x10001800, 0x1000, b));
+    CHECK(w.written_since(mem, 0x10000000, 0x1800, a));
+    CHECK(!w.written_since(mem, 0x10000000, 0x1000, a));
+    CHECK(w.written_since(mem, 0x10000000, 0x400000, all));
+    for (uint32_t p = 0; p < 0x400000; p += 0x1000) mem.write<uint32_t>(0x10000000 + p, 3);  // more pages than one call returns
+    uint64_t last = all;
+    CHECK(w.written_since(mem, 0x10000000, 0x400000, all));
+    CHECK(w.written_since(mem, 0x103FF000, 4, last));
+    CHECK(!w.written_since(mem, 0x10000000, 0x400000, all));
 }
