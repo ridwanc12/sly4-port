@@ -422,6 +422,12 @@ private:
     void wait(uint64_t number);
     void reclaim(uint64_t done);
     void submit_and_wait();
+    // Takes a surface out of use, with what the GPU drew into it.
+    void drop_surface(GuestAddr ea);
+    // No other surface starts in these bytes.
+    bool free_behind(GuestAddr ea, uint32_t bytes) const;
+    // The surface at ea, made larger with its contents.
+    Image* resize_surface(GuestMemory& mem, GuestAddr ea, uint32_t w, uint32_t h);
     void next_frame();
     void transition(Image& img, VkImageLayout layout);
     VkDeviceSize ring_alloc(VkDeviceSize size, VkDeviceSize align = 16);
@@ -834,6 +840,63 @@ VkFormat surface_color_format(uint32_t f) {
     }
 }
 
+void Renderer::drop_surface(GuestAddr ea) {
+    const auto it = surfaces_.find(ea);
+    if (it == surfaces_.end()) return;
+    Image* img = it->second.get();
+    if (img == color_ || img == depth_) end_rendering();
+    if (color_ == img) color_ = nullptr;
+    if (depth_ == img) depth_ = nullptr;
+    forget(*img);
+    retired_.push_back(std::move(it->second));
+    surfaces_.erase(it);
+}
+
+bool Renderer::free_behind(GuestAddr ea, uint32_t bytes) const {
+    const auto next = surfaces_.upper_bound(ea);
+    return next == surfaces_.end() || next->first - ea >= bytes;
+}
+
+Image* Renderer::resize_surface(GuestMemory& mem, GuestAddr ea, uint32_t w, uint32_t h) {
+    Image& old = *surfaces_.at(ea);
+    const bool depth = old.aspect & VK_IMAGE_ASPECT_DEPTH_BIT;
+    uint32_t o[4];
+    const bool synced = old.format == VK_FORMAT_R8G8B8A8_UNORM && surface_byte_order(old.guest_format, o) && old.pitch >= w * 4;
+    if (synced && old.pitch % 4 == 0) w = std::min(old.pitch / 4, 4096u);  // the whole lines, not a bit more each time
+    w = std::max(w, old.width);
+    h = std::max(h, old.height);
+    auto img = make_image(w, h, old.format,
+                          (depth ? VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT : VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT) |
+                              VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
+                          old.aspect);
+    if (!img) return nullptr;
+    img->addr = ea;
+    img->pitch = old.pitch;
+    img->guest_format = old.guest_format;
+    img->writes = old.writes + 1;
+    if (synced) {  // the new part is what memory holds
+        flush(mem, ea, surface_bytes(old));
+        img->cpu_dirty = true;
+    } else {
+        end_rendering();
+        transition(old, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+        transition(*img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+        VkImageCopy region{};
+        region.srcSubresource = region.dstSubresource = {old.aspect, 0, 0, 1};
+        region.extent = {old.width, old.height, 1};
+        vkCmdCopyImage(cmd(), old.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, img->image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1,
+                       &region);
+    }
+    const bool drawn_to = !synced && old.gpu_dirty;
+    drop_surface(ea);
+    Image* p = img.get();
+    surfaces_[ea] = std::move(img);
+    if (drawn_to) drawn(*p);
+    ++surface_epoch_;
+    ++texture_epoch_;
+    return p;
+}
+
 bool Renderer::bind_targets(GuestMemory& mem, const State& s) {
     apply_cpu_writes();
     const Surface sf = s.surface();
@@ -845,18 +908,16 @@ bool Renderer::bind_targets(GuestMemory& mem, const State& s) {
     // SET_SURFACE_COLOR_TARGET: 0 none, 1 A, 2 B, 0x13 A+B, ... (only the first is drawn to).
     const uint32_t t = sf.target & 0x1F;
     const int index = t == 0 ? -1 : t == 2 ? 1 : 0;
-    auto find = [&](GuestAddr ea, VkFormat f, VkImageUsageFlags usage, VkImageAspectFlags aspect) -> Image* {
-        auto it = surfaces_.find(ea);
-        if (it != surfaces_.end() && it->second->format == f && it->second->width == w && it->second->height == h)
-            return it->second.get();
-        if (it != surfaces_.end()) {
-            if (it->second.get() == color_ || it->second.get() == depth_) end_rendering();
-            if (color_ == it->second.get()) color_ = nullptr;
-            if (depth_ == it->second.get()) depth_ = nullptr;
-            forget(*it->second);
-            retired_.push_back(std::move(it->second));
-            surfaces_.erase(it);
+    // The size is that of the clipping region, which can be a part of the picture and change with
+    // every pass: a picture keeps its contents and only grows.
+    auto find = [&](GuestAddr ea, VkFormat f, uint32_t pitch, VkImageUsageFlags usage, VkImageAspectFlags aspect) -> Image* {
+        if (auto it = surfaces_.find(ea); it != surfaces_.end() && it->second->format == f) {
+            Image& img = *it->second;
+            if (img.width == w && img.height == h) return &img;
+            if (img.pitch == pitch && free_behind(ea, std::max(h, img.height) * pitch))
+                return w <= img.width && h <= img.height ? &img : resize_surface(mem, ea, w, h);
         }
+        drop_surface(ea);
         ++surface_epoch_;
         ++texture_epoch_;
         auto img = make_image(w, h, f, usage, aspect);
@@ -869,7 +930,7 @@ bool Renderer::bind_targets(GuestMemory& mem, const State& s) {
     if (index >= 0) {
         const GuestAddr ea = location_address(sf.color_location[index], sf.color_offset[index]);
         if (ea)
-            color = find(ea, surface_color_format(sf.color_format),
+            color = find(ea, surface_color_format(sf.color_format), sf.color_pitch[index],
                          VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
                              VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
                          VK_IMAGE_ASPECT_COLOR_BIT);
@@ -885,7 +946,7 @@ bool Renderer::bind_targets(GuestMemory& mem, const State& s) {
         const VkImageAspectFlags aspect =
             f == VK_FORMAT_D16_UNORM ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT;
         if (ea && ea != (color ? location_address(sf.color_location[index], sf.color_offset[index]) : 0))
-            depth = find(ea, f,
+            depth = find(ea, f, sf.depth_pitch,
                          VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
                              VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
                          aspect);
@@ -1196,9 +1257,25 @@ bool Renderer::scaled_copy(GuestMemory& mem, const ScaledCopy& c) {
     Image* s = surface_holding(c.src, c.src_pitch, sx, sy, sbase);
     if (!s || s->format != VK_FORMAT_R8G8B8A8_UNORM || sx + c.src_w > s->width || sy + c.src_h > s->height) return false;
     Image* d = surface_holding(c.dst, c.dst_pitch, dx, dy, dbase);
+    const bool local = c.dst >= kLocalBase && c.dst < kLocalBase + kLocalSize;
+    // The game copies small parts of a frame into a second one, each frame elsewhere: such a
+    // picture gets the height of its source at once, if nothing else is in that memory.
+    const auto height_for = [&](GuestAddr base, uint32_t least) {
+        const uint32_t bytes = s->height * s->pitch;
+        return local && c.dst_pitch == s->pitch && base + bytes <= kLocalBase + kLocalSize && free_behind(base, bytes)
+                   ? std::max(least, s->height)
+                   : least;
+    };
+    if (d && d != s && d->format == s->format) {
+        const uint32_t w = dx + c.dst_x + c.dst_w, h = dy + c.dst_y + c.dst_h;
+        if ((w > d->width || h > d->height) && w <= c.dst_pitch / 4 && h <= 4096) {
+            d = resize_surface(mem, dbase, w, height_for(dbase, h));
+            if (!d) return false;
+        }
+    }
     if (!d) {
         if (c.dst_pitch % 4 || c.dst_pitch / 4 > 4096 || c.dst_y + c.dst_h > 4096 || surfaces_.count(c.dst)) return false;
-        auto img = make_image(c.dst_pitch / 4, c.dst_y + c.dst_h, s->format,
+        auto img = make_image(c.dst_pitch / 4, height_for(c.dst, c.dst_y + c.dst_h), s->format,
                               VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
                                   VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
                               VK_IMAGE_ASPECT_COLOR_BIT);
@@ -1235,7 +1312,7 @@ bool Renderer::scaled_copy(GuestMemory& mem, const ScaledCopy& c) {
     // Into main memory: the game copies there for the PPU or the SPUs to read (the menu's
     // frame, post-processed on the SPUs and copied back), so the bytes go there now, before
     // the RSX goes on to the label that tells the game the copy is done.
-    if (dbase < kLocalBase || dbase >= kLocalBase + kLocalSize)
+    if (!local)
         flush(mem, dbase + (dy + c.dst_y) * d->pitch, c.dst_h * d->pitch);
     return true;
 }
@@ -1458,6 +1535,9 @@ Image* Renderer::texture(GuestMemory& mem, const Texture& t, uint32_t dims) {
     if (auto it = surfaces_.find(ea); as_surface && it != surfaces_.end() && !(it->second->aspect & VK_IMAGE_ASPECT_DEPTH_BIT) &&
                                       it->second->format == VK_FORMAT_R8G8B8A8_UNORM && it->second->pitch == t.pitch) {
         Image* img = it->second.get();
+        if (img != color_ && img->gpu_dirty && (t.width > img->width || t.height > img->height) && t.width * 4u <= t.pitch &&
+            free_behind(ea, t.height * t.pitch))
+            if (Image* larger = resize_surface(mem, ea, t.width, t.height)) img = larger;
         if (img != color_ && t.width <= img->width && t.height <= img->height) {
             if (img->cpu_dirty) upload_surface(mem, ea, *img);
             if (t.width == img->width && t.height == img->height) {
