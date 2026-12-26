@@ -83,6 +83,12 @@ void watch(GuestMemory& m, uint32_t at, uint32_t bytes) {
 void watch_player(GuestMemory& m) {
     watch(m, g_player, 0x1000);
     for (const uint32_t field : {0xF4u, 0x17Cu, 0x180u, 0x184u, 0x188u}) watch(m, rd(m, g_player + field), 0x300);
+    // the states, their times and data, and the definition of the movement
+    const uint32_t layers = m.read<uint16_t>(g_player + 4), stride = m.read<uint16_t>(g_player + 6);
+    if (layers < 8 && stride < 0x400)
+        for (const auto& [field, size] : {std::pair{8u, layers}, {0xCu, layers * 4}, {0x10u, layers * 4}, {0x14u, layers * stride}})
+            watch(m, rd(m, g_player + field), size);
+    watch(m, rd(m, g_player + 0xD8), 0x620);
     const uint32_t vector = rd(m, g_player + kComponents), list = rd(m, vector);
     const uint32_t n = vector ? m.read<uint16_t>(vector + 8) : 0;
     watch(m, vector, 16);
