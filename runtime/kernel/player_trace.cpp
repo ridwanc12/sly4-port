@@ -176,17 +176,9 @@ void watch_contacts(GuestMemory& m, uint32_t array) {
     }
 }
 
-// SLY4_SNAPSHOT=FILE,FUNCTION,COUNT: the whole memory after the COUNTth call of one of the recorded functions, for callfn.
-// "S4SN", u32 r1, r2, r13, r3; then for each page: u32 address, u32 kind (0: zeros, 1: 4096 bytes follow).
-void snapshot(PPUContext& c, GuestMemory& m, uint32_t function, uint32_t self) {
-    static const char* wanted = std::getenv("SLY4_SNAPSHOT");
-    if (!wanted) return;
-    static const std::string spec = wanted;
-    static const size_t comma = spec.find(',');
-    static uint32_t at = 0, count = 0;
-    static const int read = std::sscanf(spec.c_str() + comma + 1, "%x,%u", &at, &count);
-    if (read != 2 || function != at || !count || --count) return;
-    FILE* f = std::fopen(spec.substr(0, comma).c_str(), "wb");
+// The whole memory, for callfn. "S4SN", u32 r1, r2, r13, r3; then for each page: u32 address, u32 kind (0: zeros, 1: 4096 bytes follow).
+void save_memory(PPUContext& c, GuestMemory& m, const std::string& path, uint32_t self) {
+    FILE* f = std::fopen(path.c_str(), "wb");
     if (!f) return;
     std::setvbuf(f, nullptr, _IOFBF, 1 << 22);
     const uint32_t head[] = {0x4E533453, uint32_t(c.gpr[1]), uint32_t(c.gpr[2]), uint32_t(c.gpr[13]), self};
@@ -203,6 +195,18 @@ void snapshot(PPUContext& c, GuestMemory& m, uint32_t function, uint32_t self) {
     }
     std::fclose(f);
     SLY4_INFO("snapshot: %zu pages in frame %u", pages, g_frame);
+}
+
+// SLY4_SNAPSHOT=FILE,FUNCTION,COUNT: the memory after the COUNTth call of one of the recorded functions.
+void snapshot(PPUContext& c, GuestMemory& m, uint32_t function, uint32_t self) {
+    static const char* wanted = std::getenv("SLY4_SNAPSHOT");
+    if (!wanted) return;
+    static const std::string spec = wanted;
+    static const size_t comma = spec.find(',');
+    static uint32_t at = 0, count = 0;
+    static const int read = std::sscanf(spec.c_str() + comma + 1, "%x,%u", &at, &count);
+    if (read != 2 || function != at || !count || --count) return;
+    save_memory(c, m, spec.substr(0, comma), self);
 }
 
 template <size_t N>
@@ -239,6 +243,42 @@ void hook_all(GuestMemory& m) {
         else SLY4_ERROR("player: 0x%x is not in the function table", function);
     }
     SLY4_INFO("player: %zu functions", n);
+}
+
+// SLY4_IMPACTS=PREFIX,FUNCTION,EVENT,FIRST,EVERY,COUNT: lists each call of FUNCTION (an impact in the physics step, the event is the
+// argument number EVENT) in PREFIX.txt; for the player's body also saves the memory before every EVERYth call from FIRST on, COUNT times.
+struct Impacts {
+    std::string prefix;
+    uint32_t function = 0, event = 0, first = 0, every = 1, count = 0, mine = 0, saved = 0;
+    FILE* list = nullptr;
+    rt::GenFn original = nullptr;
+} g_impacts;
+
+void impact(PPUContext& c, GuestMemory& m) {
+    Impacts& i = g_impacts;
+    const uint32_t event = uint32_t(c.gpr[i.event]);
+    const uint32_t a = rd(m, event + 0xC), b = rd(m, event + 0x10);
+    const uint32_t layer_a = rd(m, a + 0x2C) & 31, layer_b = rd(m, b + 0x2C) & 31;
+    const bool player = layer_a == 8 || layer_b == 8;
+    std::fprintf(i.list, "%u %s %08x:%u.%u %08x:%u.%u time %g speed %g kind %u normal %g %g %g %g\n", g_frame, player ? "P" : "-", a, layer_a,
+                 a ? m.read<uint8_t>(a + 0xE8) : 0, b, layer_b, b ? m.read<uint8_t>(b + 0xE8) : 0, m.read<float>(event), m.read<float>(event + 4),
+                 m.read<uint8_t>(event + 8), m.read<float>(event + 0x30), m.read<float>(event + 0x34), m.read<float>(event + 0x38), m.read<float>(event + 0x3C));
+    if (player && ++i.mine >= i.first && (i.mine - i.first) % i.every == 0 && i.saved < i.count)
+        save_memory(c, m, i.prefix + std::to_string(++i.saved) + ".snap", uint32_t(c.gpr[3]));
+    std::fflush(i.list);
+    i.original(c, m);
+}
+
+void hook_impacts() {
+    const char* wanted = std::getenv("SLY4_IMPACTS");
+    if (!wanted) return;
+    Impacts& i = g_impacts;
+    const std::string spec = wanted;
+    const size_t comma = spec.find(',');
+    i.prefix = spec.substr(0, comma);
+    if (comma == std::string::npos || std::sscanf(spec.c_str() + comma + 1, "%x,%u,%u,%u,%u", &i.function, &i.event, &i.first, &i.every, &i.count) != 5) return;
+    i.list = std::fopen((i.prefix + ".txt").c_str(), "w");
+    if (i.list) i.original = rt::replace_function(i.function, impact);
 }
 
 uint32_t next_random(uint32_t below) {
@@ -308,7 +348,7 @@ void player_trace_tick(PPUContext&, GuestMemory& m) {
     const uint32_t game = rd(m, kGame);
     g_player = game ? rd(m, game + kPlayer) : 0;
     if (!g_player) return;
-    if (!std::exchange(g_on, true) && !g_original[0]) hook_all(m), g_thread = std::this_thread::get_id();
+    if (!std::exchange(g_on, true) && !g_original[0]) hook_all(m), hook_impacts(), g_thread = std::this_thread::get_id();
     put(uint32_t('F')), put(g_frame);
     const uint16_t pad[6]{g_pad.digital1, g_pad.digital2, g_pad.right_x, g_pad.right_y, g_pad.left_x, g_pad.left_y};
     std::fwrite(pad, 2, 6, g_file);
