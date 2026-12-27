@@ -27,7 +27,18 @@ uint8_t* g_base = nullptr;
 std::map<uint32_t, std::vector<uint8_t>> g_changed;
 const PPUContext* g_context = nullptr;
 LONG stopped_by(uint64_t at) {
-    if (g_context) std::printf("no memory at %08llx: instruction %08x, called from %08x\n", static_cast<unsigned long long>(at), g_context->cia, uint32_t(g_context->lr)), std::fflush(stdout);
+    if (g_context) std::printf("no memory at %08llx: instruction %08x, called from %08x, callers", static_cast<unsigned long long>(at), g_context->cia, uint32_t(g_context->lr));
+    // each frame starts with the address of the one before it, which keeps its return address at +16
+    if (g_context)
+        for (uint32_t frame = uint32_t(g_context->gpr[1]), n = 0; frame && n < 24; ++n) {
+            const auto word = [](uint32_t a) { return _byteswap_ulong(*reinterpret_cast<const uint32_t*>(g_base + a)); };
+            MEMORY_BASIC_INFORMATION info;
+            if (!VirtualQuery(g_base + frame, &info, sizeof info) || info.State != MEM_COMMIT) break;
+            const uint32_t before = word(frame + 4);
+            if (before <= frame) break;
+            std::printf(" %08x", word(before + 20)), frame = before;
+        }
+    std::puts(""), std::fflush(stdout);
     return EXCEPTION_CONTINUE_SEARCH;
 }
 LONG CALLBACK on_write(EXCEPTION_POINTERS* e) {
@@ -74,6 +85,40 @@ bool load_snapshot(const char* path, GuestMemory& mem, uint32_t (&head)[5]) {
     return true;
 }
 
+// SLY4_CALL_WATCH=CALL,ADDRESS:REGISTER:OFFSET:SIZE,... prints this memory each time the call comes to the address
+// (register 32: the offset is the address; 33: also that, and it prints the instruction after each change of the first word)
+struct Watch {
+    uint32_t at, reg, offset, size;
+};
+uint32_t g_watched = ~0u;
+std::vector<Watch> read_watches() {
+    std::vector<Watch> all;
+    const char* text = std::getenv("SLY4_CALL_WATCH");
+    if (!text) return all;
+    char* next = nullptr;
+    g_watched = uint32_t(std::strtoul(text, &next, 10));
+    for (Watch w; *next == ',' && std::sscanf(next, ",%x:%u:%x:%x", &w.at, &w.reg, &w.offset, &w.size) == 4;) {
+        all.push_back(w), ++next;
+        while (*next && *next != ',') ++next;
+    }
+    return all;
+}
+void show(const Watch& w, const PPUContext& c, GuestMemory& mem) {
+    const uint32_t at = (w.reg < 32 ? uint32_t(c.gpr[w.reg]) : 0) + w.offset;
+    std::printf("watch %08x from %08x r%u %08x\n", w.at, uint32_t(c.lr), w.reg, at - w.offset);
+    for (uint32_t i = 0; i < w.size; i += 16) {
+        std::printf("  +%03x", w.offset + i);
+        for (uint32_t k = 0; k < 16; k += 4)
+            if (mem.is_committed(at + i + k, 4)) {
+                const uint32_t v = mem.read<uint32_t>(at + i + k);
+                float f;
+                std::memcpy(&f, &v, 4);
+                std::printf(" %08x %-14.7g", v, double(f));
+            }
+        std::puts("");
+    }
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -114,9 +159,12 @@ int main(int argc, char** argv) {
     // a call that comes to this function ends there, with -2 as its result
     const char* stop = std::getenv("SLY4_CALL_STOP");
     const uint32_t stop_at = stop ? uint32_t(std::strtoul(stop, nullptr, 16)) : kReturn;
+    std::vector<Watch> watches = read_watches();
     const uint32_t together = (head[3] & 0x7FFFFFFF) + 1;
+    bool broken = false;   // a call that did not reach its end leaves half-finished memory, so the rest of its group does not run: result -3
     for (uint32_t call = 0; call < calls; ++call) {
         if (state[0] && call % together == 0) put_back();
+        if (call % together == 0) broken = false;
         for (const Region& r : regions)
             if (r.size && !(r.size & kOnlyRead) && std::fread(mem.host(r.at), 1, r.size, in) != r.size) return std::fprintf(stderr, "input ends in call %u\n", call), 1;
         if (registers && (std::fread(gpr, 8, 8, in) != 8 || std::fread(fpr, 8, 8, in) != 8)) return 1;
@@ -131,7 +179,19 @@ int main(int argc, char** argv) {
         c.cia = function;
         uint32_t steps = 0;
         bool good = true;
-        while (c.cia != kReturn && c.cia != stop_at && steps < 50'000'000) {
+        while (!broken && c.cia != kReturn && c.cia != stop_at && steps < 50'000'000) {
+            if (call == g_watched)
+                for (Watch& w : watches) {
+                    if (w.reg == 33) {
+                        const uint32_t now = mem.is_committed(w.offset, 4) ? mem.read<uint32_t>(w.offset) : 0;
+                        if (now == w.size) continue;
+                        float f;
+                        std::memcpy(&f, &now, 4);
+                        std::printf("changed %08x before %08x, lr %08x: %08x %.9g\n", w.offset, c.cia, uint32_t(c.lr), now, double(f)), w.size = now;
+                    } else if (w.at == c.cia) {
+                        show(w, c, mem);
+                    }
+                }
             if (!hits.empty() && c.cia / 4 < hits.size()) hits[c.cia / 4] = 1;
             if (state[0] && mem.is_committed(c.cia, 4) && mem.read<uint32_t>(c.cia) == 0) {   // the place of a system function: only one thread runs, so a lock is always free
                 ++system[c.cia], c.gpr[3] = 0, c.cia = uint32_t(c.lr);
@@ -141,9 +201,10 @@ int main(int argc, char** argv) {
             ++steps;
         }
         const bool stopped = c.cia == stop_at && stop_at != kReturn;
-        good &= c.cia == kReturn || stopped;
+        good &= c.cia == kReturn || stopped || broken;
         if (!good && !failed++) std::fprintf(stderr, "call %u stopped at %08x from %08x, r1 %08x\n", call, c.cia, uint32_t(c.lr), uint32_t(c.gpr[1]));
-        const uint64_t r3 = stopped ? ~1ull : good ? c.gpr[3] : ~0ull;
+        const uint64_t r3 = broken ? ~2ull : stopped ? ~1ull : good ? c.gpr[3] : ~0ull;
+        broken |= stopped || !good;
         const double f1 = c.f(1);
         std::fwrite(&r3, 8, 1, out), std::fwrite(&f1, 8, 1, out), std::fwrite(&steps, 4, 1, out);
         for (const Region& r : regions) {
