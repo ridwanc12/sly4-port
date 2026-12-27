@@ -4,6 +4,7 @@
 // bytes of all regions as the guest sees them, and u64 r3..r10, f64 f1..f8 if bit 31 of `watched` is set.
 // SLY4_CALL_SNAPSHOT=FILE: start each call with the memory of a running game (player_trace.cpp writes it) and its r1, r2
 // and r13. Then the value of `watched` + 1 (bits 0 to 30) says how many calls go on with the memory of the call before.
+// sly4_callfn_gen is the same with the compiled code of the game in place of the interpreter (no coverage, watches or stop).
 // OUT: per call u64 r3 (all ones: it left the known code), f64 f1, u32 instructions, then the bytes of all regions.
 #include <cstdio>
 #include <cstdlib>
@@ -14,6 +15,10 @@
 
 #include "cpu/ppu_interpreter.h"
 #include "loader/elf_loader.h"
+#ifdef CALLFN_COMPILED
+#include "cpu/ppu_rt.h"
+#include "functions.h"
+#endif
 
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -179,6 +184,10 @@ int main(int argc, char** argv) {
         c.cia = function;
         uint32_t steps = 0;
         bool good = true;
+#ifdef CALLFN_COMPILED
+        static const bool known = (gen::register_functions(), true);
+        if (known && !broken) rt::call_indirect(c, mem, function), c.cia = kReturn;
+#endif
         while (!broken && c.cia != kReturn && c.cia != stop_at && steps < 50'000'000) {
             if (call == g_watched)
                 for (Watch& w : watches) {

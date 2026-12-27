@@ -31,3 +31,12 @@ add_executable(sly4_callfn callfn/callfn.cpp)
 target_link_libraries(sly4_callfn PRIVATE sly4_runtime sly4_ppu sly4_cpu)
 target_link_options(sly4_callfn PRIVATE -static -static-libgcc -static-libstdc++ -mconsole)
 set_target_properties(sly4_callfn PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})
+
+# The same with the compiled code of the game.
+if(TARGET sly4_gen)
+    add_executable(sly4_callfn_gen callfn/callfn.cpp)
+    target_compile_definitions(sly4_callfn_gen PRIVATE CALLFN_COMPILED)
+    target_link_libraries(sly4_callfn_gen PRIVATE sly4_gen sly4_runtime sly4_ppu sly4_cpu)
+    target_link_options(sly4_callfn_gen PRIVATE -static -static-libgcc -static-libstdc++ -mconsole)
+    set_target_properties(sly4_callfn_gen PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})
+endif()
