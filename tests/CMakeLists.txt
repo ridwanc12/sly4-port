@@ -4,6 +4,7 @@ add_executable(sly4_tests
     test_loader.cpp
     test_ppu_decoder.cpp
     test_analysis.cpp
+    test_emitter.cpp
     test_interpreter.cpp
     test_kernel.cpp
     test_spu.cpp

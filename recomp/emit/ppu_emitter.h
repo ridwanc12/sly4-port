@@ -2,7 +2,7 @@
 //
 // Every guest function becomes void f_XXXXXXXX(PPUContext&, GuestMemory&); every basic
 // block a label. Ordinary instructions call the shared semantics with a constant word
-// (sem::op<Op::X>(c, m, Insn{Op::X, 0x...})); control flow is mapped onto C++:
+// (sem::op<Op::X>(c, m, Insn{Op::X, 0x...})) on registers in locals; control flow is mapped onto C++:
 // intra-function branches -> goto, bl -> direct call, blr -> return, tail calls ->
 // call + return, jump tables -> switch on CTR, indirect calls -> rt::call_indirect.
 #pragma once

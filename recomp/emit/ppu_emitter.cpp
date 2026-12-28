@@ -3,16 +3,17 @@
 #include <algorithm>
 #include <cstdio>
 #include <fstream>
-#include <set>
-#include <sstream>
+#include <map>
 #include <unordered_set>
 
 #include "ppu/ppu_decoder.h"
+#include "emit/register_flow.h"
 
 namespace sly4::recomp {
 
 using ppu::Insn;
 using ppu::Op;
+using ppu::RegSet;
 
 namespace {
 
@@ -34,108 +35,188 @@ std::string label(uint32_t a) {
 
 // Guest memory never overlaps the context, so a guest store does not make the compiler read
 // the registers again.
-constexpr const char* kParameters = "(PPUContext& __restrict c, GuestMemory& __restrict m)";
+constexpr const char* kParameters = "(PPUContext& __restrict x, GuestMemory& __restrict m)";
 
 bool can_fail(Op op) { return op == Op::mfspr || op == Op::mtspr || op == Op::mftb || op == Op::mfocrf; }
 bool always(uint32_t bo) { return (bo & 0x14) == 0x14; }
 
+RegSet misc(uint32_t m) { return {0, 0, 0, m}; }
+
+std::string transfer(const RegSet& s, char kind) {
+    static constexpr const char* kMisc[] = {"LR", "CTR", "CA", "SO", "FPSCR", "VSCR", "VRSAVE"};
+    std::string t;
+    auto file = [&](uint32_t mask, char f) {
+        for (int i = 0; i < 32; ++i)
+            if (mask >> i & 1) t += std::string{kind, f} + "(" + std::to_string(i) + ") ";
+    };
+    file(s.gpr, 'G');
+    file(s.fpr, 'F');
+    file(s.vr, 'V');
+    for (int i = 0; i < 7; ++i)
+        if (s.misc >> i & 1) t += std::string{kind} + "_" + kMisc[i] + " ";
+    if (s.cr) t += std::string{kind} + (kind == 'L' ? "_CR " : "_CR(" + hex32(s.cr) + ") ");
+    return t;
+}
+
+// The function works on `c`, a context of its own that the compiler takes apart into host
+// registers. `x` is the thread's: it holds the registers whenever other code can look, which
+// is at calls and at the end (emit/register_flow.h).
 class FunctionWriter {
 public:
-    FunctionWriter(std::ostream& o, const GuestMemory& mem, const std::unordered_set<uint32_t>& emitted)
-        : o_(o), mem_(mem), emitted_(emitted) {}
+    FunctionWriter(const GuestMemory& mem, const std::unordered_set<uint32_t>& emitted) : mem_(mem), emitted_(emitted) {}
 
-    void write(const Function& f, EmitStats& st) {
-        std::set<uint32_t> starts;
-        for (const Block& b : f.blocks) starts.insert(b.start);
-        o_ << "void " << fname(f.entry) << kParameters << " {\n"
-           << "    [[maybe_unused]] const uint32_t ret = uint32_t(c.lr) & ~3u;\n";
-        // Blocks are emitted in address order; the entry may not be the lowest block.
-        std::vector<const Block*> order;
-        for (const Block& b : f.blocks) order.push_back(&b);
-        std::sort(order.begin(), order.end(), [](const Block* x, const Block* y) { return x->start < y->start; });
-        if (!order.empty() && order.front()->start != f.entry) o_ << "    goto " << label(f.entry) << ";\n";
-        for (size_t i = 0; i < order.size(); ++i) {
-            const Block& b = *order[i];
-            const uint32_t next_emitted = i + 1 < order.size() ? order[i + 1]->start : 0;
-            write_block(b, next_emitted, st);
-            ++st.blocks;
+    void add_to(RegisterFlow& flow, const Function& f) {
+        EmitStats none;
+        read(f, none);
+        flow.add(f.entry, blocks_);
+    }
+
+    void write(std::ostream& o, const Function& f, const RegisterFlow& flow, EmitStats& st) {
+        read(f, st);
+        flow.place(f.entry, blocks_);
+        o << "void " << fname(f.entry) << kParameters << " {\n"
+          << "    [[maybe_unused]] const uint32_t ret = uint32_t(x.lr) & ~3u;\n"
+          << "    PPUContext c;\n";
+        for (const BlockSteps& b : blocks_)
+            if (b.start == f.entry && b.live_in != RegSet{}) o << "    " << transfer(b.live_in, 'L') << "\n";
+        if (!blocks_.empty() && blocks_.front().start != f.entry) o << "    goto " << label(f.entry) << ";\n";
+        for (const BlockSteps& b : blocks_) {
+            o << label(b.start) << ":\n    SLY4_BLOCK();\n";
+            for (const Step& s : b.steps) o << "    " << text(s) << "\n";
         }
-        o_ << "}\n\n";
+        o << "}\n\n";
     }
 
 private:
-    std::ostream& o_;
     const GuestMemory& mem_;
     const std::unordered_set<uint32_t>& emitted_;
+    std::vector<BlockSteps> blocks_;
 
-    void line(const std::string& s) { o_ << "    " << s << "\n"; }
-
-    std::string call(uint32_t target) const {
-        if (emitted_.count(target)) return fname(target) + "(c, m);";
-        return "rt::call_indirect(c, m, " + hex32(target) + ");";
-    }
-    std::string sem_call(const Insn& in) const {
-        const char* e = ppu::enum_name(in.op);
-        return std::string("sem::op<Op::") + e + ">(c, m, Insn{Op::" + e + ", " + hex32(in.w) + "})";
-    }
-    void goto_if_needed(uint32_t target, uint32_t next_emitted) {
-        if (target != next_emitted) line("goto " + label(target) + ";");
-    }
-
-    // Instructions that are not block terminators (including calls and sc).
-    void write_insn(uint32_t a, const Insn& in) {
-        const std::string next = hex32(a + 4);
-        switch (in.op) {
-            case Op::b:  // only bl reaches here
-                line("c.lr = " + next + "; " + call(in.branch_target(a)));
-                return;
-            case Op::bc: {  // bcl
-                const uint32_t t = in.branch_target(a);
-                if (t == a + 4) {  // bcl 20,31,$+4: reads the PC
-                    line("c.lr = " + next + ";");
-                } else {
-                    line("{ const bool k = sem::branch_taken(c, " + std::to_string(in.rd()) + ", " +
-                         std::to_string(in.ra()) + ", true); c.lr = " + next + "; if (k) " + call(t) + " }");
-                }
-                return;
-            }
-            case Op::bclr:  // bclrl
-                line("{ const uint32_t t = uint32_t(c.lr) & ~3u; const bool k = sem::branch_taken(c, " +
-                     std::to_string(in.rd()) + ", " + std::to_string(in.ra()) + ", true); c.lr = " + next +
-                     "; if (k) rt::call_indirect(c, m, t); }");
-                return;
-            case Op::bcctr:  // bcctrl
-                line("{ const uint32_t t = uint32_t(c.ctr) & ~3u; const bool k = sem::branch_taken(c, " +
-                     std::to_string(in.rd()) + ", " + std::to_string(in.ra()) + ", false); c.lr = " + next +
-                     "; if (k) rt::call_indirect(c, m, t); }");
-                return;
-            case Op::sc:
-                line("c.cia = " + next + "; rt::syscall(c, m);");
-                return;
-            case Op::tw: case Op::td: case Op::twi: case Op::tdi: {
-                const bool word = in.op == Op::tw || in.op == Op::twi;
-                const std::string ty = word ? "int32_t" : "int64_t";
-                const std::string lhs = ty + "(c.gpr[" + std::to_string(in.ra()) + "])";
-                const std::string rhs = (in.op == Op::tw || in.op == Op::td)
-                                            ? ty + "(c.gpr[" + std::to_string(in.rb()) + "])"
-                                            : std::to_string(in.simm());
-                line("if (sem::trap_taken(" + std::to_string(in.rd()) + ", " + lhs + ", " + rhs + ")) { c.cia = " +
-                     hex32(a) + "; rt::trap(c, m); return; }");
-                return;
-            }
-            default:
-                if (can_fail(in.op))
-                    line("if (" + sem_call(in) + " != PpuStep::Ok) { c.cia = " + hex32(a) +
-                         "; rt::invalid(c, m); return; }");
-                else
-                    line(sem_call(in) + ";");
-                return;
+    void read(const Function& f, EmitStats& st) {
+        // Blocks are emitted in address order; the entry may not be the lowest block.
+        std::vector<const Block*> order;
+        for (const Block& b : f.blocks) order.push_back(&b);
+        std::sort(order.begin(), order.end(), [](const Block* a, const Block* b) { return a->start < b->start; });
+        blocks_.clear();
+        for (size_t i = 0; i < order.size(); ++i) {
+            read_block(*order[i], i + 1 < order.size() ? order[i + 1]->start : 0, st);
+            ++st.blocks;
         }
     }
 
-    void write_block(const Block& b, uint32_t next_emitted, EmitStats& st) {
-        o_ << label(b.start) << ":\n";
-        line("SLY4_BLOCK();");
+    // In the text of a step, % is where the registers go to the context, and # where those
+    // follow that only an unusual end of the function needs.
+    static std::string text(const Step& s) {
+        std::string t = s.text;
+        auto put = [&](char mark, const std::string& what) {
+            if (const size_t at = t.find(mark); at != std::string::npos) t.replace(at, 1, what);
+        };
+        put('%', transfer(s.store, 'S') + transfer(s.dead, 'D'));
+        put('#', transfer(s.dead, 'S'));
+        if (s.kind == Step::Barrier) t += " " + transfer(s.load, 'L');
+        return t;
+    }
+
+    // Blocks are written in the order of their addresses, so each loop has a jump back.
+    static std::string go(uint32_t target, const Block& from) {
+        return target > from.start ? "goto " + label(target) + ";" : "{ SLY4_LOOP goto " + label(target) + "; }";
+    }
+    std::string call(uint32_t target) const {
+        if (emitted_.count(target)) return fname(target) + "(x, m);";
+        return "rt::call_indirect(x, m, " + hex32(target) + ");";
+    }
+    static std::string sem_call(const Insn& in, const char* context) {
+        const char* e = ppu::enum_name(in.op);
+        return std::string("sem::op<Op::") + e + ">(" + context + ", m, Insn{Op::" + e + ", " + hex32(in.w) + "})";
+    }
+    static std::string taken(const Insn& in, bool allow_ctr) {
+        return "sem::branch_taken(c, " + std::to_string(in.rd()) + ", " + std::to_string(in.ra()) + ", " +
+               (allow_ctr ? "true" : "false") + ")";
+    }
+    // The function that runs at a step, if it is one of the program.
+    Step to(uint32_t target, Step s) const {
+        s.other = emitted_.count(target) ? Step::Function : Step::Unknown;
+        s.target = target;
+        return s;
+    }
+    static Step branch(const Insn& in, bool allow_ctr, Step::Kind kind, Step::Other other, uint32_t also_reads = 0) {
+        Step s{.kind = kind, .other = other, .reads = misc(also_reads)};
+        if (!(in.rd() & 16)) s.reads.cr |= RegSet::cr_bit(in.ra());
+        if (allow_ctr && !(in.rd() & 4)) s.reads |= misc(RegSet::CTR), s.writes |= misc(RegSet::CTR);
+        return s;
+    }
+
+    // Instructions that are not block terminators (including calls and sc).
+    Step read_insn(uint32_t a, const Insn& in) {
+        const std::string next = hex32(a + 4);
+        switch (in.op) {
+            case Op::b: {  // only bl reaches here
+                Step s = to(in.branch_target(a), {.kind = Step::Barrier, .keep = misc(RegSet::LR)});
+                s.text = "%x.lr = " + next + "; " + call(in.branch_target(a));
+                return s;
+            }
+            case Op::bc: {  // bcl
+                const uint32_t t = in.branch_target(a);
+                if (t == a + 4) {  // bcl 20,31,$+4: reads the PC
+                    Step s{.writes = misc(RegSet::LR)};
+                    s.text = "c.lr = " + next + ";";
+                    return s;
+                }
+                Step s = to(t, branch(in, true, Step::Barrier, Step::Nothing));
+                s.keep = misc(RegSet::LR);
+                s.text = "{ const bool k = " + taken(in, true) + "; %x.lr = " + next + "; if (k) " + call(t) + " }";
+                return s;
+            }
+            case Op::bclr: case Op::bcctr: {  // bclrl, bcctrl
+                const bool lr = in.op == Op::bclr;
+                Step s = branch(in, lr, Step::Barrier, Step::Unknown, lr ? RegSet::LR : RegSet::CTR);
+                s.keep = misc(RegSet::LR);
+                s.text = std::string("{ const uint32_t t = uint32_t(c.") + (lr ? "lr" : "ctr") + ") & ~3u; const bool k = " +
+                         taken(in, lr) + "; %x.lr = " + next + "; if (k) rt::call_indirect(x, m, t); }";
+                return s;
+            }
+            case Op::sc: {
+                Step s{.kind = Step::Barrier, .other = Step::System};
+                s.text = "%x.cia = " + next + "; rt::syscall(x, m);";
+                return s;
+            }
+            case Op::tw: case Op::td: case Op::twi: case Op::tdi: {
+                const bool word = in.op == Op::tw || in.op == Op::twi, reg = in.op == Op::tw || in.op == Op::td;
+                const std::string ty = word ? "int32_t" : "int64_t";
+                const std::string lhs = ty + "(c.gpr[" + std::to_string(in.ra()) + "])";
+                const std::string rhs = reg ? ty + "(c.gpr[" + std::to_string(in.rb()) + "])" : std::to_string(in.simm());
+                Step s{.kind = Step::MayLeave, .other = Step::Report};
+                s.reads.gpr = 1u << in.ra() | (reg ? 1u << in.rb() : 0);
+                s.text = "if (sem::trap_taken(" + std::to_string(in.rd()) + ", " + lhs + ", " + rhs + ")) { %x.cia = " +
+                         hex32(a) + "; rt::trap(x, m); return; }";
+                return s;
+            }
+            default: {
+                const ppu::Usage u = ppu::usage(in);
+                Step s{.kind = u.opaque ? Step::Barrier : Step::Plain, .reads = u.reads, .writes = u.writes};
+                const std::string run = sem_call(in, u.opaque ? "x" : "c");
+                s.text = u.opaque ? "%" : "";
+                if (can_fail(in.op))
+                    s.text += "if (" + run + " != PpuStep::Ok) { x.cia = " + hex32(a) + "; rt::invalid(x, m); return; }";
+                else
+                    s.text += run + ";";
+                return s;
+            }
+        }
+    }
+
+    void read_block(const Block& b, uint32_t next_emitted, EmitStats& st) {
+        BlockSteps& out = blocks_.emplace_back();
+        out.start = b.start;
+        auto jump = [&](uint32_t target) {
+            out.succ.push_back(target);
+            if (target != next_emitted) out.steps.push_back({.text = go(target, b)});
+        };
+        auto leave = [&](const std::string& text, Step s = {.other = Step::Report}) {
+            s.kind = Step::Leaves;
+            s.text = "%" + text + " return;";
+            out.steps.push_back(s);
+        };
         const bool consumes_last = b.term == Term::Branch || b.term == Term::CondBranch || b.term == Term::Return ||
                                    b.term == Term::CondReturn || b.term == Term::TailCall ||
                                    b.term == Term::IndirectTail || b.term == Term::JumpTable || b.term == Term::Trap;
@@ -143,73 +224,83 @@ private:
             const Insn in = ppu::decode(mem_.read<uint32_t>(a));
             ++st.instructions;
             if (a + 4 == b.end && consumes_last) {
-                write_terminator(a, in, b, next_emitted);
+                read_terminator(a, in, b, out, jump, leave);
                 return;
             }
-            write_insn(a, in);
+            out.steps.push_back(read_insn(a, in));
         }
         switch (b.term) {
             case Term::FallThrough:
-                if (!b.succ.empty()) goto_if_needed(b.succ[0], next_emitted);
+                if (!b.succ.empty()) jump(b.succ[0]);
                 break;
             case Term::FallsIntoNext:
-                line(call(b.end) + " return;");
+                leave(call(b.end), to(b.end, {}));
                 break;
-            case Term::NoReturnCall:
-                line("c.cia = " + hex32(b.end) + "; rt::invalid(c, m); return;  // callee should not return");
-                break;
+            case Term::NoReturnCall:  // the callee should not return
             case Term::Invalid:
-                line("c.cia = " + hex32(b.end) + "; rt::invalid(c, m); return;");
+                leave("x.cia = " + hex32(b.end) + "; rt::invalid(x, m);");
                 break;
             default:
                 break;
         }
     }
 
-    void write_terminator(uint32_t a, const Insn& in, const Block& b, uint32_t next_emitted) {
-        const std::string bo = std::to_string(in.rd()), bi = std::to_string(in.ra());
+    template <class Jump, class Leave>
+    void read_terminator(uint32_t a, const Insn& in, const Block& b, BlockSteps& out, Jump jump, Leave leave) {
         const uint32_t next = a + 4;
+        const std::string mismatch =
+            "if ((uint32_t(c.lr) & ~3u) != ret) { #rt::lr_mismatch(x, m, " + hex32(a) + ", ret); } return;";
         auto has_succ = [&](uint32_t t) { return std::find(b.succ.begin(), b.succ.end(), t) != b.succ.end(); };
         switch (b.term) {
             case Term::Branch:
-                goto_if_needed(in.branch_target(a), next_emitted);
+                jump(in.branch_target(a));
                 break;
             case Term::TailCall:
-                line(call(in.branch_target(a)) + " return;");
+                leave(call(in.branch_target(a)), to(in.branch_target(a), {}));
                 break;
             case Term::CondBranch: {
                 const uint32_t t = in.branch_target(a);
-                if (has_succ(t))
-                    line("if (sem::branch_taken(c, " + bo + ", " + bi + ", true)) goto " + label(t) + ";");
-                else  // conditional tail call
-                    line("if (sem::branch_taken(c, " + bo + ", " + bi + ", true)) { " + call(t) + " return; }");
-                goto_if_needed(next, next_emitted);
+                Step s = branch(in, true, has_succ(t) ? Step::Plain : Step::MayLeave, Step::Nothing);
+                if (!has_succ(t)) s = to(t, s);
+                s.text = "if (" + taken(in, true) + ") " +
+                         (has_succ(t) ? go(t, b) : "{ %" + call(t) + " return; }");  // else a tail call
+                out.steps.push_back(s);
+                if (has_succ(t)) out.succ.push_back(t);
+                jump(next);
                 break;
             }
-            case Term::Return:
-                line("if ((uint32_t(c.lr) & ~3u) != ret) rt::lr_mismatch(c, m, " + hex32(a) + ", ret);");
-                line("return;");
+            case Term::Return: {
+                Step s{.kind = Step::Leaves, .other = Step::Caller, .reads = misc(RegSet::LR), .text = "%" + mismatch};
+                out.steps.push_back(s);
                 break;
-            case Term::CondReturn:
-                line("if (sem::branch_taken(c, " + bo + ", " + bi +
-                     ", true)) { if ((uint32_t(c.lr) & ~3u) != ret) rt::lr_mismatch(c, m, " + hex32(a) +
-                     ", ret); return; }");
-                goto_if_needed(next, next_emitted);
+            }
+            case Term::CondReturn: {
+                Step s = branch(in, true, Step::MayLeave, Step::Caller, RegSet::LR);
+                s.text = "if (" + taken(in, true) + ") { %" + mismatch + " }";
+                out.steps.push_back(s);
+                jump(next);
                 break;
-            case Term::IndirectTail:
-                line("{ const uint32_t t = uint32_t(c.ctr) & ~3u; if (sem::branch_taken(c, " + bo + ", " + bi +
-                     ", false)) { rt::call_indirect(c, m, t); return; } }");
-                if (!always(in.rd())) goto_if_needed(next, next_emitted);
+            }
+            case Term::IndirectTail: {
+                Step s = branch(in, false, always(in.rd()) ? Step::Leaves : Step::MayLeave, Step::Unknown, RegSet::CTR);
+                s.text = "{ const uint32_t t = uint32_t(c.ctr) & ~3u; if (" + taken(in, false) +
+                         ") { %rt::call_indirect(x, m, t); return; } }";
+                out.steps.push_back(s);
+                if (!always(in.rd())) jump(next);
                 break;
+            }
             case Term::JumpTable: {
-                line("switch (uint32_t(c.ctr) & ~3u) {");
-                for (uint32_t t : b.succ) line("    case " + hex32(t) + ": goto " + label(t) + ";");
-                line("    default: rt::bad_jump(c, m, " + hex32(a) + ", uint32_t(c.ctr) & ~3u); return;");
-                line("}");
+                Step s{.kind = Step::MayLeave, .other = Step::Report, .reads = misc(RegSet::CTR), .text = "switch (uint32_t(c.ctr) & ~3u) {\n"};
+                for (uint32_t t : b.succ) {
+                    s.text += "        case " + hex32(t) + ": " + go(t, b) + "\n";
+                    out.succ.push_back(t);
+                }
+                s.text += "        default: %rt::bad_jump(x, m, " + hex32(a) + ", uint32_t(c.ctr) & ~3u); return;\n    }";
+                out.steps.push_back(s);
                 break;
             }
             case Term::Trap:
-                line("c.cia = " + hex32(a) + "; rt::trap(c, m); return;");
+                leave("x.cia = " + hex32(a) + "; rt::trap(x, m);");
                 break;
             default:
                 break;
@@ -242,14 +333,46 @@ bool emit_program(const Program& prog, const GuestMemory& mem, const EmitOptions
     {
         std::ofstream h(opt.out_dir / "functions.h");
         h << "// Generated by sly4_recomp emit from the user's EBOOT.elf. Do not edit; not for distribution.\n"
-             "#pragma once\n\n#include \"cpu/ppu_rt.h\"\n#include \"cpu/ppu_semantics.h\"\n\n"
+             "#pragma once\n\n#define SLY4_PPU_TRANSLATED\n#include \"cpu/ppu_rt.h\"\n#include \"cpu/ppu_semantics.h\"\n\n"
              "#ifdef SLY4_GEN_BUDGET\n"
-             "#define SLY4_BLOCK() if (--c.budget < 0) { rt::budget_exceeded(c, m); return; }\n"
+             "#define SLY4_BLOCK() if (--x.budget < 0) { rt::budget_exceeded(x, m); return; }\n"
              "#else\n#define SLY4_BLOCK()\n#endif\n\n"
+             "// Each turn of a loop reads memory again: another thread or an SPU can end the loop.\n"
+             "#define SLY4_LOOP asm volatile(\"\" ::: \"memory\");\n\n"
+             "// L: from the context of the thread, S: back to it.\n"
+             "#define LG(n) c.gpr[n] = x.gpr[n];\n#define SG(n) x.gpr[n] = c.gpr[n];\n"
+             "#define LF(n) c.fpr[n] = x.fpr[n];\n#define SF(n) x.fpr[n] = c.fpr[n];\n"
+             "#define LV(n) c.vr[n] = x.vr[n];\n#define SV(n) x.vr[n] = c.vr[n];\n"
+             "#define L_CR c.cr = x.cr;\n#define S_CR(bits) x.cr = (x.cr & ~bits) | (c.cr & bits);\n"
+             "#define L_LR c.lr = x.lr;\n#define S_LR x.lr = c.lr;\n"
+             "#define L_CTR c.ctr = x.ctr;\n#define S_CTR x.ctr = c.ctr;\n"
+             "#define L_CA c.xer_ca = x.xer_ca;\n#define S_CA x.xer_ca = c.xer_ca;\n"
+             "#define L_SO c.xer_so = x.xer_so; c.xer_ov = x.xer_ov;\n"
+             "#define S_SO x.xer_so = c.xer_so; x.xer_ov = c.xer_ov;\n"
+             "#define L_FPSCR c.fpscr = x.fpscr;\n#define S_FPSCR x.fpscr = c.fpscr;\n"
+             "// VSCR[NJ] is always set: HostFloatMode has it for all of the program.\n"
+             "#define L_VSCR c.vscr = vscr::NJ | (x.vscr & vscr::SAT);\n#define S_VSCR x.vscr = c.vscr;\n"
+             "#define L_VRSAVE c.vrsave = x.vrsave;\n#define S_VRSAVE x.vrsave = c.vrsave;\n\n"
+             "// D: a value that nothing reads again. sly4_gendiff compares it, and SLY4_GEN_POISON\n"
+             "// destroys the register, to find a reader that the analysis did not see.\n"
+             "#if defined(SLY4_GEN_BUDGET)\n"
+             "#define DG(n) SG(n)\n#define DF(n) SF(n)\n#define DV(n) SV(n)\n#define D_CR(bits) S_CR(bits)\n"
+             "#define D_CTR S_CTR\n#define D_CA S_CA\n#elif defined(SLY4_GEN_POISON)\n"
+             "#define DG(n) x.gpr[n] = 0xBAD0BAD0BAD0BAD0ull;\n#define DF(n) x.fpr[n] = 0x7FF8BAD000000000ull;\n"
+             "#define DV(n) std::memset(x.vr[n].b, 0x7F, 16);\n#define D_CR(bits) x.cr ^= bits;\n"
+             "#define D_CTR x.ctr = 0xBAD0BAD0ull;\n#define D_CA x.xer_ca = !x.xer_ca;\n#else\n"
+             "#define DG(n)\n#define DF(n)\n#define DV(n)\n#define D_CR(bits)\n#define D_CTR\n#define D_CA\n#endif\n"
+             "// Rare, so they are stored.\n"
+             "#define D_LR S_LR\n#define D_SO S_SO\n#define D_FPSCR S_FPSCR\n#define D_VSCR S_VSCR\n#define D_VRSAVE S_VRSAVE\n\n"
              "namespace sly4::gen {\n\nusing namespace sly4;\nusing ppu::Insn;\nusing ppu::Op;\n\n";
         for (const Function* f : funcs) h << "void " << fname(f->entry) << kParameters << ";\n";
         h << "\nvoid " << reg << "();\n\n}  // namespace sly4::gen\n";
     }
+
+    FunctionWriter w(mem, emitted);
+    RegisterFlow flow;
+    for (const Function* f : funcs) w.add_to(flow, *f);
+    flow.solve();
 
     std::vector<std::string> sources;
     for (size_t first = 0; first < funcs.size(); first += opt.functions_per_file) {
@@ -257,8 +380,7 @@ bool emit_program(const Program& prog, const GuestMemory& mem, const EmitOptions
         std::snprintf(name, sizeof(name), "ppu_%04zu.cpp", sources.size());
         std::ofstream o(opt.out_dir / name);
         o << "// Generated by sly4_recomp emit. Do not edit.\n#include \"functions.h\"\n\nnamespace sly4::gen {\n\n";
-        FunctionWriter w(o, mem, emitted);
-        for (size_t i = first; i < funcs.size() && i < first + opt.functions_per_file; ++i) w.write(*funcs[i], stats);
+        for (size_t i = first; i < funcs.size() && i < first + opt.functions_per_file; ++i) w.write(o, *funcs[i], flow, stats);
         o << "}  // namespace sly4::gen\n";
         sources.push_back(name);
     }

@@ -39,15 +39,20 @@ add_subdirectory(recomp)
 # SLY4_GEN_BUDGET adds the block budget used by the differential test.
 set(SLY4_GEN_DIR "${CMAKE_SOURCE_DIR}/generated/ppu" CACHE PATH "Directory written by sly4_recomp emit")
 option(SLY4_GEN_BUDGET "Budget checks in the generated code, for sly4_gendiff (a build of its own: they slow the game down)" OFF)
+option(SLY4_GEN_POISON "Wrong values in the registers that the generated code leaves out, to find one that is read (docs/RECOMP.md)" OFF)
 # The SPU code needs AVX2 and FMA too.
-set(SLY4_PPU_GEN_FLAGS -O2 -march=x86-64-v3 -Wno-unused-label -frounding-math -fno-fast-math -ffp-contract=off)
+# No -frounding-math: it keeps values out of the float registers, and the mode only changes in
+# a call, where all guest registers are in the context.
+set(SLY4_PPU_GEN_FLAGS -O2 -march=x86-64-v3 -Wno-unused-label -fno-fast-math -ffp-contract=off)
 if(EXISTS "${SLY4_GEN_DIR}/sources.cmake")
     include("${SLY4_GEN_DIR}/sources.cmake")
     add_library(sly4_gen STATIC ${SLY4_GEN_SOURCES})
     target_include_directories(sly4_gen PUBLIC ${SLY4_GEN_DIR})
     target_link_libraries(sly4_gen PUBLIC sly4_cpu)
-    # Same FP rules as the interpreter's inline semantics (VMX float uses fmaf).
     target_compile_options(sly4_gen PRIVATE ${SLY4_PPU_GEN_FLAGS})
+    if(SLY4_GEN_POISON)
+        target_compile_definitions(sly4_gen PUBLIC SLY4_GEN_POISON)
+    endif()
     if(SLY4_GEN_BUDGET)
         target_compile_definitions(sly4_gen PUBLIC SLY4_GEN_BUDGET)
         add_executable(sly4_gendiff tests/gendiff/gendiff.cpp)

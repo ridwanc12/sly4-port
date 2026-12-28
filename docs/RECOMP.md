@@ -207,15 +207,40 @@ A semântica de cada instrução saiu do interpretador e virou uma função `inl
 
 | Construção PowerPC | C++ gerado |
 |---|---|
-| Função do convidado | `void f_XXXXXXXX(PPUContext&, GuestMemory&)` |
+| Função do convidado | `void f_XXXXXXXX(PPUContext& x, GuestMemory& m)`; trabalha numa cópia local `PPUContext c` (veja abaixo) |
 | Bloco básico | rótulo `L_XXXXXXXX:` |
 | `b` / `bc` dentro da função | `goto` (condicional com `sem::branch_taken`, que também cuida do CTR) |
-| `bl` | `c.lr = retorno; f_destino(c, m);` |
+| `bl` | `c.lr = retorno;`, grava em `x` o que o destino pode ler, `f_destino(x, m);`, relê o que ele pode ter mudado |
 | *Tail call* (`b` para outra função) | chamada seguida de `return` |
 | `blr` | `return`, conferindo que o LR é o mesmo da entrada (`rt::lr_mismatch` se não for) |
 | Tabela de salto (`bctr` resolvido na 2b) | `switch` no CTR com um `case` por destino; destino fora da tabela vai para `rt::bad_jump` |
 | `bctrl`, `bctr` não resolvido, destino sem função | `rt::call_indirect`: busca binária na tabela de funções e, se não achar, o interpretador roda até o retorno |
 | `sc`, armadilhas, instrução inválida | `rt::syscall`, `rt::trap`, `rt::invalid` |
+
+#### Registers in host registers (2026-12-28)
+
+Each function works on a local `PPUContext c`. The compiler splits it into single values and keeps them in registers of the PC. The context `x` of the thread is only up to date where other code can see it: at a call, at the end of the function and before an instruction that leaves the translated code. The macros `LG`, `LF`, `LV`, `L_CR`... load a register from `x`, and `SG`, `SF`, `SV`, `S_CR`... store it.
+
+`recomp/ppu/ppu_usage` tells which registers each instruction reads and writes. `recomp/emit/register_flow` follows them through the whole program and leaves out each store that no later code reads. What a function reads itself is always taken as it is, also where the code does not follow the calling rules of the console. Those rules decide only where the program does not show the answer:
+
+- a function that is not known (an indirect call) reads its arguments and the registers that it has to keep,
+- nothing reads a volatile register after a call of such a function,
+- no volatile register brings a value past one call to a function that is called later.
+
+Two builds prove this:
+
+| Build | A store that is left out | Use |
+|---|---|---|
+| `SLY4_GEN_BUDGET=ON` | is done all the same | `sly4_gendiff` compares all registers with the interpreter |
+| `SLY4_GEN_POISON=ON` | writes a wrong value | the game must run as before, or a register was left out that something reads |
+
+#### Loops that wait
+
+The game has loops that only read memory until an SPU or another thread changes it. With registers in locals the compiler sees no effect in such a loop and may remove it. So each jump back has a compiler barrier (`SLY4_LOOP`): the next turn reads memory again. It costs nothing for the registers, because `c` is not in memory. `sly4_gendiff` cannot find a missing barrier, because its budget count is an effect of its own. Only the game shows it.
+
+#### Floats
+
+Threads that run translated code set the PC to treat tiny numbers as zero (DAZ and FTZ), which is what VMX does in the game. The scalar instructions of the PPU keep tiny numbers, so each fast form checks for them and calls an exact function in that case. The same functions do the cases where a result in single precision would be rounded twice. `sem::translated` holds the fast forms and `sem::exact` holds the forms of the interpreter. `sly4_ppu_float` and `sly4_ppu_vector_translated` compare both.
 
 A saída fica em `generated/ppu/`, que o Git ignora porque é derivada do jogo:
 - `functions.h`, com as declarações;

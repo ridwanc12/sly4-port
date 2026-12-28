@@ -11,7 +11,9 @@ if(TARGET sly4_gen)
     target_compile_definitions(sly4 PRIVATE SLY4_HAS_GEN)
 endif()
 # One self-contained .exe: no libstdc++/libgcc/winpthread DLLs next to it.
-target_link_options(sly4 PRIVATE -static -static-libgcc -static-libstdc++)
+# Every thread of the game gets this stack. Translated functions need more of it than the
+# console does, and only the part in use takes memory.
+target_link_options(sly4 PRIVATE -static -static-libgcc -static-libstdc++ -Wl,--stack,16777216)
 # Console subsystem while the port is in development: logs go to the terminal.
 target_link_options(sly4 PRIVATE -mconsole)
 set_target_properties(sly4 PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})
