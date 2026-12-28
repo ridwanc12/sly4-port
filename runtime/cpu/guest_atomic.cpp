@@ -49,7 +49,7 @@ void guest_range_stored(GuestAddr ea, uint32_t size) {
 void guest_load_reserve(GuestMemory& mem, GuestAddr ea, uint8_t* line) {
     const GuestAddr l = ea & ~127u;
     std::lock_guard<LineLock> g(guest_line_lock(l));
-    std::memcpy(line, mem.host(l), 128);
+    guest_load_line(line, mem.host(l));
 }
 
 bool guest_store_conditional(GuestMemory& mem, GuestAddr ea, const uint8_t* line, uint64_t desired, int size) {
@@ -99,10 +99,20 @@ void guest_store_line_changes(uint8_t* line, const uint8_t* old, const uint8_t* 
         for (int b = 0; b < 64; b += 8)
             if ((diff >> b) & 0xFF) mask |= 0xFFull << b;
         auto* w = reinterpret_cast<uint64_t*>(line + i);
-        uint64_t cur = __atomic_load_n(w, __ATOMIC_RELAXED);
-        while (!__atomic_compare_exchange_n(w, &cur, (cur & ~mask) | (n & mask), true, __ATOMIC_SEQ_CST,
-                                            __ATOMIC_RELAXED)) {
-        }
+        uint64_t cur = __atomic_load_n(w, __ATOMIC_RELAXED), ours;
+        do {
+            ours = mask;
+            for (uint64_t half : {0xFFFFFFFFull, 0xFFFFFFFF00000000ull})
+                if ((cur ^ o) & mask & half) ours &= ~half;
+        } while (!__atomic_compare_exchange_n(w, &cur, (cur & ~ours) | (n & ours), true, __ATOMIC_SEQ_CST, __ATOMIC_RELAXED));
+    }
+}
+
+void guest_load_line(uint8_t* to, const uint8_t* line) {
+    for (int i = 0; i < 1000; ++i) {  // stores that never stop must not hold up the reader for ever
+        std::memcpy(to, line, 128);
+        std::atomic_signal_fence(std::memory_order_seq_cst);
+        if (std::memcmp(to, line, 128) == 0) return;
     }
 }
 

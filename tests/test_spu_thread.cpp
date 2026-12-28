@@ -9,6 +9,8 @@
 #include <memory>
 #include <thread>
 
+#include <emmintrin.h>
+
 #include "core/endian.h"
 #include "cpu/guest_atomic.h"
 #include "cpu/ppu_rt.h"
@@ -145,6 +147,41 @@ TEST(spu_putllc_keeps_other_stores) {
     store_be<uint16_t>(now + 0x22, 2);
     guest_store_line_changes(memory, old, now);
     CHECK_EQ(load_be<uint32_t>(memory + 0x20), 0x00070002u);
+    // A store to the same number counts as the later one: neither lost nor mixed with the SPU's.
+    store_be<uint32_t>(memory + 0x40, 0xFF);
+    std::memcpy(old, memory, 128);
+    std::memcpy(now, old, 128);
+    store_be<uint32_t>(now + 0x40, 0x100);
+    store_be<uint32_t>(now + 0x44, 9);
+    store_be<uint32_t>(memory + 0x40, 5);
+    guest_store_line_changes(memory, old, now);
+    CHECK_EQ(load_be<uint32_t>(memory + 0x40), 5u);
+    CHECK_EQ(load_be<uint32_t>(memory + 0x44), 9u);
+}
+
+// While a plain store writes two words in order, a copy of the line never holds only the second.
+TEST(guest_load_line_is_of_one_moment) {
+    alignas(128) static uint8_t memory[128] = {};
+    std::atomic<bool> stop{false};
+    std::thread writer([&] {
+        for (uint32_t n = 1; !stop.load(std::memory_order_relaxed); ++n) {
+            __atomic_store_n(reinterpret_cast<uint32_t*>(memory), n, __ATOMIC_RELEASE);
+            __atomic_store_n(reinterpret_cast<uint32_t*>(memory + 0x7C), n, __ATOMIC_RELEASE);
+            for (int i = 0; i < 4; ++i) _mm_pause();  // without a gap there is no quiet moment to copy
+        }
+    });
+    uint32_t mixed = 0;
+    for (int i = 0; i < 3000000; ++i) {
+        uint8_t copy[128];
+        guest_load_line(copy, memory);
+        uint32_t first, second;
+        std::memcpy(&first, copy, 4);
+        std::memcpy(&second, copy + 0x7C, 4);
+        if (int32_t(second - first) > 0) ++mixed;
+    }
+    stop.store(true);
+    writer.join();
+    CHECK_EQ(mixed, 0u);
 }
 
 // A compiled block found to match is trusted until its local-store page is written: by an

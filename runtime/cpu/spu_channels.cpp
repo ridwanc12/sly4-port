@@ -172,7 +172,7 @@ SpuChannelResult spu_mfc_command(SPUContext& c, uint32_t cmd) {
         case 0xD0: {  // getllar: load a 128-byte line and reserve it
             const uint32_t line = ea & ~127u;
             std::lock_guard<LineLock> g(guest_line_lock(line));
-            std::memcpy(c.reserve_data, c.mem->host(line), 128);
+            guest_load_line(c.reserve_data, c.mem->host(line));
             std::memcpy(c.ls + (lsa & kSpuLsMask & ~127u), c.reserve_data, 128);
             c.ls_written(lsa & ~127u, 128);
             c.reserved = true;

@@ -35,7 +35,11 @@ void guest_load_reserve(GuestMemory& mem, GuestAddr ea, uint8_t* line);
 bool guest_store_conditional(GuestMemory& mem, GuestAddr ea, const uint8_t* line, uint64_t desired, int size);
 // Writes to a 128-byte host line the bytes where `now` differs from `old` (what the
 // reservation saw), leaving every other byte as it is in memory. Call with the line lock.
+// A plain store that hit one of these 32-bit words since the reservation was compared stays: it
+// counts as the later one, as if the line had been written before it.
 void guest_store_line_changes(uint8_t* line, const uint8_t* old, const uint8_t* now);
+// Copies a 128-byte host line as it was at one moment, also while plain stores change it.
+void guest_load_line(uint8_t* to, const uint8_t* line);
 
 }  // namespace sly4
 
