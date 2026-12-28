@@ -1,0 +1,32 @@
+{
+  "now": "Setting up the own repository. Next: two early tests, the game clock at 120 fps and the picture at 1080p.",
+  "speed": {"fps": 90, "where": "First job of episode 2, 1280x720, player at rest", "date": "2026-12-26", "note": "From the older copy of the program. It will be measured again here."},
+  "frame": {
+    "where": "Same scene, 1280x720, 2026-12-26",
+    "parts": [
+      {"name": "Complete frame", "ms": 11.1, "note": "The main thread works about 6.5 ms and waits about 4 ms for SPU jobs"},
+      {"name": "SPU work, for each of 6 threads", "ms": 6.7, "note": "40 ms for all threads together, if it is spread evenly"},
+      {"name": "Main thread, own work", "ms": 6.5, "note": "The logic of the game. Spread over hundreds of functions"},
+      {"name": "Graphics thread", "ms": 5.6, "note": "Prepares the draws for the card"},
+      {"name": "Graphics card at 720p", "ms": 4.8, "note": "1080p has 2.25 times the pixels and is not measured yet"}
+    ]
+  },
+  "milestones": [
+    {"name": "Own repository", "goal": "Builds alone, all accuracy checks pass", "steps": [["Move the code with its history", true], ["Scripts work from any folder", true], ["Plan and this page", true], ["Build here and pass all accuracy checks", false], ["One scene runs as fast as before", false]]},
+    {"name": "Two early tests", "goal": "Know what breaks at 120 fps and what 1080p costs", "steps": [["Same input at 60 and 120 fps, values compared", false], ["Picture at 1080p, card measured", false]]},
+    {"name": "60 fps everywhere at 720p", "goal": "All 42 jobs, clean sound", "steps": [["Jobs of episodes 1 to 3 and the first 3 of episode 4 measured", true], ["The 15 jobs that are left", false], ["Pauses in 3 jobs explained or fixed", false]]},
+    {"name": "1080p", "goal": "Sharp picture, same look, card under 7 ms", "steps": [["Every size in the renderer scales", false], ["SPU picture effects on the card", false], ["Pictures compared with 720p", false]]},
+    {"name": "Fast enough for 120 fps", "goal": "All 42 jobs at 1080p", "steps": [["Cheaper SPU transfers and searches", false], ["Heaviest SPU jobs as native code", false], ["Less waiting of the main thread", false], ["Less work for the graphics thread", false], ["Frames overlap", false], ["All jobs measured at 120", false]]},
+    {"name": "Correct at 120 fps", "goal": "Same physics, timers and minigames as at 60", "steps": [["List of places that count frames", false], ["Each place gets the real time", false], ["Film scenes", false], ["Same values at 30, 60 and 120", false]]},
+    {"name": "Automatic play of the whole game", "goal": "Every goal of the story, minigames and hideouts", "steps": [["Walk through the goals of a job", true], ["The whole story in order with one save", false], ["Minigames, hideouts, free roaming", false]]},
+    {"name": "Comfortable program", "goal": "Setup, settings, controller, saves", "steps": [["Borderless window and settings", false], ["Controller with vibration", false], ["Setup from the disc copy", false]]},
+    {"name": "165 fps and more", "goal": "Stretch goal", "steps": [["As many real frames as possible", false], ["Generated frames as an option", false]]},
+    {"name": "Your short test", "goal": "About ten places, a few minutes", "steps": [["Test page with one click for each place", false], ["Played by you", false]]}
+  ],
+  "log": [
+    ["2026-12-27", "The port has its own repository. Code, history and tools moved, the older copy stays as it is."],
+    ["2026-12-26", "A fault in the culling of triangles is fixed. SPU work in a heavy scene went from 60 to 40 ms a frame."],
+    ["2026-12-26", "27 of 42 jobs measured: 60 fps at 720p outside film scenes, apart from single late frames and three short pauses."],
+    ["2026-12-25", "The start of the game went from 24 to 60 fps."]
+  ]
+}
