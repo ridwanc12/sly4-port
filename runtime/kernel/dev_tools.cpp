@@ -38,6 +38,7 @@ constexpr GuestAddr kRefreshesPerFrame = 0x010F0E68;  // 2 in film scenes, which
 constexpr GuestAddr kStartJob = 0x2E0930;        // (manager, job, goal, hub, hideout, 0, 0, 0, 1)
 constexpr GuestAddr kTeleportToGoal = 0x2E0498;  // (manager, goal, 1, 0)
 constexpr GuestAddr kRestart = 0x489718;         // (game, 0)
+constexpr GuestAddr kSmoothing = 0x1163F80;  // bytes: the game wants to smooth edges on the SPUs, it does so now
 constexpr GuestAddr kToc = 0xF50800;
 constexpr uint32_t kJobSize = 536;
 constexpr uint32_t kGoalName = 0xA00;  // hash of the goal's name
@@ -394,6 +395,9 @@ void dev_tick(PPUContext& c, GuestMemory& m) {
         g_level = level;
         SLY4_INFO("dev: %.1f s level h_%08x", t, level);
     }
+    static int smoothing = -1;
+    if (const int s = m.read<uint16_t>(kSmoothing); g_log && s != smoothing)
+        SLY4_INFO("dev: %.1f s smoothing on the SPUs: wanted %d, on %d", t, s >> 8, (smoothing = s) & 0xFF);
     const uint32_t list = rd(m, game + 0x10C0);
     const uint32_t n = m.is_committed(game + 0x10C8, 2) ? m.read<uint16_t>(game + 0x10C8) : 0;
     for (uint32_t i = 0; list && i < n && n <= 400; ++i) {
@@ -447,6 +451,11 @@ void dev_tick(PPUContext& c, GuestMemory& m) {
     if (i < 0) {
         SLY4_ERROR("dev: no such job: %s", w.job.c_str());
         return;
+    }
+    if (w.hideout) {  // the film of the episode counts as seen, or it plays first
+        const uint32_t episode = rd(m, mgr + 0x14) + m.read<uint8_t>(jobs + uint32_t(i) * kJobSize + 500) * 0x35C;
+        const uint32_t seen = game + m.read<uint8_t>(game + 0x1070) * 0xFD8 + m.read<uint8_t>(episode + 0x336) * 4 + 0x1F0;
+        m.write<uint16_t>(seen, m.read<uint16_t>(seen) | 0x80);
     }
     const uint32_t ok = call(c, m, kStartJob, {mgr, jobs + uint32_t(i) * kJobSize, w.hash, w.hub, w.hideout, 0, 0, 0, 1});
     SLY4_INFO("dev: %.1f s start %s %d %s -> %u", t, w.hub ? "free world of job" : w.hideout ? "hideout of job" : "job", i, text(m, jobs + uint32_t(i) * kJobSize).c_str(), ok);
