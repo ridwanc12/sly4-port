@@ -60,6 +60,7 @@ struct FragmentProgramInfo {
     std::vector<uint32_t> constant_offsets;  // byte offsets of the inline constants
     uint32_t textures = 0;        // bitmask of units sampled
     uint64_t hash = 0;            // of the code without the constant values
+    bool position = false;        // reads the position in the window
 };
 // `code` points at the guest bytes of the program (big-endian words); at most `max` bytes.
 FragmentProgramInfo scan_fragment_program(const uint8_t* code, uint32_t max);

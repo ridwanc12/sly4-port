@@ -68,6 +68,7 @@ FragmentProgramInfo scan_fragment_program(const uint8_t* code, uint32_t max) {
         h = hash_bytes(&in, sizeof(in), h);
         const uint32_t op = in.opcode();
         if (op == TEX || op == TXP || op == TXD || op == TXL || op == TXB) info.textures |= 1u << in.tex();
+        for (int i = 0; i < 3; ++i) info.position |= (in.src(i) & 3) == 1 && in.attr() == 0;
         at += 16;
         ++info.instructions;
         if (in.uses_constant() && at + 16 <= max) {
@@ -90,7 +91,7 @@ ShaderResult translate_fragment_program(const uint8_t* code, const FragmentProgr
     using namespace shader_if;
     std::vector<Id> interface;
 
-    // Uniforms: the inline constants (in order) and the alpha test reference.
+    // Uniforms: the inline constants (in order), then the alpha test reference (x) and the size of a pixel of ours in PS3 pixels (y).
     const uint32_t nconst = uint32_t(info.constant_offsets.size());
     const Id arr = b.t_array(v.v4, nconst ? nconst : 1);
     b.decorate(arr, spv::ArrayStride, {16});
@@ -114,7 +115,8 @@ ShaderResult translate_fragment_program(const uint8_t* code, const FragmentProgr
                 b.decorate(frag_coord, spv::BuiltIn, {spv::FragCoord});
                 interface.push_back(frag_coord);
             }
-            return b.op(spv::OpLoad, v.v4, {frag_coord});
+            const Id size = v.comp(b.op(spv::OpLoad, v.v4, {b.op(spv::OpAccessChain, pu4, {ubo, b.c_int(1)})}), 1);
+            return v.mul(b.op(spv::OpLoad, v.v4, {frag_coord}), v.vec4(size, size, b.c_float(1), b.c_float(1)));
         }
         if (a == 14) {  // facing: +1 front, -1 back
             if (!front_facing) {

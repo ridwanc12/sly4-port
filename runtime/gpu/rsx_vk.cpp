@@ -54,7 +54,8 @@ struct Image {
     VkImageView view = VK_NULL_HANDLE;
     VkFormat format = VK_FORMAT_UNDEFINED;
     VkImageAspectFlags aspect = VK_IMAGE_ASPECT_COLOR_BIT;
-    uint32_t width = 0, height = 0, layers = 1, levels = 1;
+    uint32_t width = 0, height = 0, layers = 1, levels = 1;  // surfaces: in PS3 pixels
+    uint32_t real_width = 0, real_height = 0;                // of the Vulkan image
     VkImageLayout layout = VK_IMAGE_LAYOUT_UNDEFINED;
     uint64_t hash = 0;          // textures: hash of the guest bytes uploaded
     uint64_t watched = 0;  // textures: WriteWatch stamp of the last check
@@ -417,6 +418,16 @@ private:
                                       uint32_t layers = 1, uint32_t levels = 1);
     void destroy(Image& img);
 
+    // Surfaces are scale_ times larger than on the PS3. All sizes and positions stay in PS3 pixels, px() gives ours.
+    double scale_ = 1;
+    std::map<std::array<uint32_t, 3>, std::unique_ptr<Image>> native_;  // by format, width and height
+    uint32_t px(uint32_t v) const { return uint32_t(v * scale_ + 0.5); }
+    std::unique_ptr<Image> make_surface(uint32_t w, uint32_t h, VkFormat f, VkImageUsageFlags usage, VkImageAspectFlags aspect,
+                                        const VkComponentMapping& swizzle = {});
+    // An image of the PS3's size to exchange img with guest memory: img itself when it has that size.
+    Image* native_size(Image& img);
+    void resample(Image& from, Image& to);
+
     VkCommandBuffer cmd();
     void submit();
     void wait(uint64_t number);
@@ -482,6 +493,8 @@ Renderer::~Renderer() {
     for (auto& [k, img] : textures_) destroy(*img);
     for (auto& img : retired_) destroy(*img);
     for (auto& img : fronts_) destroy(*img);
+    for (auto& [k, img] : native_)
+        if (img) destroy(*img);
     for (Image* img : {dummy2d_.get(), dummy3d_.get(), dummy_cube_.get(), dummy_depth_.get()})
         if (img) destroy(*img);
     for (Submission& f : in_flight_)
@@ -538,8 +551,8 @@ std::unique_ptr<Image> Renderer::make_image(uint32_t w, uint32_t h, VkFormat f, 
     img->id = ++image_ids_;
     img->format = f;
     img->aspect = aspect;
-    img->width = w;
-    img->height = h;
+    img->width = img->real_width = w;
+    img->height = img->real_height = h;
     img->layers = layers;
     img->levels = levels;
     VkImageCreateInfo ci{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
@@ -572,6 +585,35 @@ std::unique_ptr<Image> Renderer::make_image(uint32_t w, uint32_t h, VkFormat f, 
     return img;
 }
 
+std::unique_ptr<Image> Renderer::make_surface(uint32_t w, uint32_t h, VkFormat f, VkImageUsageFlags usage,
+                                              VkImageAspectFlags aspect, const VkComponentMapping& swizzle) {
+    auto img = make_image(px(w), px(h), f, usage, aspect, swizzle);
+    if (!img) return nullptr;
+    img->width = w;
+    img->height = h;
+    return img;
+}
+
+Image* Renderer::native_size(Image& img) {
+    if (img.width == img.real_width && img.height == img.real_height) return &img;
+    auto& n = native_[{uint32_t(img.format), img.width, img.height}];
+    if (!n) n = make_image(img.width, img.height, img.format, VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, img.aspect);
+    return n.get();
+}
+
+void Renderer::resample(Image& from, Image& to) {
+    if (&from == &to) return;
+    transition(from, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+    transition(to, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+    VkImageBlit blit{};
+    blit.srcSubresource = blit.dstSubresource = {from.aspect, 0, 0, 1};
+    blit.srcOffsets[1] = {int32_t(from.real_width), int32_t(from.real_height), 1};
+    blit.dstOffsets[1] = {int32_t(to.real_width), int32_t(to.real_height), 1};
+    // Depths are never mixed.
+    vkCmdBlitImage(cmd(), from.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, to.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &blit,
+                   from.aspect == VK_IMAGE_ASPECT_COLOR_BIT ? VK_FILTER_LINEAR : VK_FILTER_NEAREST);
+}
+
 void Renderer::destroy(Image& img) {
     if (img.view) vkDestroyImageView(dev_, img.view, nullptr);
     if (img.image) vkDestroyImage(dev_, img.image, nullptr);
@@ -585,6 +627,14 @@ bool Renderer::init() {
     vkGetPhysicalDeviceFormatProperties(ctx_.physical_device(), VK_FORMAT_D24_UNORM_S8_UINT, &fp);
     if (!(fp.optimalTilingFeatures & VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT))
         depth_format_ = VK_FORMAT_D32_SFLOAT_S8_UINT;
+    scale_ = opt_.scale;
+    for (VkFormat f : {depth_format_, VK_FORMAT_D16_UNORM, VK_FORMAT_R8G8B8A8_UNORM}) {
+        constexpr VkFormatFeatureFlags kBlit = VK_FORMAT_FEATURE_BLIT_SRC_BIT | VK_FORMAT_FEATURE_BLIT_DST_BIT;
+        vkGetPhysicalDeviceFormatProperties(ctx_.physical_device(), f, &fp);
+        if (scale_ == 1 || (fp.optimalTilingFeatures & kBlit) == kBlit) continue;
+        SLY4_WARN("RSX: this card cannot resize format %d: the picture keeps the size of the PS3", int(f));
+        scale_ = 1;
+    }
 
     VkCommandPoolCreateInfo pci{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
     pci.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
@@ -691,8 +741,8 @@ bool Renderer::init() {
         transition(*img, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
     }
     submit_and_wait();
-    SLY4_INFO("RSX/Vulkan: renderizador pronto (profundidade %s)",
-              depth_format_ == VK_FORMAT_D24_UNORM_S8_UINT ? "D24S8" : "D32S8");
+    SLY4_INFO("RSX/Vulkan: renderizador pronto (profundidade %s), escala %g",
+              depth_format_ == VK_FORMAT_D24_UNORM_S8_UINT ? "D24S8" : "D32S8", scale_);
     return true;
 }
 
@@ -865,7 +915,7 @@ Image* Renderer::resize_surface(GuestMemory& mem, GuestAddr ea, uint32_t w, uint
     if (synced && old.pitch % 4 == 0) w = std::min(old.pitch / 4, 4096u);  // the whole lines, not a bit more each time
     w = std::max(w, old.width);
     h = std::max(h, old.height);
-    auto img = make_image(w, h, old.format,
+    auto img = make_surface(w, h, old.format,
                           (depth ? VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT : VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT) |
                               VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
                           old.aspect);
@@ -883,7 +933,7 @@ Image* Renderer::resize_surface(GuestMemory& mem, GuestAddr ea, uint32_t w, uint
         transition(*img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
         VkImageCopy region{};
         region.srcSubresource = region.dstSubresource = {old.aspect, 0, 0, 1};
-        region.extent = {old.width, old.height, 1};
+        region.extent = {old.real_width, old.real_height, 1};
         vkCmdCopyImage(cmd(), old.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, img->image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1,
                        &region);
     }
@@ -920,7 +970,7 @@ bool Renderer::bind_targets(GuestMemory& mem, const State& s) {
         drop_surface(ea);
         ++surface_epoch_;
         ++texture_epoch_;
-        auto img = make_image(w, h, f, usage, aspect);
+        auto img = make_surface(w, h, f, usage, aspect);
         if (!img) return nullptr;
         Image* p = img.get();
         p->addr = ea;
@@ -986,7 +1036,7 @@ void Renderer::begin_rendering() {
     da.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
     da.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
     VkRenderingInfo ri{VK_STRUCTURE_TYPE_RENDERING_INFO};
-    ri.renderArea = {{0, 0}, {target_w_, target_h_}};
+    ri.renderArea = {{0, 0}, {px(target_w_), px(target_h_)}};
     ri.layerCount = 1;
     ri.colorAttachmentCount = color_ ? 1 : 0;
     ri.pColorAttachments = color_ ? &ca : nullptr;
@@ -1039,7 +1089,7 @@ void Renderer::clear(GuestMemory& mem, const State& s, uint32_t mask) {
         ++depth_->writes;
     }
     VkClearRect rect{};
-    rect.rect = {{0, 0}, {target_w_, target_h_}};
+    rect.rect = {{0, 0}, {px(target_w_), px(target_h_)}};
     rect.layerCount = 1;
     vkCmdClearAttachments(cmd(), n, att, 1, &rect);
 }
@@ -1072,9 +1122,9 @@ void Renderer::clear_channels(uint32_t mask, const float color[4]) {
     begin_rendering();
     VkCommandBuffer c = cmd();
     vkCmdBindPipeline(c, VK_PIPELINE_BIND_POINT_GRAPHICS, p);
-    const VkViewport viewport{0, 0, float(target_w_), float(target_h_), 0.0f, 1.0f};
+    const VkViewport viewport{0, 0, float(px(target_w_)), float(px(target_h_)), 0.0f, 1.0f};
     vkCmdSetViewport(c, 0, 1, &viewport);
-    const VkRect2D scissor{{0, 0}, {target_w_, target_h_}};
+    const VkRect2D scissor{{0, 0}, {px(target_w_), px(target_h_)}};
     vkCmdSetScissor(c, 0, 1, &scissor);
     vkCmdSetBlendConstants(c, color);
     vkCmdSetStencilReference(c, VK_STENCIL_FACE_FRONT_AND_BACK, 0);
@@ -1171,12 +1221,14 @@ void Renderer::flush(GuestMemory& mem, GuestAddr ea, uint32_t size) {
             img.pitch < img.width * 4)
             continue;
         end_rendering();
-        if (!ensure_readback(VkDeviceSize(img.width) * img.height * 4)) return;
-        transition(img, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+        Image* const small = native_size(img);
+        if (!small || !ensure_readback(VkDeviceSize(img.width) * img.height * 4)) return;
+        resample(img, *small);
+        transition(*small, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
         VkBufferImageCopy copy{};
         copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
         copy.imageExtent = {img.width, img.height, 1};
-        vkCmdCopyImageToBuffer(cmd(), img.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, readback_, 1, &copy);
+        vkCmdCopyImageToBuffer(cmd(), small->image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, readback_, 1, &copy);
         submit_and_wait();
         for (uint32_t y = 0; y < img.height; ++y)
             rgba_to_guest(mem.host(addr + y * img.pitch), readback_map_ + size_t(y) * img.width * 4, img.width, o[0] == 1);
@@ -1194,15 +1246,17 @@ void Renderer::flush_depth(GuestMemory& mem, GuestAddr addr, Image& img) {
     end_rendering();
     const VkDeviceSize pixels = VkDeviceSize(img.width) * img.height;
     // Depth: 2 bytes a pixel (D16), 4 (D24 in the low 24 bits, or D32 float); stencil: 1.
-    if (!ensure_readback(pixels * (z16 ? 2 : 5))) return;
-    transition(img, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+    Image* const small = native_size(img);
+    if (!small || !ensure_readback(pixels * (z16 ? 2 : 5))) return;
+    resample(img, *small);
+    transition(*small, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
     VkBufferImageCopy copies[2]{};
     copies[0].imageSubresource = {VK_IMAGE_ASPECT_DEPTH_BIT, 0, 0, 1};
     copies[0].imageExtent = {img.width, img.height, 1};
     copies[1] = copies[0];
     copies[1].bufferOffset = pixels * 4;
     copies[1].imageSubresource.aspectMask = VK_IMAGE_ASPECT_STENCIL_BIT;
-    vkCmdCopyImageToBuffer(cmd(), img.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, readback_, z16 ? 1 : 2, copies);
+    vkCmdCopyImageToBuffer(cmd(), small->image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, readback_, z16 ? 1 : 2, copies);
     submit_and_wait();
     const bool d32f = img.format == VK_FORMAT_D32_SFLOAT_S8_UINT;
     for (uint32_t y = 0; y < img.height; ++y) {
@@ -1275,7 +1329,7 @@ bool Renderer::scaled_copy(GuestMemory& mem, const ScaledCopy& c) {
     }
     if (!d) {
         if (c.dst_pitch % 4 || c.dst_pitch / 4 > 4096 || c.dst_y + c.dst_h > 4096 || surfaces_.count(c.dst)) return false;
-        auto img = make_image(c.dst_pitch / 4, height_for(c.dst, c.dst_y + c.dst_h), s->format,
+        auto img = make_surface(c.dst_pitch / 4, height_for(c.dst, c.dst_y + c.dst_h), s->format,
                               VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
                                   VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
                               VK_IMAGE_ASPECT_COLOR_BIT);
@@ -1300,11 +1354,12 @@ bool Renderer::scaled_copy(GuestMemory& mem, const ScaledCopy& c) {
     transition(*d, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
     VkImageBlit blit{};
     blit.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-    blit.srcOffsets[0] = {int32_t(sx), int32_t(sy), 0};
-    blit.srcOffsets[1] = {int32_t(sx + c.src_w), int32_t(sy + c.src_h), 1};
+    const auto at = [&](uint32_t x, uint32_t y, int32_t z) { return VkOffset3D{int32_t(px(x)), int32_t(px(y)), z}; };
+    blit.srcOffsets[0] = at(sx, sy, 0);
+    blit.srcOffsets[1] = at(sx + c.src_w, sy + c.src_h, 1);
     blit.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-    blit.dstOffsets[0] = {int32_t(dx + c.dst_x), int32_t(dy + c.dst_y), 0};
-    blit.dstOffsets[1] = {int32_t(dx + c.dst_x + c.dst_w), int32_t(dy + c.dst_y + c.dst_h), 1};
+    blit.dstOffsets[0] = at(dx + c.dst_x, dy + c.dst_y, 0);
+    blit.dstOffsets[1] = at(dx + c.dst_x + c.dst_w, dy + c.dst_y + c.dst_h, 1);
     vkCmdBlitImage(cmd(), s->image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, d->image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1,
                    &blit, c.linear ? VK_FILTER_LINEAR : VK_FILTER_NEAREST);
     drawn(*d);
@@ -1324,15 +1379,18 @@ void Renderer::upload_surface(GuestMemory& mem, GuestAddr ea, Image& img) {
     if (!surface_byte_order(img.guest_format, o) || img.format != VK_FORMAT_R8G8B8A8_UNORM || img.pitch < img.width * 4)
         return;
     end_rendering();
+    Image* const small = native_size(img);
+    if (!small) return;
     const VkDeviceSize at = ring_alloc(VkDeviceSize(img.width) * img.height * 4, 16);
     for (uint32_t y = 0; y < img.height; ++y)
         guest_to_rgba(ring_map_ + at + size_t(y) * img.width * 4, mem.host(ea + y * img.pitch), img.width, o[0] == 1);
-    transition(img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+    transition(*small, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
     VkBufferImageCopy copy{};
     copy.bufferOffset = at;
     copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
     copy.imageExtent = {img.width, img.height, 1};
-    vkCmdCopyBufferToImage(cmd(), ring_, img.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copy);
+    vkCmdCopyBufferToImage(cmd(), ring_, small->image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copy);
+    resample(*small, img);
 }
 
 // ---------------------------------------------------------------- programs and textures
@@ -1399,7 +1457,7 @@ Image* Renderer::depth_texture(const Texture& t) {
         auto& part = textures_[key];
         if (!part || part->format != img.format) {
             if (part) retired_.push_back(std::move(part));
-            part = make_image(t.width, t.height, img.format, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
+            part = make_surface(t.width, t.height, img.format, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
                               VK_IMAGE_ASPECT_DEPTH_BIT);
             if (!part) return nullptr;
         }
@@ -1407,9 +1465,9 @@ Image* Renderer::depth_texture(const Texture& t) {
         transition(*part, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
         VkImageCopy region{};
         region.srcSubresource = {VK_IMAGE_ASPECT_DEPTH_BIT, 0, 0, 1};
-        region.srcOffset = {0, int32_t(y), 0};
+        region.srcOffset = {0, int32_t(px(y)), 0};
         region.dstSubresource = {VK_IMAGE_ASPECT_DEPTH_BIT, 0, 0, 1};
-        region.extent = {t.width, t.height, 1};
+        region.extent = {part->real_width, std::min(part->real_height, img.real_height - px(y)), 1};
         vkCmdCopyImage(cmd(), img.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, part->image,
                        VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
         transition(*part, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
@@ -1461,11 +1519,11 @@ Image* Renderer::depth_as_color(const Texture& t) {
         if (part && part->format == cf && part->src == addr && part->hash == img.writes + 1) return part.get();
         if (!part || part->format != cf) {
             if (part) retired_.push_back(std::move(part));
-            part = make_image(t.width, t.height, cf, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
+            part = make_surface(t.width, t.height, cf, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
                               VK_IMAGE_ASPECT_COLOR_BIT, swizzle);
             if (!part) return nullptr;
         }
-        const VkDeviceSize bytes = VkDeviceSize(t.width) * t.height * (cf == VK_FORMAT_R8G8_UNORM ? 2 : 4);
+        const VkDeviceSize bytes = VkDeviceSize(part->real_width) * part->real_height * (cf == VK_FORMAT_R8G8_UNORM ? 2 : 4);
         if (convert_size_ < bytes) {
             if (convert_) {
                 submit_and_wait();
@@ -1494,8 +1552,8 @@ Image* Renderer::depth_as_color(const Texture& t) {
         transition(img, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
         VkBufferImageCopy copy{};
         copy.imageSubresource = {VK_IMAGE_ASPECT_DEPTH_BIT, 0, 0, 1};
-        copy.imageOffset = {0, int32_t(y), 0};
-        copy.imageExtent = {t.width, t.height, 1};
+        copy.imageOffset = {0, int32_t(px(y)), 0};
+        copy.imageExtent = {part->real_width, std::min(part->real_height, img.real_height - px(y)), 1};
         vkCmdCopyImageToBuffer(cmd(), img.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, convert_, 1, &copy);
         VkMemoryBarrier2 mb{VK_STRUCTURE_TYPE_MEMORY_BARRIER_2};
         mb.srcStageMask = mb.dstStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
@@ -1550,7 +1608,7 @@ Image* Renderer::texture(GuestMemory& mem, const Texture& t, uint32_t dims) {
             auto& part = textures_[key];
             if (!part || part->format != img->format || part->width != t.width || part->height != t.height) {
                 if (part) retired_.push_back(std::move(part));
-                part = make_image(t.width, t.height, img->format,
+                part = make_surface(t.width, t.height, img->format,
                                   VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, VK_IMAGE_ASPECT_COLOR_BIT);
                 if (!part) return nullptr;
             }
@@ -1560,7 +1618,7 @@ Image* Renderer::texture(GuestMemory& mem, const Texture& t, uint32_t dims) {
             VkImageCopy region{};
             region.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
             region.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-            region.extent = {t.width, t.height, 1};
+            region.extent = {part->real_width, part->real_height, 1};
             vkCmdCopyImage(cmd(), img->image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, part->image,
                            VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
             transition(*part, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
@@ -2018,7 +2076,8 @@ void Renderer::draw(GuestMemory& mem, const State& s, const DrawCommand& d) {
             fk.texture_dims[t] = tex.cubemap ? 6 : tex.dimension == 3 ? 3 : 2;
             if (fk.texture_dims[t] == 2 && shadow_texture(tex)) fk.shadow |= 1u << t;
         }
-    const uint64_t fs_key = hash_bytes(&fk, sizeof(fk), fpi.hash);
+    uint64_t fs_key = hash_bytes(&fk, sizeof(fk), fpi.hash);
+    if (fpi.position) fs_key = hash_bytes("scaled", 6, fs_key);  // stored programs from before --scale do not know the size of a pixel
     if (failed_.count(fs_key)) return skip();
     VkShaderModule fs = VK_NULL_HANDLE;
     if (auto it = modules_.find(fs_key); it != modules_.end()) {
@@ -2095,7 +2154,7 @@ void Renderer::draw(GuestMemory& mem, const State& s, const DrawCommand& d) {
         }
         capture_note(line);
     }
-    const float alpha[4] = {float(s.reg(SetAlphaRef) & 0xFF) / 255.0f, 0, 0, 0};
+    const float alpha[4] = {float(s.reg(SetAlphaRef) & 0xFF) / 255.0f, float(1 / scale_), 0, 0};
     std::memcpy(fc + (nconst ? nconst : 1) * 4, alpha, sizeof(alpha));
 
     // Pipeline.
@@ -2151,7 +2210,7 @@ void Renderer::draw(GuestMemory& mem, const State& s, const DrawCommand& d) {
     VkCommandBuffer c = cmd();
     if (bound_.pipeline != p) vkCmdBindPipeline(c, VK_PIPELINE_BIND_POINT_GRAPHICS, bound_.pipeline = p);
     if (!bound_.any || bound_.width != target_w_ || bound_.height != target_h_) {
-        const VkViewport viewport{0, 0, float(target_w_), float(target_h_), 0.0f, 1.0f};
+        const VkViewport viewport{0, 0, float(px(target_w_)), float(px(target_h_)), 0.0f, 1.0f};
         vkCmdSetViewport(c, 0, 1, &viewport);
         bound_.width = target_w_;
         bound_.height = target_h_;
@@ -2166,7 +2225,8 @@ void Renderer::draw(GuestMemory& mem, const State& s, const DrawCommand& d) {
     }
     sw = std::min(sw, target_w_ > uint32_t(sx) ? target_w_ - uint32_t(sx) : 0);
     shh = std::min(shh, target_h_ > uint32_t(sy) ? target_h_ - uint32_t(sy) : 0);
-    const VkRect2D scissor{{sx, sy}, {sw, shh}};
+    const uint32_t left = px(uint32_t(sx)), top = px(uint32_t(sy));
+    const VkRect2D scissor{{int32_t(left), int32_t(top)}, {px(uint32_t(sx) + sw) - left, px(uint32_t(sy) + shh) - top}};
     if (!bound_.any || std::memcmp(&bound_.scissor, &scissor, sizeof(scissor)) != 0) {
         vkCmdSetScissor(c, 0, 1, &scissor);
         bound_.scissor = scissor;
@@ -2202,7 +2262,7 @@ void Renderer::present_from(Image* src, GuestMemory& mem, const DisplayBuffer& d
     std::lock_guard<std::mutex> lk(front_lock_);
     Image* front = fronts_.empty() ? nullptr : fronts_.back().get();
     if (!front || front->width != w || front->height != h) {
-        auto img = make_image(w, h, VK_FORMAT_R8G8B8A8_UNORM,
+        auto img = make_surface(w, h, VK_FORMAT_R8G8B8A8_UNORM,
                               VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
                               VK_IMAGE_ASPECT_COLOR_BIT);
         if (!img) return;
@@ -2214,13 +2274,16 @@ void Renderer::present_from(Image* src, GuestMemory& mem, const DisplayBuffer& d
         transition(*src, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
         VkImageBlit blit{};
         blit.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-        blit.srcOffsets[1] = {int32_t(std::min(w, src->width)), int32_t(std::min(h, src->height)), 1};
+        blit.srcOffsets[1] = {int32_t(px(std::min(w, src->width))), int32_t(px(std::min(h, src->height))), 1};
         blit.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-        blit.dstOffsets[1] = {int32_t(std::min(w, src->width)), int32_t(std::min(h, src->height)), 1};
+        blit.dstOffsets[1] = blit.srcOffsets[1];
         vkCmdBlitImage(cmd(), src->image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, front->image,
                        VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &blit, VK_FILTER_NEAREST);
     } else {
         // Nothing rendered there: the display buffer as the CPU left it (A8R8G8B8).
+        Image* const small = native_size(*front);
+        if (!small) return;
+        transition(*small, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
         const VkDeviceSize at = ring_alloc(VkDeviceSize(w) * h * 4, 16);
         const uint8_t* p = mem.host(kLocalBase + db.offset);
         uint8_t* o = ring_map_ + at;
@@ -2237,11 +2300,12 @@ void Renderer::present_from(Image* src, GuestMemory& mem, const DisplayBuffer& d
         copy.bufferOffset = at;
         copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
         copy.imageExtent = {w, h, 1};
-        vkCmdCopyBufferToImage(cmd(), ring_, front->image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copy);
+        vkCmdCopyBufferToImage(cmd(), ring_, small->image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copy);
+        resample(*small, *front);
     }
     transition(*front, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
     submit();  // under the lock: the window only gets an image the queue has already
-    front_source_ = {front->image, w, h};
+    front_source_ = {front->image, front->real_width, front->real_height};
 }
 
 void Renderer::flip(GuestMemory& mem, const State&, uint32_t buffer) {
@@ -2259,11 +2323,12 @@ void Renderer::flip(GuestMemory& mem, const State&, uint32_t buffer) {
 
     const bool dump = !opt_.dump_dir.empty() && opt_.dump_every && flips_ >= opt_.dump_first &&
                       flips_ % opt_.dump_every == 0;
-    VkDeviceSize bytes = VkDeviceSize(db.width) * db.height * 4;
+    const uint32_t shown_w = front_source_.width, shown_h = front_source_.height;
+    const VkDeviceSize bytes = VkDeviceSize(shown_w) * shown_h * 4;
     if (dump && ensure_readback(bytes)) {
         VkBufferImageCopy copy{};
         copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-        copy.imageExtent = {db.width, db.height, 1};
+        copy.imageExtent = {shown_w, shown_h, 1};
         vkCmdCopyImageToBuffer(cmd(), front_source_.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, readback_, 1, &copy);
         submit_and_wait();
     }
@@ -2275,7 +2340,7 @@ void Renderer::flip(GuestMemory& mem, const State&, uint32_t buffer) {
         std::snprintf(name, sizeof(name), "/frame_%06" PRIu64 ".png", flips_);
         std::vector<uint8_t> px(readback_map_, readback_map_ + bytes);
         for (size_t i = 3; i < px.size(); i += 4) px[i] = 255;
-        write_png(opt_.dump_dir + name, px.data(), db.width, db.height);
+        write_png(opt_.dump_dir + name, px.data(), shown_w, shown_h);
     }
 }
 

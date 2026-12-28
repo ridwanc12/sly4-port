@@ -43,6 +43,7 @@
 //   sly4.exe --nid-names <file>      NID name candidates (default tools\data\ps3_nid_candidates.txt)
 //   sly4.exe --frames 300            presents 300 frames and exits (exit code 0 = ok)
 //   sly4.exe --validation            enables VK_LAYER_KHRONOS_validation when installed
+//   sly4.exe ... --scale 1.5         draws at 1920x1080 (0.5 to 4 times the size of the PS3)
 //   sly4.exe --no-vsync              MAILBOX/IMMEDIATE present mode when available
 #ifdef _WIN32
 #undef _WIN32_WINNT
@@ -127,6 +128,7 @@ struct Args {
     std::string game_dir, eboot, nid_names, dump_imports, data_dir, firmware_dir, spu_cache;
     bool window = true, run = true, trace = false, spu_interp = false, spu_profile = false, verify_zlib = false, call_times = false;
     bool render = false;      // render without a window (Vulkan headless)
+    double scale = 1;         // size of the picture, in PS3 pictures
     std::string dump_frames;  // "dir[,every]": PNG of every Nth flip
     bool audio = true;        // sound output (--no-audio)
     std::string dump_audio;   // --dump-audio: the mixed output as a WAV
@@ -183,6 +185,9 @@ bool parse_args(int argc, char** argv, Args& out) {
             std::string spec;
             ok = value(spec) && std::atof(spec.c_str()) >= 30;
             if (ok) sly4::set_vblank_hz(std::atof(spec.c_str()));
+        } else if (std::strcmp(argv[i], "--scale") == 0) {
+            std::string spec;
+            ok = value(spec) && (out.scale = std::atof(spec.c_str())) >= 0.5 && out.scale <= 4;
         } else if (std::strcmp(argv[i], "--timeline") == 0) {  // AFTER,SECONDS,FILE
             std::string spec;
             ok = value(spec) && sly4::dev_timeline(spec);
@@ -637,6 +642,7 @@ int main(int argc, char** argv) {
                 if (*end == ',') ro.dump_first = uint32_t(std::strtoul(end + 1, nullptr, 10));
             }
         }
+        ro.scale = args.scale;
         ro.store_dir = data_dir_of(args) + "/shaders";
         g_renderer = sly4::rsx::create_vulkan_renderer(gpu, ro);
         if (g_renderer) sly4::rsx::set_backend(g_renderer.get());
