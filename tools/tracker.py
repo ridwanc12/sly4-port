@@ -7,7 +7,7 @@ import datetime, html, json, os, pathlib, re, subprocess, sys
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 EPISODES = [("Prologue", 0, 1), ("Episode 1", 1, 8), ("Episode 2", 9, 8), ("Episode 3", 17, 8), ("Episode 4", 25, 9),
             ("Episode 5", 34, 7), ("Epilogue", 41, 1), ("Minigames", 42, 26)]  # name, first job, number of jobs
-FIRST_COMMIT = "677e67d"  # the last commit before this repository
+FIRST_COMMIT = "2d18217"  # the last commit before this repository
 PAUSE_MS = 100
 STATES = {"none": ("Not measured yet", "\u2013"), "crash": ("Crashed in a test", "\u2715"), "slow": ("Below the target", "\u2193"), "pause": ("On target, with a short pause", "!"),
           "60": ("Steady 60 fps", "60"), "90": ("Steady 90 fps", "90"), "120": ("Steady 120 fps", "120"), "165": ("Steady 165 fps", "165")}

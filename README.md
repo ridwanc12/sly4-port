@@ -102,7 +102,7 @@ The setup installs a commit check that rejects game files, and GitHub runs the s
 
 ## Credits
 
-- [Matheus Vieira](https://github.com/mvieira-hub/sly4-port) wrote the original recompiler and runtime. This project continues from there, with the full history.
+- Based on [sly4-port](https://github.com/mvieira-hub/sly4-port) by Matheus Vieira.
 - [SMAA](https://github.com/iryoku/smaa) by Jorge Jimenez, Jose I. Echevarria, Belen Masia, Fernando Navarro and Diego Gutierrez smooths the edges.
 - [SDL](https://libsdl.org) handles the window, sound and controllers, and [LLVM MinGW](https://github.com/mstorsjo/llvm-mingw) by Martin Storsjö compiles everything.
 - The [RPCS3](https://rpcs3.net) team, for documenting how the PS3 works.

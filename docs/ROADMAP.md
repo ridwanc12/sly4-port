@@ -338,7 +338,7 @@ generated/           (ignorado pelo git) C++ gerado do dump local
 
 ## 5. Fases do trabalho
 
-As durações são estimativas para uma pessoa em dedicação parcial, com o Claude escrevendo a maior parte do código. Servem para ordenar, não como prazo. Cada fase termina num **critério de saída verificável**.
+As durações são estimativas para uma pessoa em dedicação parcial. Servem para ordenar, não como prazo. Cada fase termina num **critério de saída verificável**.
 
 ### Fase 0: fundação (1–2 semanas) — **concluída em 2026-10-21**
 - Imagem Docker `sly4-mingw:1` (`docker/toolchain/Dockerfile`). Usa MinGW-w64 GCC 14 do Debian trixie em vez do llvm-mingw: são pacotes oficiais, com C++20 completo. Traz também CMake, Ninja, os headers do Vulkan e o SDL 3.2.0 estático.
