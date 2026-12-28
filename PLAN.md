@@ -74,10 +74,9 @@ One change at a time, old and new program in turn. A change stays only if it is 
 | 2 | Heaviest SPU jobs as C++ with AVX2, equal byte for byte | inFAMOUS 2: 45 to 54 fps on 4 cores |
 | 3 | Better order and spread of the SPU jobs, so that the main thread waits less | Ascension-R: 17 to 32 % more |
 | 4 | Keep vertices that do not change on the card, skip repeated state | Killzone: 13 to 15 % less graphics thread time |
-| 5 | Let two frames overlap | Killzone: 108 to 129 fps |
-| 6 | Hot functions of the main thread as C++ | Drakengard 3: 72 to 114 fps with 250 functions |
+| 5 | Hot functions of the main thread as C++ | Drakengard 3: 72 to 114 fps with 250 functions |
 
-The results come from other games and other PCs. They do not add up. Picture effects that run on the SPUs, such as MLAA, move to the graphics card where a scene needs it.
+The results come from other games and other PCs. They do not add up. Killzone went from 108 to 129 fps when the processor stopped waiting for the graphics card at each frame. This program already works that way, so that gain is not open here. Picture effects that run on the SPUs, such as MLAA, move to the graphics card where a scene needs it.
 
 ### 6. A comfortable program
 Borderless window, settings, controller with vibration and correct button pictures, saves, local trophies, crash report, and a setup that builds the game from the disc copy of the player and prepares all picture effects. *Check:* from an empty folder to the title without a manual step.
