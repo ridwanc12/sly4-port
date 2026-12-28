@@ -2,7 +2,7 @@
 
 An unofficial Windows port, built from your own PS3 copy of the game. The idea is the same as in the [inFAMOUS 2 port](https://github.com/SamiEnazi/infamous2-port): your PC translates the PS3 code to C++ and compiles it into a normal Windows program, so there is no emulator running behind it.
 
-**There are no game files here.** You build the port on your own PC from your own copy of the game. Please don't ask for game files or share them in the issues.
+**There are no game files here.** You build the port on your own PC from your own copy of the game.
 
 - [Does it work?](#does-it-work)
 - [What you need](#what-you-need)
@@ -87,8 +87,6 @@ If you find something else, open an issue with your PC's specs, where in the gam
 ## Questions
 
 **Is this an emulator?** Not really. The game's code runs as a normal Windows program. The parts of the PS3 around it, like the system functions and the graphics chip, are replaced by new code. One system module from your own PS3 software is translated along with the game.
-
-**Can I download a finished version?** No. A finished build contains the game's code, so everyone has to make their own.
 
 **Will the European or Japanese version work?** Not at the moment.
 
