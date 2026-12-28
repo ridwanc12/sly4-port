@@ -17,7 +17,11 @@ constexpr uint32_t kWeapon = 0x2235C33;
 constexpr uint32_t kVoiceStart = 0x432AB4;     // (line)
 constexpr uint32_t kVoiceUpdate = 0x432E08;    // (line), seconds in f1
 constexpr uint32_t kVoiceSpeaker = 0xD8;       // the character that speaks, 0 for a voice without a body
-rt::GenFn g_strike_effect = nullptr, g_voice_start = nullptr, g_voice_update = nullptr;
+constexpr uint32_t kDeleteCharacter = 0x121E24;  // (character)
+constexpr uint32_t kParent = 0x150;
+constexpr uint32_t kChildren = 0x154;          // a list of kChildSize bytes for each child
+constexpr uint32_t kChildSize = 0xF0, kChildObject = 0xC0;
+rt::GenFn g_strike_effect = nullptr, g_voice_start = nullptr, g_voice_update = nullptr, g_delete_character = nullptr;
 
 struct Speaker {
     uint32_t object, type;
@@ -76,6 +80,19 @@ void voice_update(PPUContext& c, GuestMemory& m) {
     g_voice_update(c, m);
 }
 
+// The game takes all objects out of the world first and frees them after that. An object that joins a character between the two steps would keep a freed parent.
+void delete_character(PPUContext& c, GuestMemory& m) {
+    const uint32_t character = uint32_t(c.gpr[3]), list = rd(m, character + kChildren);
+    const uint32_t count = list ? m.read<uint16_t>(list + 8) : 0, first = list ? rd(m, list) : 0;
+    for (uint32_t i = 0; i < count; ++i) {
+        const uint32_t child = rd(m, first + i * kChildSize + kChildObject);
+        if (!child || rd(m, child + kParent) != character) continue;
+        SLY4_INFO("fix: the object 0x%08X was still on a character that is freed", child);
+        m.write<uint32_t>(child + kParent, 0);
+    }
+    g_delete_character(c, m);
+}
+
 rt::GenFn replace(uint32_t function, rt::GenFn with) {
     const rt::GenFn original = rt::replace_function(function, with);
     if (!original) SLY4_ERROR("fix: 0x%x is not in the function table", function);
@@ -88,6 +105,7 @@ void install_game_fixes() {
     g_strike_effect = replace(kStrikeEffect, strike_effect);
     g_voice_start = replace(kVoiceStart, voice_start);
     g_voice_update = replace(kVoiceUpdate, voice_update);
+    g_delete_character = replace(kDeleteCharacter, delete_character);
 }
 
 }  // namespace sly4
