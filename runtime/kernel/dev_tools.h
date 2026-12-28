@@ -28,6 +28,10 @@ uint32_t dev_call(PPUContext& c, GuestMemory& m, uint32_t fn, std::initializer_l
 // Starts a job by its number, at the goal with this name hash or at its first goal. false: there is no such job.
 bool dev_start_job(PPUContext& c, GuestMemory& m, int job, uint32_t goal = 0);
 void dev_go_to_goal(PPUContext& c, GuestMemory& m, uint32_t goal);
+bool dev_title_seen();
+// False while a film runs. It then ends the film, because a jump out of it would leave the edge smoothing off.
+bool dev_can_jump(GuestMemory& m);
+void dev_place(const std::string& name, double settles);  // ends the measurement at a place and begins the next one
 void dev_goal_log(bool on);  // logs every job, goal and level change
 
 void dev_loading_screen(std::shared_ptr<PpuThread> t);  // the game started its thread for the loading screen

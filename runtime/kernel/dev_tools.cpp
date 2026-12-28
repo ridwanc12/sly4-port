@@ -326,6 +326,33 @@ void dev_go_to_goal(PPUContext& c, GuestMemory& m, uint32_t goal) {
     call(c, m, kTeleportToGoal, {rd(m, kEpisodeManager), goal, 1, 0});
 }
 
+bool dev_title_seen() { return g_title_seen; }
+
+bool dev_can_jump(GuestMemory& m) {
+    constexpr double kGivesUp = 60;
+    static double since = -1;
+    const uint32_t game = rd(m, kGame);
+    if (!g_title_seen || !game || m.read<uint8_t>(kSmoothing)) {
+        since = -1;
+        return true;
+    }
+    const double t = now();
+    if (since < 0) since = t;
+    const uint32_t scene = rd(m, game + 0x14);
+    for (uint32_t at : {uint32_t(kJobFilm), scene, scene + m.read<uint16_t>(game + 6)})
+        if (const uint32_t film = rd(m, at); film && rd(m, film) == kFilmType) m.write<uint32_t>(film + 0x114, 1);
+    if (t < since + kGivesUp) return false;
+    SLY4_WARN("dev: a film did not end, the edge smoothing stays off");
+    since = -1;
+    return true;
+}
+
+void dev_place(const std::string& name, double settles) {
+    place_done();
+    g_place.name = name;
+    g_place.from = now() + settles;
+}
+
 void dev_goal_log(bool on) { g_log = on; }
 
 void dev_loading_screen(std::shared_ptr<PpuThread> t) {
@@ -421,8 +448,8 @@ void dev_tick(PPUContext& c, GuestMemory& m) {
         it->second = state;
     }
     if (g_warps.empty()) return;
-    static double film_since = -1;  // the jump is due and waits for the end of a film
-    if (film_since >= 0) {
+    static bool due = false;  // the jump waits only for the end of a film
+    if (due) {
     } else if (g_warps.front().from_title) {
         constexpr double kGivesUp = 60;
         if (!g_title_seen && t < kGivesUp) return;
@@ -435,17 +462,8 @@ void dev_tick(PPUContext& c, GuestMemory& m) {
     Warp w = g_warps.front();
     place_done();
     if (w.job == "end") return kernel().request_exit(0);
-    // A jump out of a film would leave the edge smoothing off, so the film ends first, as if it were over.
-    if (g_title_seen && !m.read<uint8_t>(kSmoothing)) {
-        constexpr double kGivesUp = 60;
-        if (film_since < 0) film_since = t;
-        const uint32_t scene = rd(m, game + 0x14);
-        for (uint32_t at : {uint32_t(kJobFilm), scene, scene + m.read<uint16_t>(game + 6)})
-            if (const uint32_t film = rd(m, at); film && rd(m, film) == kFilmType) m.write<uint32_t>(film + 0x114, 1);
-        if (t < film_since + kGivesUp) return;
-        SLY4_WARN("dev: a film did not end, the edge smoothing stays off");
-    }
-    film_since = -1;
+    due = !dev_can_jump(m);
+    if (due) return;
     if (!g_title_seen) SLY4_WARN("dev: this jump comes before the title screen, so the game does not smooth edges");
     if (w.percent >= 0) w.goal = int(n) * w.percent / 100;
     if (w.job.empty() && w.goal >= 0) g_place.name = std::to_string(g_job_running) + ":" + std::to_string(w.goal);
