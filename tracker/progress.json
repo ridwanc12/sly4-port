@@ -1,5 +1,5 @@
 {
- "now": "60 fps in the whole game. Pictures at 1080p are compared with 720p, then the 15 jobs that are left are measured.",
+ "now": "60 fps in the whole game. The 15 jobs that are left are measured at 1080p.",
  "speed": {
   "fps": 88,
   "where": "First job of episode 2, 1920x1080, player at rest",
@@ -76,7 +76,11 @@
      true
     ],
     [
-     "Pictures at 1080p look the same as at 720p",
+     "Pictures at 1080p look the same as at 720p in one job",
+     true
+    ],
+    [
+     "Pictures at 1080p looked at in all episodes",
      false
     ],
     [
