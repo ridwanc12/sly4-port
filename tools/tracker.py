@@ -9,7 +9,7 @@ EPISODES = [("Prologue", 0, 1), ("Episode 1", 1, 8), ("Episode 2", 9, 8), ("Epis
             ("Episode 5", 34, 7), ("Epilogue", 41, 1)]  # name, first job, number of jobs
 FIRST_COMMIT = "677e67d"  # the last commit before this repository
 PAUSE_MS = 100
-STATES = {"none": ("Not measured yet", "\u2013"), "slow": ("Below the target", "\u2715"), "pause": ("On target, with a short pause", "!"),
+STATES = {"none": ("Not measured yet", "\u2013"), "crash": ("Crashed in a test", "\u2715"), "slow": ("Below the target", "\u2193"), "pause": ("On target, with a short pause", "!"),
           "60": ("Steady 60 fps", "60"), "90": ("Steady 90 fps", "90"), "120": ("Steady 120 fps", "120"), "165": ("Steady 165 fps", "165")}
 
 
@@ -24,6 +24,8 @@ def read_tour(path, rate, lines):
     for line in open(path, encoding="utf-8", errors="replace"):
         if m := re.match(r"== job (\d+)", line):
             part = jobs[m[1]] = {"rate": rate, "lines": lines, "date": date, "places": 0, "late": 0, "worst": 0.0, "frames": 0, "loads": 0}
+        elif "exce\u00e7\u00e3o" in line and part:
+            part["crash"] = True
         elif m := re.match(r"place .*: (\d+) frames, .* worst ([\d.]+) ms, (\d+) late, (\d+) at 30 fps(?: by the game, (\d+) loading screens, ([\d.]+) ms)?", line):
             part["places"] += 1
             part["frames"] += int(m[1])
@@ -36,6 +38,8 @@ def read_tour(path, rate, lines):
 def state(job):
     if not job or not job["places"]:
         return "none"
+    if job.get("crash"):
+        return "crash"
     if job["late"] > 0.02 * job["frames"]:
         return "slow"
     return "pause" if job["worst"] > PAUSE_MS else str(job["rate"])
@@ -155,7 +159,7 @@ header{{display:flex;justify-content:space-between;align-items:end;flex-wrap:wra
 .ms.now{{border-left:0}}
 .episode{{display:flex;align-items:center;gap:12px;margin:6px 0}} .episode .name{{width:80px;color:var(--soft);font-size:13px}} .cells{{display:flex;gap:4px;flex-wrap:wrap}}
 .cell{{display:inline-grid;place-items:center;width:42px;height:32px;border-radius:5px;font-size:13px;font-weight:600;background:var(--grid);color:var(--soft)}} .cell.small{{width:30px;height:20px;font-size:11px;margin-right:6px}}
-.s60{{background:var(--blue);color:#fff}} .s90{{background:var(--deep);color:#fff}} .s120,.s165{{background:var(--good);color:#fff}} .spause{{background:var(--warn);color:#0b0b0b}} .sslow{{background:var(--bad);color:#fff}}
+.s60{{background:var(--blue);color:#fff}} .s90{{background:var(--deep);color:#fff}} .s120,.s165{{background:var(--good);color:#fff}} .spause{{background:var(--warn);color:#0b0b0b}} .sslow,.scrash{{background:var(--bad);color:#fff}}
 .legend{{display:flex;flex-wrap:wrap;gap:6px 18px;margin-top:14px;font-size:13px;color:var(--soft)}} .legend>span{{display:flex;align-items:center}}
 .chart{{position:relative;padding-top:24px}} .row,.lines{{display:grid;grid-template-columns:220px 1fr;align-items:center}} .row{{height:34px}} .row .name{{font-size:14px}} .plot{{position:relative;height:18px}}
 .row .plot i{{position:absolute;inset:0 auto 0 0;background:var(--blue);border-radius:0 4px 4px 0}} .row em{{position:absolute;font-style:normal;font-size:13px;padding-left:8px;line-height:18px;background:var(--card);z-index:2}}

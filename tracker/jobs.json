@@ -147,61 +147,68 @@
   "late": 1,
   "worst": 50.12,
   "frames": 1202,
-  "loads": 0
+  "loads": 0,
+  "crash": true
  },
  "15": {
   "rate": 60,
-  "lines": 720,
-  "date": "2026-12-27",
+  "lines": 1080,
+  "date": "2026-12-28",
   "places": 5,
   "late": 0,
-  "worst": 18.97,
-  "frames": 1505
+  "worst": 17.83,
+  "frames": 1505,
+  "loads": 0
  },
  "16": {
   "rate": 60,
-  "lines": 720,
-  "date": "2026-12-27",
+  "lines": 1080,
+  "date": "2026-12-28",
   "places": 5,
   "late": 0,
-  "worst": 18.23,
-  "frames": 1505
+  "worst": 17.36,
+  "frames": 1505,
+  "loads": 0
  },
  "17": {
   "rate": 60,
-  "lines": 720,
-  "date": "2026-12-27",
+  "lines": 1080,
+  "date": "2026-12-28",
   "places": 5,
   "late": 0,
-  "worst": 19.06,
-  "frames": 1505
+  "worst": 17.31,
+  "frames": 1505,
+  "loads": 0
  },
  "18": {
   "rate": 60,
-  "lines": 720,
-  "date": "2026-12-27",
+  "lines": 1080,
+  "date": "2026-12-28",
   "places": 5,
-  "late": 1,
-  "worst": 33.94,
-  "frames": 1354
+  "late": 0,
+  "worst": 34.12,
+  "frames": 1355,
+  "loads": 0
  },
  "19": {
   "rate": 60,
-  "lines": 720,
-  "date": "2026-12-27",
+  "lines": 1080,
+  "date": "2026-12-28",
   "places": 5,
   "late": 0,
-  "worst": 18.02,
-  "frames": 1505
+  "worst": 17.2,
+  "frames": 1505,
+  "loads": 0
  },
  "20": {
   "rate": 60,
-  "lines": 720,
-  "date": "2026-12-27",
+  "lines": 1080,
+  "date": "2026-12-28",
   "places": 5,
   "late": 0,
-  "worst": 34.45,
-  "frames": 1355
+  "worst": 33.88,
+  "frames": 1355,
+  "loads": 0
  },
  "21": {
   "rate": 60,

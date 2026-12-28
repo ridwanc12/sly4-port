@@ -1,5 +1,5 @@
 {
- "now": "60 fps in the whole game. The 15 jobs that are left are measured at 1080p.",
+ "now": "A crash in one test of episode 2, job 6 is looked into: a scene restarted and the game used something that was already gone.",
  "speed": {
   "fps": 88,
   "where": "First job of episode 2, 1920x1080, player at rest",
@@ -231,6 +231,14 @@
   }
  ],
  "log": [
+  [
+   "2026-12-28",
+   "All 42 jobs measured, 36 of them at 1080p: 60 fps at the test places, apart from single late frames and loading screens."
+  ],
+  [
+   "2026-12-28",
+   "First crash found by the tests, in episode 2, job 6, when a scene started again. It happened once in two runs of this place."
+  ],
   [
    "2026-12-28",
    "The three pauses are no speed faults: loading screens after a checkpoint or after a jump of the test."
