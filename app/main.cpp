@@ -115,7 +115,7 @@ struct Args {
     long frames = 0;  // 0 = until the window is closed
     long seconds = 0;  // 0 = no limit for the game
     long ring = 0;     // last calls printed with the summary
-    std::string dump_mem;  // "addr,size,file" written at the end
+    std::string dump_mem;  // "addr,size,file[;...]" written at the end
     std::string rsx_capture;  // "frame,file"
     std::string watch;        // guest address of a 128-byte line whose changes are logged
     std::string ppu_profile;  // PPU thread name sampled by --ppu-profile
@@ -327,19 +327,18 @@ std::string g_dump_mem;
 bool game_over() { return g_kernel && g_kernel->exited(); }
 int game_status() { return g_kernel ? g_kernel->exit_status() : 0; }
 
-// --dump-mem addr,size,file (numbers in hex or decimal).
-void dump_memory() {
-    if (!g_mem || g_dump_mem.empty()) return;
+// --dump-mem addr,size,file[;addr,size,file...] (numbers in hex or decimal).
+void dump_range(const std::string& spec) {
     char* end = nullptr;
-    const unsigned long addr = std::strtoul(g_dump_mem.c_str(), &end, 0);
+    const unsigned long addr = std::strtoul(spec.c_str(), &end, 0);
     const unsigned long size = *end == ',' ? std::strtoul(end + 1, &end, 0) : 0;
     if (*end != ',' || !size) {
-        SLY4_ERROR("--dump-mem: use endereço,tamanho,arquivo");
+        SLY4_ERROR("--dump-mem: use addr,size,file");
         return;
     }
     FILE* f = std::fopen(end + 1, "wb");
     if (!f) {
-        SLY4_ERROR("--dump-mem: não foi possível gravar %s", end + 1);
+        SLY4_ERROR("--dump-mem: cannot write %s", end + 1);
         return;
     }
     // Page by page: pages that are not committed read as zeros (fwrite would stop at them).
@@ -488,7 +487,11 @@ bool start_presses(const std::string& spec) {
     if (g_kernel) g_kernel->print_summary();
     sly4::spu_native_summary();
     if (g_renderer) g_renderer->summary();
-    dump_memory();
+    if (g_mem && !g_dump_mem.empty())
+        for (size_t at = 0, end; at <= g_dump_mem.size(); at = end + 1) {
+            end = std::min(g_dump_mem.find(';', at), g_dump_mem.size());
+            dump_range(g_dump_mem.substr(at, end - at));
+        }
     std::fflush(stderr);
     std::_Exit(code);
 }
@@ -503,6 +506,11 @@ LONG WINAPI on_unhandled(EXCEPTION_POINTERS* e) {
     const sly4::PpuThread* t = sly4::current_thread();
     SLY4_ERROR("exceção 0x%08lX no host%s; LR do convidado 0x%08llX", e->ExceptionRecord->ExceptionCode,
                t ? (" na thread " + t->name).c_str() : "", t ? static_cast<unsigned long long>(t->ctx.lr) : 0ull);
+    for (int i = 0; t && i < 32; i += 8) {
+        char line[160];
+        for (int k = 0, at = 0; k < 8; ++k) at += std::snprintf(line + at, sizeof(line) - at, " %08X", uint32_t(t->ctx.gpr[i + k]));
+        SLY4_ERROR("r%-2d%s", i, line);
+    }
     stop_with_summary(5);
 }
 
