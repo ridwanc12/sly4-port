@@ -48,6 +48,7 @@ struct Warp {
     int percent = -1;    // or by its place among the goals of the level
     uint32_t hash = 0;   // or by the hash of its name
     bool restart = false;  // the scene that runs starts again
+    bool hub = false, hideout = false;  // the free world or the hideout of the job's episode
     double at = -1;
     bool after_place = false;  // at counts from the start of the measurement at the place before
 };
@@ -294,6 +295,8 @@ bool dev_warp(const std::string& spec) {
         w.job = item.substr(0, std::min(at, colon));
         if (colon < at && item.compare(colon + 1, 2, "h_") == 0) w.hash = uint32_t(std::strtoul(item.c_str() + colon + 3, nullptr, 16));
         else if (colon < at && item.compare(colon + 1, at - colon - 1, "restart") == 0) w.restart = true;
+        else if (colon < at && item.compare(colon + 1, at - colon - 1, "hub") == 0) w.hub = true;
+        else if (colon < at && item.compare(colon + 1, at - colon - 1, "hideout") == 0) w.hideout = true;
         else if (colon < at) (item[at - 1] == '%' ? w.percent : w.goal) = std::atoi(item.c_str() + colon + 1);
         w.after_place = item[at + 1] == '+';
         w.at = std::strtod(item.c_str() + at + 1, nullptr);
@@ -417,7 +420,7 @@ void dev_tick(PPUContext& c, GuestMemory& m) {
     if (w.percent >= 0) w.goal = int(n) * w.percent / 100;
     if (w.job.empty() && w.goal >= 0) g_place.name = std::to_string(g_job_running) + ":" + std::to_string(w.goal);
     if (w.restart) g_place.name = std::to_string(g_job_running) + ":restart";
-    if (!w.job.empty()) g_place.name = w.job + " start";
+    if (!w.job.empty()) g_place.name = w.job + (w.hub ? " hub" : w.hideout ? " hideout" : " start");
     g_place.from = t + kPlaceSettles;
     g_ready_at = -1;
     g_jump_at = t;
@@ -445,8 +448,8 @@ void dev_tick(PPUContext& c, GuestMemory& m) {
         SLY4_ERROR("dev: no such job: %s", w.job.c_str());
         return;
     }
-    const uint32_t ok = call(c, m, kStartJob, {mgr, jobs + uint32_t(i) * kJobSize, w.hash, 0, 0, 0, 0, 0, 1});
-    SLY4_INFO("dev: %.1f s start job %d %s -> %u", t, i, text(m, jobs + uint32_t(i) * kJobSize).c_str(), ok);
+    const uint32_t ok = call(c, m, kStartJob, {mgr, jobs + uint32_t(i) * kJobSize, w.hash, w.hub, w.hideout, 0, 0, 0, 1});
+    SLY4_INFO("dev: %.1f s start %s %d %s -> %u", t, w.hub ? "free world of job" : w.hideout ? "hideout of job" : "job", i, text(m, jobs + uint32_t(i) * kJobSize).c_str(), ok);
 }
 
 }  // namespace sly4
