@@ -1,25 +1,27 @@
 # Plan
 
-**Goal:** all of Sly 4 at 1920x1080 with 120 frames per second or more, with correct behaviour. 165 is the stretch goal. The reference PC has a Ryzen 5 3600 (6 cores), an RTX 3060 and a 165 Hz monitor.
+**Goal:** all of Sly 4 at 1920x1080 as fast as possible, with correct behaviour. The speed grows in steps: 60 frames per second in the whole game, then 90, then 120, then more. The work for a higher speed starts only after the speed before it is reached. The reference PC has a Ryzen 5 3600 (6 cores), an RTX 3060 and a 165 Hz monitor.
 
 ## Where the time goes
 
-A heavy scene of episode 2, 1280x720, player at rest, measured on 2026-12-26:
+A heavy scene of episode 2, player at rest, without a cap. Parts measured on 2026-12-26, the complete frame and the card on 2026-12-28:
 
-| Part of a frame | Time | Limit at 120 | Limit at 165 |
-|---|---|---|---|
-| Complete frame | 11.1 ms (90 fps) | 8.3 ms | 6.1 ms |
-| Main thread, own work | 6.5 ms | fits | too much |
-| Main thread, wait for a chain of SPU jobs | 4 ms | too much on top of its own work | too much |
-| SPU work, all threads together | 40 ms, 6.7 ms for each of 6 threads | fits only if it is spread well | too much |
-| Graphics thread | 5.6 ms | fits | almost no room |
-| Graphics card, 720p | 4.8 ms | not known for 1080p | not known for 1080p |
+| Part of a frame | Time | Limit at 60: 16.7 ms | Limit at 90: 11.1 ms | Limit at 120: 8.3 ms |
+|---|---|---|---|---|
+| Complete frame | about 11.3 ms (85 to 91 fps) | fits | at the limit | too much |
+| Main thread, own work | 6.5 ms | fits | fits | fits |
+| Main thread, wait for a chain of SPU jobs | 4 ms | fits | at the limit together with its own work | too much on top of its own work |
+| SPU work, all threads together | 40 ms, 6.7 ms for each of 6 threads | fits | fits | fits only if it is spread well |
+| Graphics thread | 5.6 ms | fits | fits | fits |
+| Graphics card, 1920x1080 | 4.1 to 4.2 ms, 3.3 to 3.6 ms at 1280x720 | fits | fits | fits |
 
 What this means:
 
-- **120 is realistic.** The frame needs 25 % less time. Most of it is the wait for SPU jobs, and there are known methods for that.
-- **165 with only real frames is not proven.** The main thread alone needs more than the whole 6.1 ms. It needs native versions of many game functions, or frames that overlap.
-- **1080p must be measured early.** It has 2.25 times the pixels. If the card were limited only by pixels, 4.8 ms would become 10.8 ms, which is too much for 120. The clock of the card was not recorded, so the true number can be better.
+- **60 has room in this scene.** What is left for 60 is to measure the other jobs and to remove pauses.
+- **90 is close in this scene.** Heavier scenes are not known yet.
+- **1080p costs almost nothing here.** Two runs of each size overlap (87 to 90 fps at 720p, 85 to 91 at 1080p). So all steps are measured at 1080p.
+- **120 needs about 25 % less time for each frame.** Most of it is the wait for SPU jobs, and there are known methods for that.
+- **165 with only real frames is not proven.** The main thread alone needs more than the whole 6.1 ms.
 
 ## Milestones
 
@@ -28,20 +30,23 @@ Each one has a check that runs without a person.
 ### 1. Own repository
 Builds from this folder, and all accuracy checks pass. *Check:* `tools/check.sh` shows 0 different, and one scene runs as fast as before.
 
-### 2. Two early tests
-They can change the plan, so they come before the long work.
-- **Game clock at 120:** play the same recorded input at 60 and 120 in a light scene. Compare distance, speed, jump height and timers from the memory of the game.
-- **1080p:** draw at 1.5 times the size and measure the graphics card.
+### 2. 60 in the whole game
+At 1920x1080, or fairly close to 60. A few short pauses go on a list and do not stop the work for 90.
+- Draw at 1.5 times the size of the console and compare the pictures with 720p.
+- Measure the 15 jobs that are left, and find the pauses in three jobs.
+- Look at minigames, hideouts and free roaming, which are not part of the jobs.
 
-*Check:* a list of what breaks at 120, and one number for the card at 1080p.
+*Check:* five places in each of the 42 jobs hold 60, with clean sound, and the same scenes look right.
 
-### 3. 60 everywhere at 720p
-Measure the 15 jobs that are left, find the pauses in three jobs. *Check:* five places in each of the 42 jobs hold 60, with clean sound.
+### 3. 90 in the whole game
+- **Game clock:** play the same recorded input at 60 and 90 in a light scene. Compare distance, speed, jump height and timers from the memory of the game. Then find each place that counts frames and not time, and give it the real time. Film scenes run at 30 by design and need their own answer.
+- **Speed:** the first methods of the list below, only as far as the slowest jobs need them.
 
-### 4. 1080p
-Every size in the renderer becomes the size of the console times a scale. Picture effects that run on the SPUs, such as MLAA, move to the graphics card where they are used. *Check:* pictures match the 720p version, and the card stays under 7 ms.
+*Check:* all 42 jobs hold 90 at 1080p, and the same input gives the same values at 60 and 90.
 
-### 5. Fast enough for 120
+### 4. 120 in the whole game
+The rest of the list, and the game clock again at 120. *Check:* all 42 jobs hold 120 at 1080p. Report the slowest 1 % and the longest frame, not only the mean.
+
 One change at a time, old and new program in turn. A change stays only if it is faster and all checks show 0 different.
 
 | Order | Method | Result in other ports |
@@ -54,23 +59,18 @@ One change at a time, old and new program in turn. A change stays only if it is 
 | 6 | Let two frames overlap | Killzone: 108 to 129 fps |
 | 7 | Hot functions of the main thread as C++ | Drakengard 3: 72 to 114 fps with 250 functions |
 
-The results come from other games and other PCs. They do not add up.
+The results come from other games and other PCs. They do not add up. Picture effects that run on the SPUs, such as MLAA, move to the graphics card where a scene needs it.
 
-*Check:* all 42 jobs hold 120 at 1080p. Report the slowest 1 % and the longest frame, not only the mean.
+### 5. Automatic play of the whole game
+Walks through all goals of the 42 jobs in story order with one save file, then the minigames, hideouts and free roaming. It finds stops, falls out of the world, black pictures and missing sound. *Check:* a report with one row for each goal. A small version of it is used from milestone 2 on.
 
-### 6. Correct at 120
-Find each place that counts frames and not time, and give it the real time. Film scenes run at 30 by design and need their own answer. *Check:* the automatic play gives the same values at 30, 60 and 120.
-
-### 7. Automatic play of the whole game
-Walks through all goals of the 42 jobs in story order with one save file, then the minigames, hideouts and free roaming. It finds stops, falls out of the world, black pictures and missing sound. *Check:* a report with one row for each goal. A small version of it is used from milestone 3 on.
-
-### 8. A comfortable program
+### 6. A comfortable program
 Borderless window, settings, controller with vibration and correct button pictures, saves, local trophies, crash report, and a setup that builds the game from the disc copy of the player. *Check:* from an empty folder to the title without a manual step.
 
-### 9. 165 and more
-Real frames as far as possible. If the main thread stays the limit, show generated frames between real ones, as an option. This costs some input delay.
+### 7. More than 120
+Real frames as far as possible, up to the 165 Hz of the monitor. If the main thread stays the limit, show generated frames between real ones, as an option. This costs some input delay.
 
-### 10. Short test by a person
+### 8. Short test by a person
 About ten places that open with one click, with one sentence for what should be visible.
 
 ## Rules

@@ -2,7 +2,7 @@
 
 A native Windows version of Sly Cooper: Thieves in Time. It translates the program from your own PS3 disc copy into C++ and builds it with a runtime that replaces the PS3 system: kernel, files, sound, controller, SPUs and the RSX graphics chip on Vulkan 1.3.
 
-The goal is the whole game at 1920x1080 with 120 frames per second or more. The plan is in [PLAN.md](PLAN.md).
+The goal is the whole game at 1920x1080, first with 60 frames per second, then 90, then 120 and more. The plan is in [PLAN.md](PLAN.md).
 
 This repository contains no part of the game. You need your own disc copy (USA, BCUS98247), and everything that is made from it stays on your PC. Read [DISCLAIMER.md](DISCLAIMER.md).
 

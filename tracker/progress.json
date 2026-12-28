@@ -1,17 +1,17 @@
 {
- "now": "The new repository builds and passes all accuracy checks. Drawing at 1080p is written and waits for its first test, which needs a PC without another game.",
+ "now": "60 fps in the whole game. Pictures at 1080p are compared with 720p, then the 15 jobs that are left are measured.",
  "speed": {
-  "fps": 90,
-  "where": "First job of episode 2, 1280x720, player at rest",
-  "date": "2026-12-26",
-  "note": "From the older copy of the program. It will be measured again here."
+  "fps": 88,
+  "where": "First job of episode 2, 1920x1080, player at rest",
+  "date": "2026-12-28",
+  "note": "Mean of two runs, 85 and 91. No clear difference to 1280x720: 87 and 90."
  },
  "frame": {
-  "where": "Same scene, 1280x720, 2026-12-26",
+  "where": "Same scene. Complete frame and card at 1920x1080 on 2026-12-28, the other parts on 2026-12-26",
   "parts": [
    {
     "name": "Complete frame",
-    "ms": 11.1,
+    "ms": 11.3,
     "note": "The main thread works about 6.5 ms and waits about 4 ms for SPU jobs"
    },
    {
@@ -30,9 +30,9 @@
     "note": "Prepares the draws for the card"
    },
    {
-    "name": "Graphics card at 720p",
-    "ms": 4.8,
-    "note": "1080p has 2.25 times the pixels and is not measured yet"
+    "name": "Graphics card at 1080p",
+    "ms": 4.1,
+    "note": "3.3 to 3.6 ms at 720p. The card has room"
    }
   ]
  },
@@ -59,31 +59,25 @@
     ],
     [
      "One scene runs as fast as before",
-     false
+     true
     ]
    ]
   },
   {
-   "name": "Two early tests",
-   "goal": "Know what breaks at 120 fps and what 1080p costs",
-   "steps": [
-    [
-     "Same input at 60 and 120 fps, values compared",
-     false
-    ],
-    [
-     "Picture at 1080p, card measured",
-     false
-    ]
-   ]
-  },
-  {
-   "name": "60 fps everywhere at 720p",
-   "goal": "All 42 jobs, clean sound",
+   "name": "60 fps in the whole game",
+   "goal": "All 42 jobs at 1080p, or fairly close, clean sound",
    "steps": [
     [
      "Jobs of episodes 1 to 3 and the first 3 of episode 4 measured",
      true
+    ],
+    [
+     "Drawing at 1080p written, card measured",
+     true
+    ],
+    [
+     "Pictures at 1080p look the same as at 720p",
+     false
     ],
     [
      "The 15 jobs that are left",
@@ -92,39 +86,43 @@
     [
      "Pauses in 3 jobs explained or fixed",
      false
-    ]
-   ]
-  },
-  {
-   "name": "1080p",
-   "goal": "Sharp picture, same look, card under 7 ms",
-   "steps": [
-    [
-     "Drawing at a larger size written",
-     true
     ],
     [
-     "Pictures at 1080p look right in all episodes",
-     false
-    ],
-    [
-     "SPU picture effects on the card",
-     false
-    ],
-    [
-     "Card under 7 ms in heavy scenes",
+     "Minigames, hideouts, free roaming looked at",
      false
     ]
    ]
   },
   {
-   "name": "Fast enough for 120 fps",
-   "goal": "All 42 jobs at 1080p",
+   "name": "90 fps in the whole game",
+   "goal": "All 42 jobs at 1080p, same physics and timers as at 60",
    "steps": [
     [
-     "Cheaper SPU transfers and searches",
+     "Same input at 60 and 90 fps, values compared",
      false
     ],
+    [
+     "Places that count frames get the real time",
+     false
+    ],
+    [
+     "Film scenes",
+     false
+    ],
+    [
+     "Slowest jobs made faster",
+     false
+    ],
+    [
+     "All jobs measured at 90",
+     false
+    ]
+   ]
+  },
+  {
+   "name": "120 fps in the whole game",
+   "goal": "All 42 jobs at 1080p, same physics and timers as at 60",
+   "steps": [
     [
      "Heaviest SPU jobs as native code",
      false
@@ -142,29 +140,11 @@
      false
     ],
     [
+     "Same values at 30, 60, 90 and 120",
+     false
+    ],
+    [
      "All jobs measured at 120",
-     false
-    ]
-   ]
-  },
-  {
-   "name": "Correct at 120 fps",
-   "goal": "Same physics, timers and minigames as at 60",
-   "steps": [
-    [
-     "List of places that count frames",
-     false
-    ],
-    [
-     "Each place gets the real time",
-     false
-    ],
-    [
-     "Film scenes",
-     false
-    ],
-    [
-     "Same values at 30, 60 and 120",
      false
     ]
    ]
@@ -206,8 +186,8 @@
    ]
   },
   {
-   "name": "165 fps and more",
-   "goal": "Stretch goal",
+   "name": "More than 120 fps",
+   "goal": "Up to the 165 Hz of the monitor",
    "steps": [
     [
      "As many real frames as possible",
@@ -235,6 +215,14 @@
   }
  ],
  "log": [
+  [
+   "2026-12-28",
+   "1080p measured for the first time: no clear loss against 720p in a heavy scene, 85 to 91 fps. The card needs 4.1 ms of 16.7."
+  ],
+  [
+   "2026-12-28",
+   "New order of the goals: 60 fps in the whole game, then 90, then 120, then more."
+  ],
   [
    "2026-12-27",
    "First version of 1080p drawing, not tested in the game yet."
