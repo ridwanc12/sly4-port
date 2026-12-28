@@ -1,5 +1,6 @@
 #include "kernel/game_fixes.h"
 
+#include <unordered_map>
 #include <vector>
 
 #include "core/log.h"
@@ -13,7 +14,15 @@ constexpr uint32_t kStrikeEffect = 0x84584;    // (event, script)
 constexpr uint32_t kFindObject = 0x4BB860;     // (script, name, 0)
 constexpr uint32_t kScripts = 0x10C2894;       // the loaded scripts: a tree of packages with a tree of scripts each
 constexpr uint32_t kWeapon = 0x2235C33;
-rt::GenFn g_strike_effect = nullptr;
+constexpr uint32_t kVoiceStart = 0x432AB4;     // (line)
+constexpr uint32_t kVoiceUpdate = 0x432E08;    // (line), seconds in f1
+constexpr uint32_t kVoiceSpeaker = 0xD8;       // the character that speaks, 0 for a voice without a body
+rt::GenFn g_strike_effect = nullptr, g_voice_start = nullptr, g_voice_update = nullptr;
+
+struct Speaker {
+    uint32_t object, type;
+};
+std::unordered_map<uint32_t, Speaker> g_speakers;  // by voice line
 
 uint32_t rd(GuestMemory& m, uint32_t at) { return m.is_committed(at, 4) ? m.read<uint32_t>(at) : 0; }
 
@@ -49,11 +58,36 @@ void strike_effect(PPUContext& c, GuestMemory& m) {
     g_strike_effect(c, m);
 }
 
+void voice_start(PPUContext& c, GuestMemory& m) {
+    const uint32_t line = uint32_t(c.gpr[3]);
+    g_voice_start(c, m);
+    const uint32_t object = rd(m, line + kVoiceSpeaker);
+    g_speakers[line] = {object, rd(m, object)};
+}
+
+// A voice line keeps the address of its speaker when a new job in the same level replaces the character. The first word of a freed object is not its type any more.
+void voice_update(PPUContext& c, GuestMemory& m) {
+    const uint32_t line = uint32_t(c.gpr[3]), object = rd(m, line + kVoiceSpeaker);
+    const auto known = g_speakers.find(line);
+    if (object && known != g_speakers.end() && known->second.object == object && rd(m, object) != known->second.type) {
+        SLY4_INFO("fix: the speaker 0x%08X of a voice line is gone", object);
+        m.write<uint32_t>(line + kVoiceSpeaker, 0);
+    }
+    g_voice_update(c, m);
+}
+
+rt::GenFn replace(uint32_t function, rt::GenFn with) {
+    const rt::GenFn original = rt::replace_function(function, with);
+    if (!original) SLY4_ERROR("fix: 0x%x is not in the function table", function);
+    return original;
+}
+
 }  // namespace
 
 void install_game_fixes() {
-    g_strike_effect = rt::replace_function(kStrikeEffect, strike_effect);
-    if (!g_strike_effect) SLY4_ERROR("fix: 0x%x is not in the function table", kStrikeEffect);
+    g_strike_effect = replace(kStrikeEffect, strike_effect);
+    g_voice_start = replace(kVoiceStart, voice_start);
+    g_voice_update = replace(kVoiceUpdate, voice_update);
 }
 
 }  // namespace sly4
