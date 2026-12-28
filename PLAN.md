@@ -1,6 +1,11 @@
 # Plan
 
-**Goal:** all of Sly 4 at 1920x1080 as fast as possible, with correct behaviour. The speed grows in steps: 60 frames per second in the whole game, then 90, then 120, then more. The work for a higher speed starts only after the speed before it is reached. The reference PC has a Ryzen 5 3600 (6 cores), an RTX 3060 and a 165 Hz monitor.
+**Goal:** all of Sly 4 on PC with correct behaviour, then as fast as this PC allows. The reference PC has a Ryzen 5 3600 (6 cores), an RTX 3060 and a 165 Hz monitor.
+
+The work has two stages (decided on 2026-12-28):
+
+1. **The whole game works** from the start to the end at 1920x1080 and 60 frames per second, or fairly close to 60.
+2. **Then it gets faster,** as far as it goes, without a fixed number as the target. The slowest scenes come first.
 
 ## Where the time goes
 
@@ -18,10 +23,9 @@ A heavy scene of episode 2, player at rest, without a cap. Parts measured on 202
 What this means:
 
 - **60 has room in this scene.** What is left for 60 is to measure the other jobs and to remove pauses.
-- **90 is close in this scene.** Heavier scenes are not known yet.
+- **The first 9 jobs run at 84 to 270 fps without a cap** (27 places, measured on 2026-12-28). The other 33 jobs are not measured without a cap yet.
 - **1080p costs almost nothing here.** Two runs of each size overlap (87 to 90 fps at 720p, 85 to 91 at 1080p). So all steps are measured at 1080p.
-- **120 needs about 25 % less time for each frame.** Most of it is the wait for SPU jobs, and there are known methods for that.
-- **165 with only real frames is not proven.** The main thread alone needs more than the whole 6.1 ms.
+- **120 is not proven.** In some scenes the main thread alone needs about 9 ms, and 120 leaves 8.3 ms for the complete frame.
 
 ## The translation method
 
@@ -45,8 +49,11 @@ Each one has a check that runs without a person.
 ### 1. Own repository
 Builds from this folder, and all accuracy checks pass. *Check:* `tools/check.sh` shows 0 different, and one scene runs as fast as before.
 
+## Stage 1: the whole game works
+
 ### 2. 60 in the whole game
-At 1920x1080, or fairly close to 60. A few short pauses go on a list and do not stop the work for 90.
+At 1920x1080, or fairly close to 60. A few short pauses go on a list and do not stop the work.
+- Explain and fix the two crashes that come after direct test jumps between jobs.
 - Draw at 1.5 times the size of the console and compare the pictures with 720p.
 - Measure the 15 jobs that are left at 1080p, then the other 27 again at 1080p.
 - Remove the pause at the first use of a picture effect. The driver needs up to 80 ms to prepare one while the game waits. The program keeps what it has seen and prepares it at the next start. The automatic play collects the full list, so that it is ready before the first game.
@@ -55,37 +62,35 @@ At 1920x1080, or fairly close to 60. A few short pauses go on a list and do not 
 *Check:* five places in each of the 42 jobs hold 60, with clean sound, and the same scenes look right.
 
 ### 3. Automatic play of the whole game
-Walks through all goals of the 42 jobs in story order with one save file, then the minigames, hideouts and free roaming. It finds stops, falls out of the world, black pictures and missing sound. It comes before 90, because its results at 60 are the reference for each higher speed. *Check:* a report with one row for each goal at 60. A small version of it is used from milestone 2 on.
+Walks through all goals of the 42 jobs in story order with one save file, then the minigames, hideouts and free roaming. It finds stops, falls out of the world, black pictures and missing sound. Its results at 60 are the reference for stage 2. *Check:* a report with one row for each goal at 60. A small version of it is used from milestone 2 on.
 
-### 4. 90 in the whole game
-- **Same game first:** see "A higher speed must not change the game" below. This comes before the work on speed.
-- **Speed:** the first methods of the list below, only as far as the slowest jobs need them.
+### 4. A comfortable program
+Borderless window, settings, controller with vibration and correct button pictures, saves, local trophies, crash report, and a setup that builds the game from the disc copy of the player and prepares all picture effects. *Check:* from an empty folder to the title without a manual step.
 
-*Check:* all 42 jobs hold 90 at 1080p, and all checks for the same game pass at 90.
+### 5. Short test by a person
+About ten places that open with one click, with one sentence for what should be visible. After this the game can be played from start to end at 60.
 
-### 5. 120 in the whole game
-The rest of the list. *Check:* all 42 jobs hold 120 at 1080p, and all checks for the same game pass at 120. Report the slowest 1 % and the longest frame, not only the mean.
+## Stage 2: as fast as possible
+
+### 6. The same game at any speed
+See "A higher speed must not change the game" below. This comes before the work on speed. *Check:* the automatic play finishes every goal at the higher speed, and all checks against 60 pass.
+
+### 7. Faster, slowest scenes first
+Measure all jobs without a cap and record where the time goes in the slowest scenes. That decides which method comes first, not the order in the table. Repeat until the methods that are left gain almost nothing. Report the slowest 1 % and the longest frame, not only the mean. Generated frames between real ones are an option at the end, they cost some input delay.
 
 One change at a time, old and new program in turn. A change stays only if it is faster and all checks show 0 different.
 
-| Order | Method | Result in other ports |
+| Number | Method | Result in other ports |
 |---|---|---|
 | 1 | Cheaper SPU transfers and block searches (branch `wip/spu-transfers`) | part of the SPU runtime cuts of inFAMOUS 2 |
 | 2 | Heaviest SPU jobs as C++ with AVX2, equal byte for byte | inFAMOUS 2: 45 to 54 fps on 4 cores |
 | 3 | Better order and spread of the SPU jobs, so that the main thread waits less | Ascension-R: 17 to 32 % more |
 | 4 | Keep vertices that do not change on the card, skip repeated state | Killzone: 13 to 15 % less graphics thread time |
 | 5 | Hot functions of the main thread as C++ | Drakengard 3: 72 to 114 fps with 250 functions |
+| 6 | Geometry work on the graphics card and fewer draw calls | inFAMOUS 2: 27 to 56 % more, on an i5-13600K |
+| 7 | A build tuned with a recorded play session | Killzone: 94 to 98 fps together with registers in local variables |
 
 The results come from other games and other PCs. They do not add up. Killzone went from 108 to 129 fps when the processor stopped waiting for the graphics card at each frame. This program already works that way, so that gain is not open here. Picture effects that run on the SPUs, such as MLAA, move to the graphics card where a scene needs it.
-
-### 6. A comfortable program
-Borderless window, settings, controller with vibration and correct button pictures, saves, local trophies, crash report, and a setup that builds the game from the disc copy of the player and prepares all picture effects. *Check:* from an empty folder to the title without a manual step.
-
-### 7. More than 120
-Real frames as far as possible, up to the 165 Hz of the monitor. If the main thread stays the limit, show generated frames between real ones, as an option. This costs some input delay.
-
-### 8. Short test by a person
-About ten places that open with one click, with one sentence for what should be visible.
 
 ## A higher speed must not change the game
 

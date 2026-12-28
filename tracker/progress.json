@@ -1,5 +1,5 @@
 {
- "now": "Paused. The comparison of the translation methods is finished. Next is the walk through all goals of episode 2, and two crashes that appear after many direct test jumps.",
+ "now": "New plan: first the whole game works at 60 fps, then it gets as fast as possible. Next are two crashes that come after direct test jumps, then the walk through all goals of episode 2.",
  "speed": {
   "fps": 89,
   "where": "First job of episode 2, 1920x1080, player at rest",
@@ -104,8 +104,8 @@
      true
     ],
     [
-     "No crash in the tests of any job",
-     true
+     "Two crashes after direct test jumps explained and fixed",
+     false
     ],
     [
      "Edge smoothing on the graphics card",
@@ -123,7 +123,7 @@
   },
   {
    "name": "Automatic play of the whole game",
-   "goal": "Every goal, minigame and hideout at 60 fps. The reference for each higher speed",
+   "goal": "Every goal, minigame and hideout at 60 fps, the story in order with one save",
    "steps": [
     [
      "Walk through the goals of a job",
@@ -152,70 +152,6 @@
    ]
   },
   {
-   "name": "90 fps in the whole game",
-   "goal": "All 42 jobs at 1080p, and the game plays the same as at 60",
-   "steps": [
-    [
-     "Same input at 60 and 90: movement, jumps, timers, button windows",
-     false
-    ],
-    [
-     "Places that count frames get the real time",
-     false
-    ],
-    [
-     "Film scenes and sound stay in step",
-     false
-    ],
-    [
-     "Automatic play finishes every goal at 90",
-     false
-    ],
-    [
-     "Slowest jobs made faster",
-     false
-    ],
-    [
-     "All jobs measured at 90",
-     false
-    ]
-   ]
-  },
-  {
-   "name": "120 fps in the whole game",
-   "goal": "All 42 jobs at 1080p, and the game plays the same as at 60",
-   "steps": [
-    [
-     "Heaviest SPU jobs as native code",
-     false
-    ],
-    [
-     "Less waiting of the main thread",
-     false
-    ],
-    [
-     "Less work for the graphics thread",
-     false
-    ],
-    [
-     "Frames overlap",
-     false
-    ],
-    [
-     "Same input at 60 and 120 gives the same game",
-     false
-    ],
-    [
-     "Automatic play finishes every goal at 120",
-     false
-    ],
-    [
-     "All jobs measured at 120",
-     false
-    ]
-   ]
-  },
-  {
    "name": "Comfortable program",
    "goal": "Setup, settings, controller, saves",
    "steps": [
@@ -234,20 +170,6 @@
    ]
   },
   {
-   "name": "More than 120 fps",
-   "goal": "Up to the 165 Hz of the monitor",
-   "steps": [
-    [
-     "As many real frames as possible",
-     false
-    ],
-    [
-     "Generated frames as an option",
-     false
-    ]
-   ]
-  },
-  {
    "name": "Your short test",
    "goal": "About ten places, a few minutes",
    "steps": [
@@ -260,9 +182,47 @@
      false
     ]
    ]
+  },
+  {
+   "name": "As fast as possible",
+   "goal": "No fixed number. The slowest scenes first, until little is left to gain",
+   "steps": [
+    [
+     "Same input at 60 and at a higher speed: movement, jumps, timers, button windows",
+     false
+    ],
+    [
+     "Places that count frames get the real time",
+     false
+    ],
+    [
+     "Film scenes and sound stay in step",
+     false
+    ],
+    [
+     "All jobs measured without a cap",
+     false
+    ],
+    [
+     "Time of the slowest scenes recorded",
+     false
+    ],
+    [
+     "Slowest scenes made faster",
+     false
+    ],
+    [
+     "Automatic play finishes every goal at the higher speed",
+     false
+    ]
+   ]
   }
  ],
  "log": [
+  [
+   "2026-12-28",
+   "Plan changed to two stages: the whole game at 60 fps first, then as fast as possible without a fixed target."
+  ],
   [
    "2026-12-28",
    "Translation method compared with the other PS3 ports and improved. The busiest functions need about a third less time, the heavy scene gains about 4 %. All 73,595 compared cases of the main code are equal."

@@ -19,7 +19,7 @@ Mostly, but it isn't finished, and nobody has played it from start to finish yet
 
 What has been tested is every job, minigame, free world and hideout, in short automatic runs at 1080p. They hold about 60 fps on a Ryzen 5 3600 with an RTX 3060. Film scenes run at 30, like on the PS3. Saving, sound and controllers work.
 
-The next goals are a full automatic playthrough at 60 fps, then 90 and 120. The faster modes stay off until it's clear that they don't break anything in the game. [PLAN.md](PLAN.md) has the details.
+The next goal is a full automatic playthrough at 60 fps. After that the port gets as fast as possible. Speeds above 60 stay off until it's clear that they don't break anything in the game. [PLAN.md](PLAN.md) has the details.
 
 ## What you need
 
