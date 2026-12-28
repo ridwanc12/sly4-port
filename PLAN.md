@@ -38,14 +38,17 @@ At 1920x1080, or fairly close to 60. A few short pauses go on a list and do not 
 
 *Check:* five places in each of the 42 jobs hold 60, with clean sound, and the same scenes look right.
 
-### 3. 90 in the whole game
-- **Game clock:** play the same recorded input at 60 and 90 in a light scene. Compare distance, speed, jump height and timers from the memory of the game. Then find each place that counts frames and not time, and give it the real time. Film scenes run at 30 by design and need their own answer.
+### 3. Automatic play of the whole game
+Walks through all goals of the 42 jobs in story order with one save file, then the minigames, hideouts and free roaming. It finds stops, falls out of the world, black pictures and missing sound. It comes before 90, because its results at 60 are the reference for each higher speed. *Check:* a report with one row for each goal at 60. A small version of it is used from milestone 2 on.
+
+### 4. 90 in the whole game
+- **Same game first:** see "A higher speed must not change the game" below. This comes before the work on speed.
 - **Speed:** the first methods of the list below, only as far as the slowest jobs need them.
 
-*Check:* all 42 jobs hold 90 at 1080p, and the same input gives the same values at 60 and 90.
+*Check:* all 42 jobs hold 90 at 1080p, and all checks for the same game pass at 90.
 
-### 4. 120 in the whole game
-The rest of the list, and the game clock again at 120. *Check:* all 42 jobs hold 120 at 1080p. Report the slowest 1 % and the longest frame, not only the mean.
+### 5. 120 in the whole game
+The rest of the list. *Check:* all 42 jobs hold 120 at 1080p, and all checks for the same game pass at 120. Report the slowest 1 % and the longest frame, not only the mean.
 
 One change at a time, old and new program in turn. A change stays only if it is faster and all checks show 0 different.
 
@@ -61,9 +64,6 @@ One change at a time, old and new program in turn. A change stays only if it is 
 
 The results come from other games and other PCs. They do not add up. Picture effects that run on the SPUs, such as MLAA, move to the graphics card where a scene needs it.
 
-### 5. Automatic play of the whole game
-Walks through all goals of the 42 jobs in story order with one save file, then the minigames, hideouts and free roaming. It finds stops, falls out of the world, black pictures and missing sound. *Check:* a report with one row for each goal. A small version of it is used from milestone 2 on.
-
 ### 6. A comfortable program
 Borderless window, settings, controller with vibration and correct button pictures, saves, local trophies, crash report, and a setup that builds the game from the disc copy of the player. *Check:* from an empty folder to the title without a manual step.
 
@@ -72,6 +72,22 @@ Real frames as far as possible, up to the 165 Hz of the monitor. If the main thr
 
 ### 8. Short test by a person
 About ten places that open with one click, with one sentence for what should be visible.
+
+## A higher speed must not change the game
+
+The game was made for at most 60 frames per second. Code that counts frames and not time runs too fast above that. Summaries of the RPCS3 wiki name wrong button inputs and softlocks above 60, but this is not confirmed here. A speed above 60 is reached only if all these checks pass. Until then it stays off in the program.
+
+| What can break | Check against 60 |
+|---|---|
+| Movement and physics | The same recorded input gives the same distance, speed, jump height and fall time |
+| Timers and scripts | Goal timers, doors, patrols and waves take the same number of seconds |
+| Button input | Short presses, double jumps and quick button scenes accept the same time window |
+| Enemies and bosses | Sight, attacks and damage over time are the same for each second |
+| Minigames | The same input gives the same result |
+| Film scenes, animation and sound | Same length, and the sound stays in step. Films run at 30 by design |
+| Progress | The automatic play finishes every goal that it finishes at 60 |
+
+Each fault gets one of two answers. The place that counts frames gets the real time, or the logic stays at 60 and only the picture is shown more often. If the faults do not end, the whole game logic stays at 60 and the program makes the pictures in between, which costs some input delay.
 
 ## Rules
 

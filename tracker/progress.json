@@ -98,11 +98,29 @@
    ]
   },
   {
-   "name": "90 fps in the whole game",
-   "goal": "All 42 jobs at 1080p, same physics and timers as at 60",
+   "name": "Automatic play of the whole game",
+   "goal": "Every goal, minigame and hideout at 60 fps. The reference for each higher speed",
    "steps": [
     [
-     "Same input at 60 and 90 fps, values compared",
+     "Walk through the goals of a job",
+     true
+    ],
+    [
+     "The whole story in order with one save",
+     false
+    ],
+    [
+     "Minigames, hideouts, free roaming",
+     false
+    ]
+   ]
+  },
+  {
+   "name": "90 fps in the whole game",
+   "goal": "All 42 jobs at 1080p, and the game plays the same as at 60",
+   "steps": [
+    [
+     "Same input at 60 and 90: movement, jumps, timers, button windows",
      false
     ],
     [
@@ -110,7 +128,11 @@
      false
     ],
     [
-     "Film scenes",
+     "Film scenes and sound stay in step",
+     false
+    ],
+    [
+     "Automatic play finishes every goal at 90",
      false
     ],
     [
@@ -125,7 +147,7 @@
   },
   {
    "name": "120 fps in the whole game",
-   "goal": "All 42 jobs at 1080p, same physics and timers as at 60",
+   "goal": "All 42 jobs at 1080p, and the game plays the same as at 60",
    "steps": [
     [
      "Heaviest SPU jobs as native code",
@@ -144,29 +166,15 @@
      false
     ],
     [
-     "Same values at 30, 60, 90 and 120",
+     "Same input at 60 and 120 gives the same game",
+     false
+    ],
+    [
+     "Automatic play finishes every goal at 120",
      false
     ],
     [
      "All jobs measured at 120",
-     false
-    ]
-   ]
-  },
-  {
-   "name": "Automatic play of the whole game",
-   "goal": "Every goal of the story, minigames and hideouts",
-   "steps": [
-    [
-     "Walk through the goals of a job",
-     true
-    ],
-    [
-     "The whole story in order with one save",
-     false
-    ],
-    [
-     "Minigames, hideouts, free roaming",
      false
     ]
    ]
@@ -219,6 +227,10 @@
   }
  ],
  "log": [
+  [
+   "2026-12-28",
+   "New rule: a speed above 60 counts only if the game still plays the same. The automatic play now comes before 90, to prove it."
+  ],
   [
    "2026-12-28",
    "1080p measured for the first time: no clear loss against 720p in a heavy scene, 85 to 91 fps. The card needs 4.1 ms of 16.7."
