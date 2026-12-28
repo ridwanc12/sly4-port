@@ -1,5 +1,5 @@
 {
- "now": "A slow place was found after episode 2, job 6: 35 to 49 fps. It is not the free world, as first written here. The hideouts are measured now.",
+ "now": "The speeds below were measured without the edge smoothing of the game. A normal player has it on, and then the menu runs at about 45 fps and a hideout at 30 to 38. The smoothing moves to the graphics card now, then all jobs are measured again.",
  "speed": {
   "fps": 88,
   "where": "First job of episode 2, 1920x1080, player at rest",
@@ -84,7 +84,7 @@
      true
     ],
     [
-     "All 42 jobs measured at 1080p",
+     "All 42 jobs measured at 1080p, without edge smoothing",
      true
     ],
     [
@@ -96,20 +96,24 @@
      false
     ],
     [
-     "All 26 minigames measured in play",
+     "All 26 minigames measured in play, without edge smoothing",
      true
     ],
     [
-     "Free worlds and hideouts of all episodes measured",
-     false
-    ],
-    [
-     "Free worlds at 60 fps",
-     false
+     "Free worlds and hideouts measured, without edge smoothing",
+     true
     ],
     [
      "No crash in the tests of any job",
      true
+    ],
+    [
+     "Edge smoothing on the graphics card",
+     false
+    ],
+    [
+     "Everything measured again with edge smoothing",
+     false
     ]
    ]
   },
@@ -243,6 +247,10 @@
   }
  ],
  "log": [
+  [
+   "2026-12-28",
+   "Correction: all speed tests so far ran without the edge smoothing, which a normal player has. The test jumps switched it off by accident. The 60 fps are not confirmed until the jobs are measured again."
+  ],
   [
    "2026-12-28",
    "The free worlds of all five episodes hold 60 fps at 1080p."
