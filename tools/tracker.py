@@ -23,12 +23,13 @@ def read_tour(path, rate, lines):
     date = datetime.date.fromtimestamp(os.path.getmtime(path)).isoformat()
     for line in open(path, encoding="utf-8", errors="replace"):
         if m := re.match(r"== job (\d+)", line):
-            part = jobs[m[1]] = {"rate": rate, "lines": lines, "date": date, "places": 0, "late": 0, "worst": 0.0, "frames": 0}
-        elif m := re.match(r"place .*: (\d+) frames, .* worst ([\d.]+) ms, (\d+) late, (\d+) at 30 fps", line):
+            part = jobs[m[1]] = {"rate": rate, "lines": lines, "date": date, "places": 0, "late": 0, "worst": 0.0, "frames": 0, "loads": 0}
+        elif m := re.match(r"place .*: (\d+) frames, .* worst ([\d.]+) ms, (\d+) late, (\d+) at 30 fps(?: by the game, (\d+) loading screens, ([\d.]+) ms)?", line):
             part["places"] += 1
             part["frames"] += int(m[1])
-            part["worst"] = max(part["worst"], float(m[2]))
+            part["worst"] = max(part["worst"], float(m[6] or m[2]))  # without the frames of a loading screen
             part["late"] += int(m[3])
+            part["loads"] += int(m[5] or 0)
     (ROOT / "tracker" / "jobs.json").write_text(json.dumps(dict(sorted(jobs.items(), key=lambda j: int(j[0]))), indent=1) + "\n", encoding="utf-8")
 
 
