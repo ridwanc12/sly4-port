@@ -2,12 +2,15 @@
 // Developer tools that drive the game through its own functions: jump to a job and log the
 // job and goal states. Addresses are those of the USA disc (BCUS98247 1.02).
 #include <initializer_list>
+#include <memory>
 #include <string>
 
 #include "cpu/ppu_context.h"
 #include "memory/guest_memory.h"
 
 namespace sly4 {
+
+struct PpuThread;
 
 // "JOB@SECONDS" starts a job by name or index, "JOB:h_HASH@SECONDS" at the goal with that name hash, ":GOAL@SECONDS" goes to a goal (number or h_hash of its name) of the job that runs.
 // Several items are separated by commas, in order of time. "+SECONDS" counts from the start of the measurement at the
@@ -25,6 +28,8 @@ uint32_t dev_call(PPUContext& c, GuestMemory& m, uint32_t fn, std::initializer_l
 bool dev_start_job(PPUContext& c, GuestMemory& m, int job, uint32_t goal = 0);
 void dev_go_to_goal(PPUContext& c, GuestMemory& m, uint32_t goal);
 void dev_goal_log(bool on);  // logs every job, goal and level change
+
+void dev_loading_screen(std::shared_ptr<PpuThread> t);  // the game started its thread for the loading screen
 
 // Called by the game's main thread once per frame (cellSysutilCheckCallback).
 void dev_tick(PPUContext& c, GuestMemory& m);

@@ -20,6 +20,7 @@
 #include <mutex>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include <windows.h>
@@ -189,26 +190,39 @@ struct Place {
     std::vector<float> ms;
     uint64_t flips = 0;
     int late = 0, half_rate = 0;
+    int loads = 0;         // loading screens, for example after the player is caught
+    float worst_play = 0;  // longest frame outside them
     double others = 0;  // time_of_others when it began
 } g_place;
 constexpr double kPlaceSettles = 3;
+std::shared_ptr<PpuThread> g_loading;  // only the main thread of the game uses these two
+bool g_loading_new = false;
 std::atomic<double> g_place_since{-1};
 void place_done() {
     g_place_since = -1;
     if (!g_place.name.empty() && g_place.ms.empty()) SLY4_INFO("place %s: no frames", g_place.name.c_str());
     else if (!g_place.name.empty())
-        SLY4_INFO("place %s: %s, %d late, %d at 30 fps by the game, %" PRIu64 " pictures, other programs used %.1f cores",
-                  g_place.name.c_str(), frame_stats(g_place.ms).c_str(), g_place.late, g_place.half_rate, rsx::flip_count() - g_place.flips,
+        SLY4_INFO("place %s: %s, %d late, %d at 30 fps by the game, %d loading screens, %.2f ms worst outside them, %" PRIu64 " pictures, other programs used %.1f cores",
+                  g_place.name.c_str(), frame_stats(g_place.ms).c_str(), g_place.late, g_place.half_rate, g_place.loads, g_place.worst_play, rsx::flip_count() - g_place.flips,
                   (time_of_others() - g_place.others) / std::max(now() - g_place.from, 0.001));
     g_place = {};
 }
+// True if a loading screen was on during a part of the last frame.
+bool frame_loaded() {
+    if (!g_loading) return false;
+    std::lock_guard<std::mutex> lk(g_loading->m);
+    if (g_loading->done) g_loading.reset();
+    return true;
+}
 void place_frame(double t, float ms, uint32_t refreshes) {
+    const bool loaded = frame_loaded(), load_begins = std::exchange(g_loading_new, false);
     if (g_place.name.empty()) return;
     if (ms > 1000) {
         g_place_since = -1;
         g_place.short_frames = 0;
         g_place.ms.clear();
-        g_place.late = g_place.half_rate = 0;
+        g_place.late = g_place.half_rate = g_place.loads = 0;
+        g_place.worst_play = 0;
     } else if (g_place.short_frames >= 0) {
         g_place.short_frames = ms < 300 ? g_place.short_frames + 1 : 0;
         if (g_place.short_frames < 10) return;
@@ -223,7 +237,10 @@ void place_frame(double t, float ms, uint32_t refreshes) {
         g_place.ms.push_back(ms);
         const int n = std::max(1, int(refreshes));
         g_place.half_rate += n > 1;
+        g_place.loads += load_begins;
+        if (loaded) return;
         g_place.late += ms > n * 1000 / 60.0 + 3.3;
+        g_place.worst_play = std::max(g_place.worst_play, ms);
     }
 }
 
@@ -298,6 +315,11 @@ void dev_go_to_goal(PPUContext& c, GuestMemory& m, uint32_t goal) {
 }
 
 void dev_goal_log(bool on) { g_log = on; }
+
+void dev_loading_screen(std::shared_ptr<PpuThread> t) {
+    g_loading = std::move(t);
+    g_loading_new = true;
+}
 
 bool dev_bench(const std::string& spec) {
     return std::sscanf(spec.c_str(), "%lf,%lf", &g_bench.after, &g_bench.seconds) == 2;
