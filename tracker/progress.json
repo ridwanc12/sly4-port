@@ -1,5 +1,5 @@
 {
- "now": "The edge smoothing of the game runs on the graphics card now. The title screen went from 47 to 60 fps and the slow hideout from 30 to 38 up to 60. All jobs are measured again with smoothing on, because the older results were taken without it.",
+ "now": "Edge smoothing runs on the graphics card, and all jobs are measured again with it. The prologue and episodes 1 to 3 hold 60 fps. One rare freeze was seen in episode 2, its cause is not known yet.",
  "speed": {
   "fps": 88,
   "where": "First job of episode 2, 1920x1080, player at rest",
@@ -113,6 +113,10 @@
     ],
     [
      "Everything measured again with edge smoothing",
+     false
+    ],
+    [
+     "Cause of the rare freeze found",
      false
     ]
    ]
@@ -247,6 +251,14 @@
   }
  ],
  "log": [
+  [
+   "2026-12-28",
+   "All jobs of episodes 2 and 3 hold 60 fps at 1080p with edge smoothing on."
+  ],
+  [
+   "2026-12-28",
+   "A test in episode 2 froze once, because a physics task never ended. It did not come back in 72 more jumps. Each test run now saves the state of the game when it freezes."
+  ],
   [
    "2026-12-28",
    "Edge smoothing moved from the SPUs to the graphics card: the hideout after episode 2, job 6 runs at 60 fps instead of 30 to 38, and the picture is sharper."
