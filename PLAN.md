@@ -53,7 +53,6 @@ Builds from this folder, and all accuracy checks pass. *Check:* `tools/check.sh`
 
 ### 2. 60 in the whole game
 At 1920x1080, or fairly close to 60. A few short pauses go on a list and do not stop the work.
-- Explain and fix the two crashes that come after direct test jumps between jobs.
 - Draw at 1.5 times the size of the console and compare the pictures with 720p.
 - Measure the 15 jobs that are left at 1080p, then the other 27 again at 1080p.
 - Remove the pause at the first use of a picture effect. The driver needs up to 80 ms to prepare one while the game waits. The program keeps what it has seen and prepares it at the next start. The automatic play collects the full list, so that it is ready before the first game.

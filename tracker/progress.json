@@ -1,5 +1,5 @@
 {
- "now": "New plan: first the whole game works at 60 fps, then it gets as fast as possible. Next are two crashes that come after direct test jumps, then the walk through all goals of episode 2.",
+ "now": "Both crashes are fixed. Next is one run through all 42 jobs, then the walk through all goals of episode 2.",
  "speed": {
   "fps": 89,
   "where": "First job of episode 2, 1920x1080, player at rest",
@@ -105,7 +105,7 @@
     ],
     [
      "Two crashes after direct test jumps explained and fixed",
-     false
+     true
     ],
     [
      "Edge smoothing on the graphics card",
@@ -219,6 +219,10 @@
   }
  ],
  "log": [
+  [
+   "2026-12-28",
+   "Two crashes fixed. Both came from a scene of the job before that still ran while the next job started."
+  ],
   [
    "2026-12-28",
    "Plan changed to two stages: the whole game at 60 fps first, then as fast as possible without a fixed target."
