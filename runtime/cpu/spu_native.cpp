@@ -33,11 +33,11 @@ const SpuNative* region_at(const uint8_t* code) {
     return nullptr;
 }
 
-bool save_state(const std::string& path, const uint8_t* ls, const SPUContext& x, uint32_t at) {
+bool save_state(const std::string& path, const uint8_t* ls, const SpuReg (&gpr)[128], uint32_t at) {
     FILE* f = std::fopen(path.c_str(), "wb");
     if (!f) return false;
     std::fwrite(&at, 4, 1, f);
-    std::fwrite(x.gpr, sizeof(x.gpr), 1, f);
+    std::fwrite(gpr, sizeof(gpr), 1, f);
     std::fwrite(ls, kSpuLsSize, 1, f);
     return std::fclose(f) == 0;
 }
@@ -54,19 +54,26 @@ SLY4_SPU_CC SpuStep watched(uint8_t* ls, SPUContext& x, uint64_t n, uint32_t at)
         const uint64_t k = c.captured.load();
         if (k < kKept && call >= k * k * 40) {
             c.captured.store(k + 1);
-            save_state(g_dir + "/" + r->name + "_" + std::to_string(k) + ".bin", ls, x, at);
+            save_state(g_dir + "/" + r->name + "_" + std::to_string(k) + ".bin", ls, x.gpr, at);
         }
         [[clang::musttail]] return spu_native_decline(ls, x, n, at);
     }
     if (call % g_every) [[clang::musttail]] return r->fn(ls, x, n, at);
     const uint64_t limit = x.run_limit;
     x.run_limit = 0;
+    static thread_local SpuNativeState before;
+    if (!g_dir.empty()) {
+        before.ls.assign(ls, ls + kSpuLsSize);
+        std::memcpy(before.gpr, x.gpr, sizeof(before.gpr));
+    }
     const std::string what = spu_native_compare(*r, x);
     x.run_limit = limit;
     if (what != "declined") c.compared.fetch_add(1);
     if (!what.empty() && what != "declined") {
         std::lock_guard<std::mutex> g(g_report_lock);
-        if (c.different.fetch_add(1) < 5) SLY4_ERROR("SPU loop %s differs: %s", r->name, what.c_str());
+        const uint64_t k = c.different.fetch_add(1);
+        if (k < 5) SLY4_ERROR("SPU loop %s differs: %s", r->name, what.c_str());
+        if (k < 5 && !g_dir.empty()) save_state(g_dir + "/" + r->name + "_" + std::to_string(k) + ".bin", before.ls.data(), before.gpr, at);
     }
     x.ran = n + 100;
     return SpuStep::Branch;
@@ -86,6 +93,11 @@ bool spu_native_mode(const std::string& mode) {
     else if (mode.starts_with("check")) {
         g_mode = Mode::Check;
         g_every = mode.size() > 6 ? std::max(1, std::atoi(mode.c_str() + 6)) : 1;
+        if (const size_t dir = mode.find(',', 6); dir != std::string::npos) {
+            g_dir = mode.substr(dir + 1);
+            std::error_code ec;
+            std::filesystem::create_directories(g_dir, ec);
+        }
     } else if (mode.starts_with("capture,")) {
         g_mode = Mode::Capture;
         g_dir = mode.substr(8);

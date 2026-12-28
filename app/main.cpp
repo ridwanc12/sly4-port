@@ -12,7 +12,7 @@
 //   sly4.exe ... --firmware <dir>    decrypted firmware modules run as they are (libsre.prx: SPURS)
 //   sly4.exe ... --ring N            prints the last N calls (kept in memory) with the summary
 //   sly4.exe ... --spu-cache f.bin   records the SPU blocks run in the interpreter (for sly4_recomp spu-emit)
-//   sly4.exe ... --spu-native on|off|check[,EVERY]|capture,DIR   SPU loops written for the host (cpu/spu_native.h)
+//   sly4.exe ... --spu-native on|off|check[,EVERY[,DIR]]|capture,DIR   SPU loops written for the host (cpu/spu_native.h)
 //   sly4.exe ... --freeze-dump dir   with --no-window: ends the run when no picture came for 30 s, and writes the memory there
 //   sly4.exe ... --cores N           uses the first N logical processors only (threads interrupt each other: finds races)
 //   sly4.exe ... --smoothing gpu|spu|off   who smooths the edges when the game asks for it (kernel/edge_smoothing.h)

@@ -158,7 +158,10 @@ SLY4_SPU_CC SpuStep skin_positions(uint8_t* ls, SPUContext& x, uint64_t n, uint3
     _mm_store_si128(reinterpret_cast<__m128i*>(largest), most);
     uint32_t bones = 0;
     for (int i = 1; i < 16; i += 2) bones = std::max(bones, largest[i] + 1u);
-    if (!fits(matrices, 48 * bones) || x.gpr[101].pref() != matrices + 16 || x.gpr[100].pref() != matrices + 32) SPU_NATIVE_DECLINE;
+    // Filler vertices hold leftover bytes, and such a bone can lie in the data that this loop writes.
+    if (!fits(matrices, 48 * bones) || x.gpr[101].pref() != matrices + 16 || x.gpr[100].pref() != matrices + 32 ||
+        overlap(matrices, 48 * bones, out, 48 * count) || overlap(matrices, 48 * bones, position, 16 * count))
+        SPU_NATIVE_DECLINE;
     Bone bone[256];
     for (uint32_t i = 0; i < bones; ++i) {
         const uint8_t* m = ls + matrices + 48 * i;
