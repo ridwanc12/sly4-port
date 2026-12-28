@@ -1,5 +1,5 @@
 {
- "now": "60 fps at 1080p is reached at every place tested: all 42 jobs, the 26 minigames, the free worlds and the hideouts, with edge smoothing on. Next is a program that plays the whole game by itself at 60. It also looks for the rare freeze and for short pauses at the first use of a picture effect.",
+ "now": "A walk through all goals of the 42 jobs, with full scenes, at 60 fps. Jobs 1 to 3 of episode 1 are done, the rest of the episode runs now. The project is on GitHub, without any game files.",
  "speed": {
   "fps": 88,
   "where": "First job of episode 2, 1920x1080, player at rest",
@@ -130,6 +130,18 @@
      true
     ],
     [
+     "All goals of episode 1",
+     false
+    ],
+    [
+     "All goals of episodes 2 to 5, prologue and epilogue",
+     false
+    ],
+    [
+     "Goals solved by real play and not only completed",
+     false
+    ],
+    [
      "The whole story in order with one save",
      false
     ],
@@ -251,6 +263,14 @@
   }
  ],
  "log": [
+  [
+   "2026-12-28",
+   "The project is public on GitHub. A setup script builds the game from the player's own copy, tested from an empty folder. A check refuses game files."
+  ],
+  [
+   "2026-12-28",
+   "Episode 1, jobs 1 to 3: all 34 goals walked through with full scenes, no crash, 11 late frames of about 11,000."
+  ],
   [
    "2026-12-28",
    "Minigames, free worlds and hideouts measured again with edge smoothing on: all hold 60 fps, 1 late frame in 36 places."
