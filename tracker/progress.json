@@ -1,5 +1,5 @@
 {
- "now": "Edge smoothing runs on the graphics card, and all jobs are measured again with it. The prologue and episodes 1 to 3 hold 60 fps. One rare freeze was seen in episode 2, its cause is not known yet.",
+ "now": "All 42 jobs hold about 60 fps at 1080p with edge smoothing on the graphics card. Minigames, free worlds and hideouts are measured again now. One rare freeze was seen in episode 2, its cause is not known yet.",
  "speed": {
   "fps": 88,
   "where": "First job of episode 2, 1920x1080, player at rest",
@@ -84,7 +84,7 @@
      true
     ],
     [
-     "All 42 jobs measured at 1080p, without edge smoothing",
+     "All 42 jobs measured at 1080p with edge smoothing",
      true
     ],
     [
@@ -112,7 +112,7 @@
      true
     ],
     [
-     "Everything measured again with edge smoothing",
+     "Minigames, free worlds and hideouts measured again with edge smoothing",
      false
     ],
     [
@@ -251,6 +251,14 @@
   }
  ],
  "log": [
+  [
+   "2026-12-28",
+   "All 42 jobs measured again with edge smoothing on: 126 places at about 60 fps, 11 late frames in total."
+  ],
+  [
+   "2026-12-28",
+   "A fault in the locks that PPU and SPUs share is fixed. It may be the cause of the rare freeze, but this is not proven."
+  ],
   [
    "2026-12-28",
    "All jobs of episodes 2 and 3 hold 60 fps at 1080p with edge smoothing on."
