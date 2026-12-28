@@ -1,5 +1,5 @@
 {
- "now": "The free world of episode 2, between the jobs, runs at only 35 to 49 fps. This is the next thing to make faster.",
+ "now": "A slow place was found after episode 2, job 6: 35 to 49 fps. It is not the free world, as first written here. The hideouts are measured now.",
  "speed": {
   "fps": 88,
   "where": "First job of episode 2, 1920x1080, player at rest",
@@ -245,11 +245,15 @@
  "log": [
   [
    "2026-12-28",
+   "The free worlds of all five episodes hold 60 fps at 1080p."
+  ],
+  [
+   "2026-12-28",
    "Pictures at 720p and 1080p compared in one job of each episode: the same picture, only sharper."
   ],
   [
    "2026-12-28",
-   "New weak spot found: free roaming in episode 2 runs at 35 to 49 fps. The free worlds of the other episodes are measured next."
+   "Weak spot found: the place after episode 2, job 6 runs at 35 to 49 fps. First named as free roaming, which was wrong."
   ],
   [
    "2026-12-28",
