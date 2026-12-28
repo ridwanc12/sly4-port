@@ -129,3 +129,6 @@ desktop.ini
 # Paths of this PC, copied libraries
 /local.env
 /deps/
+
+# Made by tools/setup.sh
+/Play Sly 4.cmd
