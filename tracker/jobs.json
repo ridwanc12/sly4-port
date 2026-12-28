@@ -11,12 +11,13 @@
  },
  "1": {
   "rate": 60,
-  "lines": 720,
-  "date": "2026-12-27",
+  "lines": 1080,
+  "date": "2026-12-28",
   "places": 5,
   "late": 0,
-  "worst": 33.9,
-  "frames": 1355
+  "worst": 33.78,
+  "frames": 1355,
+  "loads": 0
  },
  "2": {
   "rate": 60,
@@ -251,7 +252,7 @@
   "date": "2026-12-28",
   "places": 5,
   "late": 1,
-  "worst": 41.56,
+  "worst": 38.06,
   "frames": 1475,
   "loads": 0
  },
@@ -291,7 +292,7 @@
   "date": "2026-12-28",
   "places": 5,
   "late": 0,
-  "worst": 33.96,
+  "worst": 33.72,
   "frames": 1394,
   "loads": 0
  },
