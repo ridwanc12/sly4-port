@@ -194,7 +194,7 @@ struct Walk {
 };
 Walk g_walk;
 int g_queue_since = 0;  // the frame of the last change of the cutscene queue
-constexpr int kCutsceneFrames = 20, kSceneFrames = 30 * 300;
+constexpr int kCutsceneFrames = 20, kSceneFrames = 30 * 300, kFilmFrames = 30 * 90;
 
 double seconds() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 
@@ -222,8 +222,12 @@ void end_cutscenes(GuestMemory& m, uint32_t game) {
 
 void walk(PPUContext& c, GuestMemory& m, uint32_t game) {
     constexpr double kStuck = 12, kLoading = 60, kAfterJob = 8;
+    // A level load is one long frame. It counts little, or the walk would jump into a level that is not ready.
+    constexpr double kLongestFrame = 0.1;
     static const double start = seconds();
-    const double t = seconds();
+    static double last = start, t = start;
+    const double real = seconds();
+    t += std::min(real - std::exchange(last, real), kLongestFrame);
     if (g_walk.job < 0) return;
     if (g_walk.started && g_queue && g_frame - g_queue_since > (g_walk.scenes ? kSceneFrames : kCutsceneFrames)) end_cutscenes(m, game);
     const auto next_job = [&](bool first) {
@@ -263,7 +267,10 @@ void walk(PPUContext& c, GuestMemory& m, uint32_t game) {
         g_walk.active = active, g_walk.busy = g_walk.completed = 0, g_walk.since = t;
     }
     if (active >= 0) g_walk.reached = std::max(g_walk.reached, active);
-    const bool scene = g_walk.scenes && (g_queue || rd(m, kRefreshesPerFrame) > 1);
+    // Films run at 30 frames per second, but so does some play, and that would never end by itself.
+    static int slow_frames = 0;
+    slow_frames = !g_queue && rd(m, kRefreshesPerFrame) > 1 ? slow_frames + 1 : 0;
+    const bool scene = g_walk.scenes && (g_queue || (slow_frames && slow_frames < kFilmFrames));
     if (g_updated == g_frame - 1) g_walk.busy += !scene, g_walk.since = t;
     if (g_walk.scenes && g_queue) g_walk.since = t;
     if (g_walk.first_goal > 0 && active >= 0 && active < g_walk.first_goal && uint32_t(g_walk.first_goal) < n && g_walk.busy == 60) {
