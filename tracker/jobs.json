@@ -21,48 +21,53 @@
  },
  "2": {
   "rate": 60,
-  "lines": 720,
-  "date": "2026-12-27",
+  "lines": 1080,
+  "date": "2026-12-28",
   "places": 5,
   "late": 0,
-  "worst": 33.87,
-  "frames": 1355
+  "worst": 33.9,
+  "frames": 1355,
+  "loads": 0
  },
  "3": {
   "rate": 60,
-  "lines": 720,
-  "date": "2026-12-27",
+  "lines": 1080,
+  "date": "2026-12-28",
   "places": 5,
   "late": 0,
-  "worst": 34.4,
-  "frames": 1355
+  "worst": 33.8,
+  "frames": 1297,
+  "loads": 2
  },
  "4": {
   "rate": 60,
-  "lines": 720,
-  "date": "2026-12-27",
+  "lines": 1080,
+  "date": "2026-12-28",
   "places": 5,
   "late": 1,
-  "worst": 33.3,
-  "frames": 1504
+  "worst": 33.25,
+  "frames": 1504,
+  "loads": 0
  },
  "5": {
   "rate": 60,
-  "lines": 720,
-  "date": "2026-12-27",
+  "lines": 1080,
+  "date": "2026-12-28",
   "places": 5,
   "late": 0,
-  "worst": 33.85,
-  "frames": 1241
+  "worst": 33.93,
+  "frames": 1239,
+  "loads": 0
  },
  "6": {
   "rate": 60,
-  "lines": 720,
-  "date": "2026-12-27",
+  "lines": 1080,
+  "date": "2026-12-28",
   "places": 5,
   "late": 0,
-  "worst": 17.78,
-  "frames": 1505
+  "worst": 18.0,
+  "frames": 1505,
+  "loads": 0
  },
  "7": {
   "rate": 60,
