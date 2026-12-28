@@ -334,5 +334,45 @@
   "worst": 100.07,
   "frames": 1350,
   "loads": 0
+ },
+ "37": {
+  "rate": 60,
+  "lines": 1080,
+  "date": "2026-12-28",
+  "places": 5,
+  "late": 1,
+  "worst": 33.35,
+  "frames": 1504,
+  "loads": 0
+ },
+ "38": {
+  "rate": 60,
+  "lines": 1080,
+  "date": "2026-12-28",
+  "places": 5,
+  "late": 0,
+  "worst": 17.65,
+  "frames": 1505,
+  "loads": 0
+ },
+ "39": {
+  "rate": 60,
+  "lines": 1080,
+  "date": "2026-12-28",
+  "places": 5,
+  "late": 0,
+  "worst": 33.84,
+  "frames": 1355,
+  "loads": 0
+ },
+ "40": {
+  "rate": 60,
+  "lines": 1080,
+  "date": "2026-12-28",
+  "places": 5,
+  "late": 0,
+  "worst": 17.86,
+  "frames": 1505,
+  "loads": 0
  }
 }
