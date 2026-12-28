@@ -1,12 +1,14 @@
 """piccmp.py JOB [NEWTAG [OLDTAG]]: pictures of two programs at the same places. For each place: blocks of 16 x 16 pixels of the
-new pictures that lie outside the range of the old ones. Pictures are grouped by likeness (places), since times differ a little."""
+new pictures that lie outside the range of the old ones. Pictures are grouped by likeness (places), since times differ a little.
+Pictures larger than 1280 x 720 are made smaller first."""
 import sys,glob
 import numpy as np
 from PIL import Image
 from concurrent.futures import ThreadPoolExecutor
 j=sys.argv[1]; nt=sys.argv[2] if len(sys.argv)>2 else 'new'; ot=sys.argv[3] if len(sys.argv)>3 else 'old'
 def load(f):
-    a=np.asarray(Image.open(f).convert('RGB'),dtype=np.float32); h,w=a.shape[0]//16*16,a.shape[1]//16*16
+    i=Image.open(f).convert('RGB'); i=i if i.width<=1280 else i.resize((1280,720),Image.BOX)
+    a=np.asarray(i,dtype=np.float32); h,w=a.shape[0]//16*16,a.shape[1]//16*16
     return a[:h,:w].reshape(h//16,16,w//16,16,3).mean((1,3))
 def all_(t):
     fs=sorted(glob.glob('out/pic_%s_%s/*.png'%(t,j)))
@@ -24,7 +26,7 @@ for x in still[:4]: print('  %.2f %%, nearest %.2f  %s  %s'%(100*x[0],x[1],x[2],
 if len(sys.argv)>4 and still:
     tiles=[]
     for x in still[:3]:
-        a=Image.open(x[2]).convert('RGB'); b=Image.open(x[3]).convert('RGB')
+        a,b=(i if i.width<=1280 else i.resize((1280,720),Image.BOX) for i in (Image.open(x[2]).convert('RGB'),Image.open(x[3]).convert('RGB')))
         d=np.abs(np.asarray(a,int)-np.asarray(b,int)).max(-1); tiles.append((b.resize((640,360)),a.resize((640,360)),Image.fromarray(np.uint8(np.clip(d*4,0,255))).convert('RGB').resize((640,360))))
     s=Image.new('RGB',(1920,360*len(tiles)))
     for r,t in enumerate(tiles):
