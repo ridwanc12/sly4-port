@@ -77,6 +77,7 @@ Os registradores usam o mesmo layout do VMX do PPU (bytes invertidos), então a 
 
 **Ponto flutuante simples:** o SPU não segue a IEEE: não tem denormais, infinitos nem NaN, e trunca. O expoente 255 é só mais uma faixa de números, e `0x7FFFFFFF` (~6,8·10³⁸) é o maior valor. As semânticas seguem as regras do RPCS3 no modo padrão ("approximate xfloat"; ver FASE7.md, 7b):
 - denormais zerados na entrada e na saída;
+- arredondamento para zero, como no SPU (desde 2026-12-28, ligado no MXCSR junto com DAZ/FTZ; antes era para o mais próximo, como no RPCS3);
 - comparações feitas nos bits (sinal e magnitude como inteiros), o que vale para o expoente 255;
 - zero vezes qualquer coisa é zero nas multiplicações;
 - `0x7FFFFFFF` (com qualquer sinal) como operando é um número, o maior, nos casos em que o host daria NaN. Nenhuma conta daqui produz esse valor, então ele vem sempre do programa, como máscara ou limite. O EDGE junta duas máscaras com `fnms` (`c − a × ~0` é `~0` quando uma delas está ligada) e lê o último bit: com o NaN padrão, esse bit era 0 e nenhum triângulo fora da tela ou de costas era descartado (pelas regras do PS3, 85 a 87% deles);
@@ -297,7 +298,7 @@ O vídeo do Bink ainda não avança, e o áudio sai em silêncio: o próximo tra
 - As semânticas são `always_inline` nos blocos gerados.
 - `shufb` usa `pshufb` (com o laço original como referência e um teste que compara os dois).
 - Os *loads*/*stores* de quadword são um `pshufb` (a inversão dos 16 bytes).
-- Os denormais da precisão simples são zerados pelo próprio host: DAZ/FTZ do MXCSR, ligados em volta do código SPU (`SpuFloatMode`, em `spu_run` e `spu_run_blocks`). Só o NaN do resultado é normalizado. A precisão dupla desliga os dois (`IeeeDoubles`) e continua IEEE. Os blocos e o interpretador compilam com `-fsignaling-nans`, que impede o GCC de trocar `x * 1.0` por `x`.
+- Os denormais da precisão simples são zerados pelo próprio host: DAZ/FTZ do MXCSR, ligados em volta do código SPU (`SpuFloatMode`, em `spu_run` e `spu_run_blocks`), junto com o arredondamento para zero. Só o NaN do resultado é normalizado. A precisão dupla desliga tudo isso (`IeeeDoubles`) e continua IEEE. Os blocos e o interpretador compilam com `-fsignaling-nans`, que impede o GCC de trocar `x * 1.0` por `x`.
 - Os laços elemento a elemento vão do último elemento ao primeiro, a ordem da memória do host, e o GCC os vetoriza sem inverter as *lanes*.
 - A lógica de 128 bits usa SSE, e os deslocamentos e rotações por bytes usam `pshufb` com máscaras de uma tabela.
 - Um bloco já achado fica num cache por SPU (`block_cache`), validado pelas épocas das páginas de 4 KiB do *local store*. Cada escrita (*store* SPU, DMA, `getllar`, kernel) avança a época da página. O acerto é testado no próprio laço, sem chamada.

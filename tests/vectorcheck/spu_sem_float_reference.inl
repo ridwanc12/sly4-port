@@ -87,7 +87,7 @@ SLY4_SPU_INLINE float spu_fi(u32 a, u32 b) {
     const float base = std::bit_cast<float>((b & 0x007FFC00u) | 0x3F800000u);
     const float step = float(b & 0x3FFu) * float(pow2(-13));
     const float y = float(a & 0x7FFFFu) * float(pow2(-19));
-    const u32 r = std::bit_cast<u32>(base - step * y);
+    const u32 r = std::bit_cast<u32>(std::fma(-step, y, base));
     return ftz(std::bit_cast<float>((b & 0xFF800000u) | (r & 0x007FFFFFu)));
 }
 SPU_SEM(frest, SpuReg r; for (int i = 3; i >= 0; --i) r.u32(i) = spu_frest(std::bit_cast<u32>(ftz(RA.f32(i)))); RT = r)
@@ -151,7 +151,7 @@ SPU_DOUBLES(dfnma, -std::fma(x, y, z))
 
 // fesd: the single in each even word becomes a double; frds: the reverse (odd words 0).
 SPU_SEM(fesd, SpuReg r; for (int i = 0; i < 2; ++i) r.f64(i) = double(ftz(RA.f32(2 * i))); RT = r)
-SPU_SEM(frds, SpuReg r{}; for (int i = 0; i < 2; ++i) r.f32(2 * i) = ftz(float(RA.f64(i))); RT = r)
+SPU_SEM(frds, IeeeDoubles ieee; SpuReg r{}; for (int i = 0; i < 2; ++i) r.f32(2 * i) = ftz(ieee.out(float(ieee.in(RA.f64(i))))); RT = r)
 
 #define SPU_DCMP(name, cond) SPU_SEM(name, IeeeDoubles ieee; SpuReg r; for (int i = 1; i >= 0; --i) { \
     const double x = ieee.in(RA.f64(i)), y = ieee.in(RB.f64(i)); r.u64(i) = (cond) ? ~0ull : 0ull; } RT = r)

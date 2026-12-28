@@ -88,12 +88,11 @@ SLY4_SPU_INLINE u128 rotl128(u128 x, u32 n) { return n ? (x << n) | (x >> (128 -
 // Denormals are zero on the SPU (single precision): MXCSR's DAZ (denormal operands are
 // zero) and FTZ (denormal results are zero) do that on the host. Around all SPU code;
 // before, filtering every operand and result in software made fm/fma ~25 host
-// instructions each. The SPU's single precision rounds toward zero; like RPCS3, this
-// rounds to nearest.
+// instructions each. The mode also rounds toward zero, as the SPU does in single precision.
 class SpuFloatMode {
 public:
-    static constexpr unsigned kDazFtz = 0x8040;
-    SpuFloatMode() : saved_(_mm_getcsr()) { _mm_setcsr(saved_ | kDazFtz); }
+    static constexpr unsigned kMode = 0xE040;  // DAZ, FTZ, toward zero
+    SpuFloatMode() : saved_(_mm_getcsr()) { _mm_setcsr(saved_ | kMode); }
     ~SpuFloatMode() { _mm_setcsr(saved_); }
     SpuFloatMode(const SpuFloatMode&) = delete;
     SpuFloatMode& operator=(const SpuFloatMode&) = delete;
@@ -102,12 +101,12 @@ private:
     unsigned saved_;
 };
 
-// Double precision keeps its denormals: DAZ/FTZ are off for its instructions. Operands
+// Double precision keeps its denormals and rounds to nearest: the mode is off for its instructions. Operands
 // pass through in() after the switch and results through out() before the switch back
 // (empty volatile asm, kept in order with ldmxcsr), so the arithmetic stays inside.
 class IeeeDoubles {
 public:
-    IeeeDoubles() : saved_(_mm_getcsr()) { _mm_setcsr(saved_ & ~SpuFloatMode::kDazFtz); }
+    IeeeDoubles() : saved_(_mm_getcsr()) { _mm_setcsr(saved_ & ~SpuFloatMode::kMode); }
     ~IeeeDoubles() { _mm_setcsr(saved_); }
     IeeeDoubles(const IeeeDoubles&) = delete;
     IeeeDoubles& operator=(const IeeeDoubles&) = delete;
@@ -116,6 +115,10 @@ public:
         return v;
     }
     static double out(double v) { return in(v); }
+    static float out(float v) {
+        asm volatile("" : "+x"(v));
+        return v;
+    }
 
 private:
     unsigned saved_;

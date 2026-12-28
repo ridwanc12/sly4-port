@@ -243,7 +243,7 @@ TEST(spu_single_float) {
     s.ri8(Op::csflt, 4, 1, 151);  // divided by 2^4
     CHECK(s.f(4, 1) == 2.0f);
     s.ri8(Op::cuflt, 4, 1, 155);
-    CHECK(s.f(4, 2) == 4294967296.0f);
+    CHECK(s.f(4, 2) == 4294967040.0f);  // rounds toward zero
 
     // frest + fi is the SPU's piecewise-linear estimate: within 2^-9 of 1/x (a chord over
     // 1/16 of the mantissa), and never above it for a power of two (1/1.0 is 1 - 2^-14: the

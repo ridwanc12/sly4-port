@@ -235,7 +235,7 @@ SLY4_SPU_INLINE I8 on_line(I8 a, I8 line) {  // fi: the mantissa
     const F8 base = _mm256_castsi256_ps(_mm256_or_si256(_mm256_and_si256(line, set(0x007FFC00)), set(0x3F800000)));
     const F8 step = _mm256_mul_ps(_mm256_cvtepi32_ps(_mm256_and_si256(line, set(0x3FF))), _mm256_set1_ps(0x1p-13f));
     const F8 y = _mm256_mul_ps(_mm256_cvtepi32_ps(_mm256_and_si256(a, set(0x7FFFF))), _mm256_set1_ps(0x1p-19f));
-    return _mm256_and_si256(_mm256_castps_si256(_mm256_sub_ps(base, _mm256_mul_ps(step, y))), set(0x007FFFFF));
+    return _mm256_and_si256(_mm256_castps_si256(_mm256_fnmadd_ps(step, y, base)), set(0x007FFFFF));
 }
 struct alignas(32) Table {
     uint32_t v[16];
