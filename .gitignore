@@ -125,3 +125,7 @@ desktop.ini
 .DS_Store
 
 /data/
+
+# Paths of this PC, copied libraries
+/local.env
+/deps/
