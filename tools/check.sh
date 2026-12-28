@@ -1,6 +1,6 @@
 #!/bin/bash
 # check.sh [SEED]: the tests and all accuracy checks side by side, about a minute. Not during a measurement.
-cd "$(dirname "$0")/.." || exit 1
+. "$(dirname "$0")/env.sh" || exit 1
 B=build/rel O=out/check S=${1:-1}
 mkdir -p $O; rm -f $O/*.txt
 run() { local name=$1; shift; "$@" > "$O/$name.txt" 2>&1; echo "$name: exit $?, $(grep -E 'ok,|different|diferentes|ok$|equal' "$O/$name.txt" | tail -1)"; }

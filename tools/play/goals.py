@@ -1,10 +1,10 @@
 # goals.py [JOB REGEX]: the goals of each job in file order, with the name hash that --warp ":h_..." uses
-import glob,re,sys,xml.etree.ElementTree as ET
+import glob,os,re,sys,xml.etree.ElementTree as ET
 def nh(s):
     r=0
     for c in s.upper(): r=(r*31+ord(c))&0xffffffff
     return r
-J='D:/workplace/_research/sly4/jobxml/'
+J=os.environ.get('SLY4_JOBXML','work/jobxml')+'/'
 for f in sorted(glob.glob(J+'*Goals.xmb.xml')):
     job=re.sub(r'.*Levels_(\w+?)_Jobs_(\w+?)_?Goals.*',r'\1 \2',f)
     if len(sys.argv)>1 and not re.search(sys.argv[1],job): continue

@@ -5,7 +5,7 @@ program and prints how long all SPUs together spend in it for each frame. FRAMES
 import bisect, collections, glob, os, re, subprocess, sys
 
 EXE, BASE = "build/rel/" + os.environ.get("EXE", "sly4_play.exe"), 0x140000000  # EXE as for run.sh
-FILES = {"eboot": "D:/workplace/_research/sly4/EBOOT.elf", "libsre": "work/firmware/libsre.prx"}
+FILES = {"eboot": os.environ.get("SLY4_EBOOT", "work/EBOOT.elf"), "libsre": "work/firmware/libsre.prx"}
 SLEEP = ("NtWaitFor", "NtDelayExecution", "NtYieldExecution")
 GAP = 0x400  # code further apart than this belongs to another program
 

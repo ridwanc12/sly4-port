@@ -1,7 +1,7 @@
 #!/bin/bash
 # places.sh NAME JOB FIRST LAST [run.sh options]: frame times at goals FIRST to LAST of a job, 4 s each, 3 s after the jump.
 # JOB can be "JOB:h_HASH", to start at a goal of another level. MOVE=1: the player runs, jumps and strikes meanwhile.
-cd "$(dirname "$0")/../.."; n=$1; job=$2; a=$3; b=$4; shift 4
+. "$(dirname "$0")/../env.sh"; n=$1; job=$2; a=$3; b=$4; shift 4
 w="$job@11.5"; t=30; p="start@8,start@10"
 for g in $(seq $a $b) $b; do
   w="$w,:$g@$t"

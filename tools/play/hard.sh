@@ -1,6 +1,6 @@
 #!/bin/bash
 # hard.sh NAME JOB:GOAL... : jumps to each goal (numbers of goals.py), 35 s after the job start, then presses buttons for 40 s
-cd /d/workplace/_research/recomp/s4port; n=$1; shift
+. "$(dirname "$0")/../env.sh"; n=$1; shift
 w=""; p="start@41,start@44"; t=47; prev=-1
 for i in "$@"; do j=${i%%:*}; g=${i#*:}
   if [ "$j" != "$prev" ]; then w="$w${w:+,}$j@$t"; t=$((t+35)); fi
