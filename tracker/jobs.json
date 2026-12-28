@@ -241,5 +241,41 @@
   "late": 5,
   "worst": 374.7,
   "frames": 1475
+ },
+ "28": {
+  "rate": 60,
+  "lines": 1080,
+  "date": "2026-12-28",
+  "places": 5,
+  "late": 0,
+  "worst": 33.85,
+  "frames": 1355
+ },
+ "29": {
+  "rate": 60,
+  "lines": 1080,
+  "date": "2026-12-28",
+  "places": 5,
+  "late": 0,
+  "worst": 33.88,
+  "frames": 1355
+ },
+ "30": {
+  "rate": 60,
+  "lines": 1080,
+  "date": "2026-12-28",
+  "places": 5,
+  "late": 1,
+  "worst": 33.93,
+  "frames": 1355
+ },
+ "31": {
+  "rate": 60,
+  "lines": 1080,
+  "date": "2026-12-28",
+  "places": 5,
+  "late": 0,
+  "worst": 33.96,
+  "frames": 1394
  }
 }
