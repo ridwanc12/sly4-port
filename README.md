@@ -1,6 +1,6 @@
-# Sly 4 on PC
+# Sly Cooper: Thieves in Time on PC
 
-An unofficial Windows port of *Sly Cooper: Thieves in Time*. The PS3 game code is translated to C++ ahead of time and compiled for the PC, the same idea as [Unleashed Recompiled](https://github.com/hedge-dev/UnleashedRecomp) and [Zelda 64: Recompiled](https://github.com/Zelda64Recomp/Zelda64Recomp).
+An unofficial Windows port, built from your own PS3 copy of the game. The idea is the same as in the [inFAMOUS 2 port](https://github.com/SamiEnazi/infamous2-port): your PC translates the PS3 code to C++ and compiles it into a normal Windows program, so there is no emulator running behind it.
 
 **There are no game files here.** You build the port on your own PC from your own copy of the game. Please don't ask for game files or share them in the issues.
 
