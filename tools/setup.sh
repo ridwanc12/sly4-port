@@ -58,7 +58,7 @@ if [ ! -f deps/sysroot/lib/libSDL3.a ]; then
     cmake --build deps/sdl-build && cmake --install deps/sdl-build; } > deps/sdl.log 2>&1 || stop "SDL3 did not build, see deps/sdl.log"
 fi
 if [ ! -f deps/sysroot/include/vulkan/vulkan.h ]; then
-  c=4c8aa84a61c12cab9780fa44298617666b491d71
+  c=2cd90f9d20df57eac214c148f3aed885372ddcfe
   [ -d deps/Vulkan-Headers ] || git clone -q --depth 1 --branch v1.4.321 https://github.com/KhronosGroup/Vulkan-Headers.git deps/Vulkan-Headers 2> /dev/null
   [ "$(git -C deps/Vulkan-Headers rev-parse HEAD)" = $c ] || stop "deps/Vulkan-Headers is not the expected version. Delete the folder and try again."
   cp -r deps/Vulkan-Headers/include/vulkan deps/Vulkan-Headers/include/vk_video deps/sysroot/include/
