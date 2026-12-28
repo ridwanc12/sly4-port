@@ -6,7 +6,7 @@ import datetime, html, json, os, pathlib, re, subprocess, sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 EPISODES = [("Prologue", 0, 1), ("Episode 1", 1, 8), ("Episode 2", 9, 8), ("Episode 3", 17, 8), ("Episode 4", 25, 9),
-            ("Episode 5", 34, 7), ("Epilogue", 41, 1)]  # name, first job, number of jobs
+            ("Episode 5", 34, 7), ("Epilogue", 41, 1), ("Minigames", 42, 26)]  # name, first job, number of jobs
 FIRST_COMMIT = "677e67d"  # the last commit before this repository
 PAUSE_MS = 100
 STATES = {"none": ("Not measured yet", "\u2013"), "crash": ("Crashed in a test", "\u2715"), "slow": ("Below the target", "\u2193"), "pause": ("On target, with a short pause", "!"),
@@ -21,10 +21,13 @@ def read(name):
 def read_tour(path, rate, lines):
     jobs, part = read("jobs.json"), {}
     date = datetime.date.fromtimestamp(os.path.getmtime(path)).isoformat()
+    current = None
     for line in open(path, encoding="utf-8", errors="replace"):
-        if m := re.match(r"== job (\d+)", line):
+        # The results of tools/play/minigames.sh have no "== job" lines.
+        if (m := re.match(r"== job (\d+)", line)) or (m := re.match(r"place (\d+) start", line)) and m[1] != current:
+            current = m[1]
             part = jobs[m[1]] = {"rate": rate, "lines": lines, "date": date, "places": 0, "late": 0, "worst": 0.0, "frames": 0, "loads": 0}
-        elif "exce\u00e7\u00e3o" in line and part:
+        if "exce\u00e7\u00e3o" in line and part:
             part["crash"] = True
         elif m := re.match(r"place .*: (\d+) frames, .* worst ([\d.]+) ms, (\d+) late, (\d+) at 30 fps(?: by the game, (\d+) loading screens, ([\d.]+) ms)?", line):
             part["places"] += 1
@@ -124,7 +127,7 @@ def page():
     return TEMPLATE.format(
         updated=now, now=e(p["now"]), fps=p["speed"]["fps"], where=e(p["speed"]["where"]), note=e(p["speed"]["note"]), date=p["speed"]["date"],
         bullet=bullet(p["speed"]),
-        tiles=tile("First goal: jobs at a steady 60 fps", steady(60), f"{states.count('none')} not measured yet, {states.count('pause')} with a short pause. {sum(j['lines'] == 1080 for j in jobs.values())} measured at 1080p")
+        tiles=tile("First goal: jobs at a steady 60 fps", steady(60), f"{states.count('none')} not measured yet, {states.count('pause')} with a short pause. {sum(j['lines'] == 1080 for n, j in jobs.items() if int(n) < 42)} measured at 1080p")
         + tile("Second goal: jobs at a steady 90 fps", steady(90), f"Third goal, 120 fps: {steady(120)}")
         + tile("Milestones done", f"{done} of {len(p['milestones'])}", f"{len(log)} commits in the new repository"),
         milestones=milestones(p["milestones"]), grid=job_grid(jobs), chart=frame_chart(p["frame"]), chart_where=e(p["frame"]["where"]),
@@ -174,7 +177,7 @@ table{{border-collapse:collapse;font-size:13px;margin-top:10px;width:100%}} td,t
 <div class="card now"><b>Now:</b> {now}</div>
 <section class="top"><div class="card hero"><small>Speed in a heavy scene, without a cap</small><br><strong>{fps} <span>fps</span></strong>{bullet}<span class="soft">{where}, {date}. {note}</span></div><div class="tiles">{tiles}</div></section>
 <section class="card"><h2>Milestones</h2>{milestones}</section>
-<section class="card"><h2>Speed in the 42 jobs of the story</h2>{grid}<details class="data"><summary>Show as a table</summary>{job_table}</details></section>
+<section class="card"><h2>Speed in the 42 jobs of the story and in the minigames</h2>{grid}<details class="data"><summary>Show as a table</summary>{job_table}</details></section>
 <section class="card"><h2>Where one frame spends its time, in milliseconds</h2><p class="soft">{chart_where}. The parts run side by side, so they do not add up. Every bar must end left of a line to reach that speed.</p>{chart}<details class="data"><summary>Show as a table</summary>{frame_table}</details></section>
 <section class="two"><div class="card"><h2>What happened</h2><ul class="list log">{log}</ul></div><div class="card"><h2>Latest commits</h2><ul class="list">{commits}</ul></div></section>
 </main><div id="tip"></div><script>

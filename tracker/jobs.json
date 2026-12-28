@@ -418,5 +418,265 @@
   "worst": 17.68,
   "frames": 1505,
   "loads": 0
+ },
+ "42": {
+  "rate": 60,
+  "lines": 1080,
+  "date": "2026-12-28",
+  "places": 1,
+  "late": 0,
+  "worst": 17.23,
+  "frames": 1080,
+  "loads": 0
+ },
+ "43": {
+  "rate": 60,
+  "lines": 1080,
+  "date": "2026-12-28",
+  "places": 1,
+  "late": 0,
+  "worst": 17.5,
+  "frames": 1080,
+  "loads": 0
+ },
+ "44": {
+  "rate": 60,
+  "lines": 1080,
+  "date": "2026-12-28",
+  "places": 1,
+  "late": 0,
+  "worst": 17.54,
+  "frames": 1080,
+  "loads": 0
+ },
+ "45": {
+  "rate": 60,
+  "lines": 1080,
+  "date": "2026-12-28",
+  "places": 1,
+  "late": 0,
+  "worst": 17.52,
+  "frames": 1080,
+  "loads": 0
+ },
+ "46": {
+  "rate": 60,
+  "lines": 1080,
+  "date": "2026-12-28",
+  "places": 1,
+  "late": 0,
+  "worst": 17.66,
+  "frames": 1080,
+  "loads": 0
+ },
+ "47": {
+  "rate": 60,
+  "lines": 1080,
+  "date": "2026-12-28",
+  "places": 1,
+  "late": 0,
+  "worst": 17.64,
+  "frames": 1052,
+  "loads": 1
+ },
+ "48": {
+  "rate": 60,
+  "lines": 1080,
+  "date": "2026-12-28",
+  "places": 1,
+  "late": 0,
+  "worst": 18.4,
+  "frames": 1080,
+  "loads": 0
+ },
+ "49": {
+  "rate": 60,
+  "lines": 1080,
+  "date": "2026-12-28",
+  "places": 1,
+  "late": 0,
+  "worst": 17.64,
+  "frames": 1080,
+  "loads": 0
+ },
+ "50": {
+  "rate": 60,
+  "lines": 1080,
+  "date": "2026-12-28",
+  "places": 1,
+  "late": 0,
+  "worst": 17.18,
+  "frames": 1080,
+  "loads": 0
+ },
+ "51": {
+  "rate": 60,
+  "lines": 1080,
+  "date": "2026-12-28",
+  "places": 1,
+  "late": 0,
+  "worst": 17.65,
+  "frames": 1080,
+  "loads": 0
+ },
+ "52": {
+  "rate": 60,
+  "lines": 1080,
+  "date": "2026-12-28",
+  "places": 1,
+  "late": 0,
+  "worst": 17.57,
+  "frames": 1080,
+  "loads": 0
+ },
+ "53": {
+  "rate": 60,
+  "lines": 1080,
+  "date": "2026-12-28",
+  "places": 1,
+  "late": 0,
+  "worst": 17.93,
+  "frames": 1080,
+  "loads": 0
+ },
+ "54": {
+  "rate": 60,
+  "lines": 1080,
+  "date": "2026-12-28",
+  "places": 1,
+  "late": 0,
+  "worst": 17.61,
+  "frames": 1080,
+  "loads": 0
+ },
+ "55": {
+  "rate": 60,
+  "lines": 1080,
+  "date": "2026-12-28",
+  "places": 1,
+  "late": 0,
+  "worst": 17.74,
+  "frames": 1038,
+  "loads": 0
+ },
+ "56": {
+  "rate": 60,
+  "lines": 1080,
+  "date": "2026-12-28",
+  "places": 1,
+  "late": 0,
+  "worst": 17.28,
+  "frames": 1080,
+  "loads": 0
+ },
+ "57": {
+  "rate": 60,
+  "lines": 1080,
+  "date": "2026-12-28",
+  "places": 1,
+  "late": 0,
+  "worst": 17.4,
+  "frames": 1080,
+  "loads": 0
+ },
+ "58": {
+  "rate": 60,
+  "lines": 1080,
+  "date": "2026-12-28",
+  "places": 1,
+  "late": 0,
+  "worst": 17.59,
+  "frames": 1080,
+  "loads": 0
+ },
+ "59": {
+  "rate": 60,
+  "lines": 1080,
+  "date": "2026-12-28",
+  "places": 1,
+  "late": 0,
+  "worst": 17.47,
+  "frames": 1080,
+  "loads": 0
+ },
+ "60": {
+  "rate": 60,
+  "lines": 1080,
+  "date": "2026-12-28",
+  "places": 1,
+  "late": 0,
+  "worst": 17.24,
+  "frames": 1080,
+  "loads": 0
+ },
+ "61": {
+  "rate": 60,
+  "lines": 1080,
+  "date": "2026-12-28",
+  "places": 1,
+  "late": 0,
+  "worst": 17.57,
+  "frames": 1080,
+  "loads": 0
+ },
+ "62": {
+  "rate": 60,
+  "lines": 1080,
+  "date": "2026-12-28",
+  "places": 1,
+  "late": 0,
+  "worst": 17.76,
+  "frames": 1080,
+  "loads": 0
+ },
+ "63": {
+  "rate": 60,
+  "lines": 1080,
+  "date": "2026-12-28",
+  "places": 1,
+  "late": 0,
+  "worst": 17.79,
+  "frames": 1080,
+  "loads": 0
+ },
+ "64": {
+  "rate": 60,
+  "lines": 1080,
+  "date": "2026-12-28",
+  "places": 1,
+  "late": 0,
+  "worst": 17.29,
+  "frames": 1080,
+  "loads": 0
+ },
+ "65": {
+  "rate": 60,
+  "lines": 1080,
+  "date": "2026-12-28",
+  "places": 1,
+  "late": 0,
+  "worst": 17.64,
+  "frames": 1080,
+  "loads": 0
+ },
+ "66": {
+  "rate": 60,
+  "lines": 1080,
+  "date": "2026-12-28",
+  "places": 1,
+  "late": 0,
+  "worst": 17.8,
+  "frames": 1080,
+  "loads": 0
+ },
+ "67": {
+  "rate": 60,
+  "lines": 1080,
+  "date": "2026-12-28",
+  "places": 1,
+  "late": 0,
+  "worst": 17.48,
+  "frames": 923,
+  "loads": 0
  }
 }
