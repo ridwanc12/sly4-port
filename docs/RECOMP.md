@@ -223,9 +223,8 @@ Each function works on a local `PPUContext c`. The compiler splits it into singl
 
 `recomp/ppu/ppu_usage` tells which registers each instruction reads and writes. `recomp/emit/register_flow` follows them through the whole program and leaves out each store that no later code reads. What a function reads itself is always taken as it is, also where the code does not follow the calling rules of the console. Those rules decide only where the program does not show the answer:
 
-- a function that is not known (an indirect call) reads its arguments and the registers that it has to keep,
-- nothing reads a volatile register after a call of such a function,
-- no volatile register brings a value past one call to a function that is called later.
+- a function that is not known (an indirect call) reads its arguments, the registers that it has to keep, and what any function of the program reads at its start,
+- nothing reads a volatile register after a call of such a function.
 
 Two builds prove this:
 

@@ -66,6 +66,23 @@ TEST(register_flow_follows_code_outside_the_abi) {
     CHECK((s.load.gpr >> 11 & 1) == 1);
 }
 
+// A value that passes one call and is only read by the function called after it.
+TEST(register_flow_follows_a_value_past_a_call) {
+    constexpr uint32_t kNext = 0x300;
+    RegisterFlow flow;
+    std::vector<BlockSteps> blocks = caller(Step::Function, {});
+    blocks[0].steps.insert(blocks[0].steps.begin() + 2, {.kind = Step::Barrier, .other = Step::Function, .target = kNext});
+    std::vector<BlockSteps> next = callee(gprs({11}));
+    next[0].start = kNext;
+    flow.add(kCaller, blocks);
+    flow.add(kCallee, callee({}));
+    flow.add(kNext, next);
+    flow.solve();
+    flow.place(kCaller, blocks);
+    CHECK((blocks[0].steps[1].store.gpr >> 11 & 1) == 1);
+    CHECK((blocks[0].steps[1].dead.gpr >> 5 & 1) == 1);
+}
+
 TEST(register_flow_unknown_function_reads_its_arguments) {
     const Step s = placed_call(Step::Unknown, {}, {});
     CHECK((s.store.gpr >> 5 & 1) == 1);

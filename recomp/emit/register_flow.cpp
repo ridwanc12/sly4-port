@@ -47,10 +47,11 @@ void RegisterFlow::add(uint32_t entry, const std::vector<BlockSteps>& blocks) {
 RegisterFlow::Live RegisterFlow::before(const Step& s, const Flow& f, Live live, RegSet* needed) const {
     const bool call = s.other == Step::Function || s.other == Step::Unknown || s.other == Step::System;
     if (s.kind == Step::Leaves) live = {};
-    if (s.kind == Step::Barrier && call) live.passed = live.passed - kVolatile;
+    // After a function that is not known, nothing can count on a register it may destroy.
+    if (s.kind == Step::Barrier && call && s.other != Step::Function) live.passed = live.passed - kVolatile;
     Live outside;
     if (s.other == Step::Caller || (call && s.kind != Step::Barrier)) outside = f.after;
-    if (s.other == Step::Unknown) outside.passed |= kUnknownReads;
+    if (s.other == Step::Unknown) outside.passed |= unknown_reads_;
     if (s.other == Step::System) outside.passed |= kSystemReads;
     if (s.other == Step::Function) {
         const Flow& to = functions_.at(s.target);
@@ -81,9 +82,8 @@ bool RegisterFlow::pass(Flow& f) {
             for (auto s = f.blocks[i].steps.rbegin(); s != f.blocks[i].steps.rend(); ++s) {
                 if (s->other == Step::Function || s->other == Step::Unknown) {
                     Live after = s->kind == Step::Barrier ? live : f.after;
-                    if (s->kind == Step::Barrier) after.passed = after.passed - kVolatile;
                     // The compiler did not know what an indirect call reaches.
-                    if (s->other == Step::Unknown) after.direct = after.direct - kVolatile;
+                    if (s->other == Step::Unknown) after.direct = after.direct - kVolatile, after.passed = after.passed - kVolatile;
                     grow(s->other == Step::Unknown ? after_unknown_ : functions_.at(s->target).after, after);
                 }
                 live = before(*s, f, live, nullptr);
@@ -96,13 +96,17 @@ bool RegisterFlow::pass(Flow& f) {
 
 void RegisterFlow::solve() {
     after_unknown_.direct = kAll - kVolatile;
+    unknown_reads_ = kUnknownReads;
     for (bool again = true; again;) {
         again = false;
         for (auto& [entry, f] : functions_) {
             const Live old = f.after;
             f.after |= after_unknown_;
             const bool more = pass(f);
-            again = again || more || !(old == f.after);
+            // Without the condition register, which many functions save as a whole.
+            const RegSet reads = unknown_reads_;
+            unknown_reads_ |= f.in[f.entry].direct - RegSet{.cr = ~0u};
+            again = again || more || !(old == f.after) || reads != unknown_reads_;
         }
     }
 }

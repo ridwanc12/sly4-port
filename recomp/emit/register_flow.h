@@ -3,9 +3,9 @@
 //
 // Everything a function reads itself is taken as it is, also where the code does not follow
 // the ABI. The ABI is only used where the program does not show the answer:
-// - a function that is not known reads its arguments and the registers it has to keep,
-// - nothing reads a register that a call may destroy after a call of such a function,
-// - no such register brings a value past one call to a function that is called later.
+// - a function that is not known reads its arguments, the registers it has to keep and what
+//   any function of the program reads at its start,
+// - nothing reads a register that a call may destroy after a call of such a function.
 // A build with SLY4_GEN_POISON destroys the registers that this leaves out.
 #pragma once
 
@@ -71,6 +71,7 @@ private:
         Live after;  // what its callers read after a return
     };
     std::map<uint32_t, Flow> functions_;
+    RegSet unknown_reads_;  // by any function that an indirect call can reach
     Live after_unknown_;  // read after a call that can reach any function
 
     // Liveness before `s` from the one after it. `needed`: what the context must hold.
