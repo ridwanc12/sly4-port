@@ -1,6 +1,6 @@
-"""piccmp.py JOB [NEWTAG [OLDTAG]]: pictures of two programs at the same places. For each place: blocks of 16 x 16 pixels of the
+"""piccmp.py JOB [NEWTAG [OLDTAG [PNG]]]: pictures of two programs at the same places. For each place: blocks of 16 x 16 pixels of the
 new pictures that lie outside the range of the old ones. Pictures are grouped by likeness (places), since times differ a little.
-Pictures larger than 1280 x 720 are made smaller first."""
+Pictures larger than 1280 x 720 are made smaller first. PNG: up to five places, each with the old picture, the new one and 4 x the difference."""
 import sys,glob
 import numpy as np
 from PIL import Image
@@ -23,12 +23,20 @@ b=np.array([x[0] for x in bad]); print('blocks outside the range: median %.2f %%
 for x in sorted(bad,reverse=True)[:5]: print('  %.2f %%, nearest %.2f  %s  %s'%(100*x[0],x[1],x[2].split('/')[-1],x[3].split('/')[-1]))
 still=sorted([x for x in bad if x[1]<5],reverse=True); print('still pictures',len(still),'median outside %.2f %%'%(100*np.median([x[0] for x in still]) if still else 0))
 for x in still[:4]: print('  %.2f %%, nearest %.2f  %s  %s'%(100*x[0],x[1],x[2],x[3]))
-if len(sys.argv)>4 and still:
-    tiles=[]
-    for x in still[:3]:
-        a,b=(i if i.width<=1280 else i.resize((1280,720),Image.BOX) for i in (Image.open(x[2]).convert('RGB'),Image.open(x[3]).convert('RGB')))
-        d=np.abs(np.asarray(a,int)-np.asarray(b,int)).max(-1); tiles.append((b.resize((640,360)),a.resize((640,360)),Image.fromarray(np.uint8(np.clip(d*4,0,255))).convert('RGB').resize((640,360))))
-    s=Image.new('RGB',(1920,360*len(tiles)))
-    for r,t in enumerate(tiles):
-        for c,i in enumerate(t): s.paste(i,(640*c,360*r))
-    s.save(sys.argv[4])
+if len(sys.argv)>4:
+    # One row for each place: the pair that is most alike, without loading screens (dark) and without places that are already shown.
+    def full(f):
+        i=Image.open(f).convert('RGB'); return i if i.width<=1280 else i.resize((1280,720),Image.BOX)
+    pairs=[]
+    for f,p in zip(nf,n):
+        if (p.max(-1)>12).mean()<.6: continue
+        d=np.abs(O-p).mean((1,2,3)); k=int(d.argmin()); pairs.append((float(d[k]),f,of[k],p))
+    rows=[]
+    for x in sorted(pairs,key=lambda x:x[0]):
+        if len(rows)<5 and all(np.abs(x[3]-r[3]).mean()>12 for r in rows): rows.append(x)
+    W=640; S=Image.new('RGB',(3*W,360*max(1,len(rows))))
+    for y,(v,a,b,_) in enumerate(rows):
+        a,b=full(a),full(b); d=np.abs(np.asarray(a,int)-np.asarray(b,int)).max(-1)
+        for x,t in enumerate((b,a,Image.fromarray(np.uint8(np.clip(d*4,0,255))).convert('RGB'))): S.paste(t.resize((W,360)),(x*W,360*y))
+        print('  row %d: mean difference %.2f of 255  %s  %s'%(y+1,v,rows[y][1],rows[y][2]))
+    S.save(sys.argv[4])
