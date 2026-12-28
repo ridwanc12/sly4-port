@@ -27,7 +27,7 @@
 //                                    (one file each: f.N.txt, f.N+1.txt...)
 //   sly4.exe ... --render            with --no-window: renders anyway (Vulkan without a window)
 //   sly4.exe ... --press start@30,cross@34,lup@60:3  presses controller buttons at those seconds
-//                                    (":3" holds for 3 s; lup/ldown/lleft/lright: left stick)
+//                                    (":3" holds for 3 s; lup/ldown/lleft/lright: left stick, rup...: right stick)
 //   sly4.exe ... --no-audio          no sound output (the game's audio clock keeps running)
 //   sly4.exe ... --dump-audio f.wav  also writes the mixed sound (48 kHz stereo float) to a WAV
 //
@@ -404,14 +404,14 @@ void start_watch_write(sly4::GuestMemory& mem, const std::string& spec) {
 // --press start@30,cross@34,lup@60:3: presses controller buttons at those seconds of the
 // run, for 250 ms or the given duration, to get through menus and move in scripted runs;
 // presses that overlap are held together, and it adds to the window's controller.
-// lup/ldown/lleft/lright push the left stick all the way. "cross@p1" presses it 1 s after the
+// lup/ldown/lleft/lright push the left stick all the way, rup... the right one. "cross@p1" presses it 1 s after the
 // measurement began, at each place that --warp jumps to.
 bool start_presses(const std::string& spec) {
     struct Button {
         const char* name;
         uint16_t digital1, digital2;
         int pressure;    // index in PadState::pressure, -1 for none
-        int stick_axis;  // 0 left x, 1 left y, -1 none
+        int stick_axis;  // 0 left x, 1 left y, 2 right x, 3 right y, -1 none
         uint16_t stick;  // its value when pushed
     };
     static constexpr Button kButtons[] = {
@@ -421,7 +421,8 @@ bool start_presses(const std::string& spec) {
         {"r2", 0, 0x02, 11, -1, 0},      {"l1", 0, 0x04, 8, -1, 0},      {"r1", 0, 0x08, 9, -1, 0},
         {"triangle", 0, 0x10, 4, -1, 0}, {"circle", 0, 0x20, 5, -1, 0},  {"cross", 0, 0x40, 6, -1, 0},
         {"square", 0, 0x80, 7, -1, 0},   {"lleft", 0, 0, -1, 0, 0x00},   {"lright", 0, 0, -1, 0, 0xFF},
-        {"lup", 0, 0, -1, 1, 0x00},      {"ldown", 0, 0, -1, 1, 0xFF},
+        {"lup", 0, 0, -1, 1, 0x00},      {"ldown", 0, 0, -1, 1, 0xFF},     {"rleft", 0, 0, -1, 2, 0x00},
+        {"rright", 0, 0, -1, 2, 0xFF},   {"rup", 0, 0, -1, 3, 0x00},      {"rdown", 0, 0, -1, 3, 0xFF},
     };
     struct Press {
         const Button* button;
@@ -474,6 +475,8 @@ bool start_presses(const std::string& spec) {
                     if (b.pressure >= 0) s.pressure[b.pressure] = 255;
                     if (b.stick_axis == 0) s.left_x = b.stick;
                     if (b.stick_axis == 1) s.left_y = b.stick;
+                    if (b.stick_axis == 2) s.right_x = b.stick;
+                    if (b.stick_axis == 3) s.right_y = b.stick;
                 }
                 sly4::set_pad_state(s, sly4::PadSource::Script);
             }
