@@ -1,5 +1,5 @@
 {
- "now": "All 42 jobs and 26 minigames run at 60 fps at 1080p. Next: pictures of each episode at 720p and 1080p side by side.",
+ "now": "The free world of episode 2, between the jobs, runs at only 35 to 49 fps. This is the next thing to make faster.",
  "speed": {
   "fps": 88,
   "where": "First job of episode 2, 1920x1080, player at rest",
@@ -100,7 +100,11 @@
      true
     ],
     [
-     "Hideouts and free roaming looked at",
+     "Free worlds and hideouts of all episodes measured",
+     false
+    ],
+    [
+     "Free worlds at 60 fps",
      false
     ],
     [
@@ -239,6 +243,10 @@
   }
  ],
  "log": [
+  [
+   "2026-12-28",
+   "New weak spot found: free roaming in episode 2 runs at 35 to 49 fps. The free worlds of the other episodes are measured next."
+  ],
   [
    "2026-12-28",
    "All 26 minigames played by the test for 18 seconds each: a steady 60 fps, no late frames."
