@@ -1,4 +1,14 @@
 {
+ "0": {
+  "rate": 60,
+  "lines": 1080,
+  "date": "2026-12-28",
+  "places": 5,
+  "late": 0,
+  "worst": 17.2,
+  "frames": 1476,
+  "loads": 1
+ },
  "1": {
   "rate": 60,
   "lines": 720,
@@ -372,6 +382,16 @@
   "places": 5,
   "late": 0,
   "worst": 17.86,
+  "frames": 1505,
+  "loads": 0
+ },
+ "41": {
+  "rate": 60,
+  "lines": 1080,
+  "date": "2026-12-28",
+  "places": 5,
+  "late": 0,
+  "worst": 17.68,
   "frames": 1505,
   "loads": 0
  }
