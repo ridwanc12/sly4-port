@@ -52,7 +52,9 @@ struct Warp {
     bool hub = false, hideout = false;  // the free world or the hideout of the job's episode
     double at = -1;
     bool after_place = false;  // at counts from the start of the measurement at the place before
+    bool from_title = false;   // as soon as the title screen shows: before it the game keeps the edge smoothing off
 };
+bool g_title_seen = false;
 std::deque<Warp> g_warps;  // in order of time
 bool g_log = false;
 
@@ -300,7 +302,8 @@ bool dev_warp(const std::string& spec) {
         else if (colon < at && item.compare(colon + 1, at - colon - 1, "hideout") == 0) w.hideout = true;
         else if (colon < at) (item[at - 1] == '%' ? w.percent : w.goal) = std::atoi(item.c_str() + colon + 1);
         w.after_place = item[at + 1] == '+';
-        w.at = std::strtod(item.c_str() + at + 1, nullptr);
+        w.from_title = item.compare(at + 1, std::string::npos, "title") == 0;
+        w.at = w.from_title ? 0 : std::strtod(item.c_str() + at + 1, nullptr);
         if (w.at < 0 || (!w.after_place && !g_warps.empty() && w.at < g_warps.back().at)) return false;
         g_warps.push_back(w);
         first = end + 1;
@@ -395,9 +398,13 @@ void dev_tick(PPUContext& c, GuestMemory& m) {
         g_level = level;
         SLY4_INFO("dev: %.1f s level h_%08x", t, level);
     }
+    // The game turns the smoothing on when it starts, off for the films before the title screen, and on again.
     static int smoothing = -1;
-    if (const int s = m.read<uint16_t>(kSmoothing); g_log && s != smoothing)
-        SLY4_INFO("dev: %.1f s smoothing on the SPUs: wanted %d, on %d", t, s >> 8, (smoothing = s) & 0xFF);
+    if (const int s = m.read<uint16_t>(kSmoothing); s != smoothing) {
+        if (g_log) SLY4_INFO("dev: %.1f s edge smoothing: wanted %d, on %d", t, s >> 8, s & 0xFF);
+        if (smoothing == 0 && s) g_title_seen = true;
+        smoothing = s;
+    }
     const uint32_t list = rd(m, game + 0x10C0);
     const uint32_t n = m.is_committed(game + 0x10C8, 2) ? m.read<uint16_t>(game + 0x10C8) : 0;
     for (uint32_t i = 0; list && i < n && n <= 400; ++i) {
@@ -412,7 +419,10 @@ void dev_tick(PPUContext& c, GuestMemory& m) {
         it->second = state;
     }
     if (g_warps.empty()) return;
-    if (g_warps.front().after_place) {
+    if (g_warps.front().from_title) {
+        constexpr double kGivesUp = 60;
+        if (!g_title_seen && t < kGivesUp) return;
+    } else if (g_warps.front().after_place) {
         constexpr double kGivesUp = 40;
         if ((g_place_since < 0 || t < g_place_since + g_warps.front().at) && t < g_jump_at + kGivesUp) return;
     } else if (t < g_warps.front().at) {
@@ -421,6 +431,7 @@ void dev_tick(PPUContext& c, GuestMemory& m) {
     Warp w = g_warps.front();
     place_done();
     if (w.job == "end") return kernel().request_exit(0);
+    if (!g_title_seen) SLY4_WARN("dev: this jump comes before the title screen, so the game does not smooth edges");
     if (w.percent >= 0) w.goal = int(n) * w.percent / 100;
     if (w.job.empty() && w.goal >= 0) g_place.name = std::to_string(g_job_running) + ":" + std::to_string(w.goal);
     if (w.restart) g_place.name = std::to_string(g_job_running) + ":restart";

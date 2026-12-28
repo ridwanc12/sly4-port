@@ -5,7 +5,7 @@
 # The place "job" starts the job again: strikes can end the job at its last goal, and then a jump finds no goal and does not count.
 # Job 14 with "14 19 9" crashed at jump 4 until runtime/kernel/game_fixes.cpp.
 . "$(dirname "$0")/../env.sh"; n=$1; j=$2; count=$3; shift 3; places=("$@")
-w="$j@11.5"; before=
+w="$j@title"; before=
 for ((i = 0; i < count; i++)); do
   p=${places[i % ${#places[@]}]}; t=$((${WAIT:-0} + i % 5 / 2)).$((i * 37 % 10)); [ "$before" = restart ] && t=0
   if [ "$p" = job ]; then w="$w,$j@+$t"; else w="$w,:$p@+$t"; fi; before=$p
