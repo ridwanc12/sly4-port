@@ -9,8 +9,11 @@
 // through the generated code; all registers and the touched memory (EBOOT data, stack,
 // scratch) must end up identical. Cases where either side faults (bad address, trap) or
 // runs too long are set aside, not compared.
-#include <csetjmp>
+#include <immintrin.h>
+#include <malloc.h>
+
 #include <algorithm>
+#include <csetjmp>
 #include <cfenv>
 #include <cstdio>
 #include <cstring>
@@ -28,6 +31,7 @@
 #include <windows.h>
 
 #include "core/log.h"
+#include "cpu/line_lock.h"
 #include "cpu/ppu_rt.h"
 #include "cpu/ppu_semantics.h"
 #include "functions.h"
@@ -49,12 +53,20 @@ struct Region {
 
 jmp_buf g_jmp;  // a null frame: longjmp restores the registers without unwinding the generated code
 volatile int g_armed = 0;
+const char* const kBudgetMsg = "orçamento de execução esgotado";
 const char* g_why = "";
+bool g_overflow = false;
 
 LONG CALLBACK on_exception(EXCEPTION_POINTERS* e) {
     if (g_armed && e->ExceptionRecord->ExceptionCode == EXCEPTION_ACCESS_VIOLATION) {
         g_armed = 0;
         g_why = "acesso inválido";
+        longjmp(g_jmp, 1);
+    }
+    if (g_armed && e->ExceptionRecord->ExceptionCode == EXCEPTION_STACK_OVERFLOW) {
+        g_armed = 0;
+        g_overflow = true;
+        g_why = kBudgetMsg;  // endless recursion, which the interpreter ends by its budget
         longjmp(g_jmp, 1);
     }
     return EXCEPTION_CONTINUE_SEARCH;
@@ -75,7 +87,6 @@ void on_lr_mismatch(PPUContext& c, GuestMemory& m, uint32_t at, uint32_t expecte
     g_lr_sites.emplace(at, std::make_pair(expected, uint32_t(c.lr) & ~3u));
     on_fault(c, m, "blr com LR diferente do da entrada");
 }
-const char* const kBudgetMsg = "orçamento de execução esgotado";
 uint64_t fixed_timebase() { return 0x123456789ull; }
 
 // Runs f with faults turned into a false return.
@@ -83,6 +94,8 @@ template <class F>
 __attribute__((noinline)) bool guarded(F&& f) {
     if (_setjmp(g_jmp, nullptr)) {
         std::fesetround(FE_TONEAREST);
+        if (g_overflow) _resetstkoflw(), g_overflow = false;
+        for (LineLock& l : g_line_locks) l.unlock();  // an atomic operation at a bad address held one
         return false;
     }
     g_armed = 1;
@@ -124,6 +137,7 @@ std::string compare(const PPUContext& a, const PPUContext& g, const GuestMemory&
     for (int i = 0; i < 32; ++i)
         if (std::memcmp(a.vr[i].b, g.vr[i].b, 16)) return "v" + std::to_string(i);
     if (a.cr != g.cr) return "cr";
+    if (a.fpscr != g.fpscr) return "fpscr";
     if (a.xer() != g.xer()) return "xer";
     if (a.lr != g.lr) {
         std::snprintf(buf, sizeof(buf), "lr interp=%llx gerado=%llx", (unsigned long long)a.lr,
@@ -131,7 +145,6 @@ std::string compare(const PPUContext& a, const PPUContext& g, const GuestMemory&
         return buf;
     }
     if (a.ctr != g.ctr) return "ctr";
-    if (a.fpscr != g.fpscr) return "fpscr";
     if (a.vscr != g.vscr) return "vscr";
     for (size_t i = 0; i < rs.size(); ++i) {
         std::vector<uint8_t> now(rs[i].size);
@@ -193,6 +206,7 @@ int main(int argc, char** argv) {
     rt::hooks().fault = on_fault;
     rt::hooks().syscall = on_syscall;
     rt::hooks().lr_mismatch = on_lr_mismatch;
+    rt::hooks().plain_fpscr = true;
     sem::timebase_source = fixed_timebase;
     AddVectoredExceptionHandler(1, on_exception);
 
@@ -231,13 +245,17 @@ int main(int argc, char** argv) {
 
             restore(mem, regions, pristine);
             PPUContext a = s;
+            _mm_setcsr(0x1F80);  // a fault in the generated code skips the end of HostFloatMode
             const bool ok_a = guarded([&] { rt::interpret_until_return(a, mem, table[fi].addr); });
             const char* why_a = g_why;
             const Snapshot after_interp = ok_a ? take(mem, regions) : Snapshot{};
 
             restore(mem, regions, pristine);
             PPUContext g = s;
-            const bool ok_g = guarded([&] { table[fi].fn(g, mem); });
+            const bool ok_g = guarded([&] {
+                const fp::HostFloatMode floats;
+                table[fi].fn(g, mem);
+            });
             if (!ok_a || !ok_g) {
                 ++set_aside;
                 const char* why_g = g_why;

@@ -50,6 +50,9 @@ struct Hooks {
     // instead of guest code; the function returns to LR like a blr.
     void (*hle)(PPUContext&, GuestMemory&, uint32_t target) = nullptr;
     uint32_t hle_base = 0, hle_size = 0;
+    // For sly4_gendiff: float arithmetic leaves the status bits of FPSCR alone in the
+    // interpreter too, as in the generated code.
+    bool plain_fpscr = false;
 };
 Hooks& hooks();
 

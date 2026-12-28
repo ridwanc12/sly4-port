@@ -117,6 +117,11 @@ void interpreter_stats(uint64_t& calls, uint64_t& steps) {
     steps = g_interp_steps.load();
 }
 
+static bool writes_fpscr(ppu::Op op) {
+    using ppu::Op;
+    return op == Op::mtfsf || op == Op::mtfsfi || op == Op::mtfsb0 || op == Op::mtfsb1 || op == Op::mcrfs;
+}
+
 void interpret_until_return(PPUContext& c, GuestMemory& m, uint32_t entry) {
     const uint32_t ret = uint32_t(c.lr) & ~3u;
     c.cia = entry;
@@ -137,7 +142,10 @@ void interpret_until_return(PPUContext& c, GuestMemory& m, uint32_t entry) {
             return;
         }
         ++steps;
-        switch (ppu_step(c, m)) {
+        const uint32_t at = c.cia, fpscr = c.fpscr;
+        const PpuStep step = ppu_step(c, m);
+        if (hooks().plain_fpscr && c.fpscr != fpscr && !writes_fpscr(ppu::decode(m.read<uint32_t>(at)).op)) c.fpscr = fpscr;
+        switch (step) {
             case PpuStep::Ok: break;
             case PpuStep::Syscall: syscall(c, m); break;
             case PpuStep::Trap: trap(c, m); return;
