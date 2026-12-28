@@ -39,6 +39,8 @@ constexpr GuestAddr kStartJob = 0x2E0930;        // (manager, job, goal, hub, hi
 constexpr GuestAddr kTeleportToGoal = 0x2E0498;  // (manager, goal, 1, 0)
 constexpr GuestAddr kRestart = 0x489718;         // (game, 0)
 constexpr GuestAddr kSmoothing = 0x1163F80;  // bytes: the game wants to smooth edges on the SPUs, it does so now
+constexpr GuestAddr kJobFilm = 0x10BBF58;    // the film that a job plays
+constexpr uint32_t kFilmType = 0xB226D0;     // first word of a film, +0x114 is set when it is over
 constexpr GuestAddr kToc = 0xF50800;
 constexpr uint32_t kJobSize = 536;
 constexpr uint32_t kGoalName = 0xA00;  // hash of the goal's name
@@ -419,18 +421,31 @@ void dev_tick(PPUContext& c, GuestMemory& m) {
         it->second = state;
     }
     if (g_warps.empty()) return;
-    if (g_warps.front().from_title) {
+    static double film_since = -1;  // the jump is due and waits for the end of a film
+    if (film_since >= 0) {
+    } else if (g_warps.front().from_title) {
         constexpr double kGivesUp = 60;
         if (!g_title_seen && t < kGivesUp) return;
     } else if (g_warps.front().after_place) {
         constexpr double kGivesUp = 40;
-        if ((g_place_since < 0 || t < g_place_since + g_warps.front().at) && t < g_jump_at + kGivesUp) return;
+        if ((g_place_since < 0 || t < g_place_since + g_warps.front().at) && t < g_jump_at + g_warps.front().at + kGivesUp) return;
     } else if (t < g_warps.front().at) {
         return;
     }
     Warp w = g_warps.front();
     place_done();
     if (w.job == "end") return kernel().request_exit(0);
+    // A jump out of a film would leave the edge smoothing off, so the film ends first, as if it were over.
+    if (g_title_seen && !m.read<uint8_t>(kSmoothing)) {
+        constexpr double kGivesUp = 60;
+        if (film_since < 0) film_since = t;
+        const uint32_t scene = rd(m, game + 0x14);
+        for (uint32_t at : {uint32_t(kJobFilm), scene, scene + m.read<uint16_t>(game + 6)})
+            if (const uint32_t film = rd(m, at); film && rd(m, film) == kFilmType) m.write<uint32_t>(film + 0x114, 1);
+        if (t < film_since + kGivesUp) return;
+        SLY4_WARN("dev: a film did not end, the edge smoothing stays off");
+    }
+    film_since = -1;
     if (!g_title_seen) SLY4_WARN("dev: this jump comes before the title screen, so the game does not smooth edges");
     if (w.percent >= 0) w.goal = int(n) * w.percent / 100;
     if (w.job.empty() && w.goal >= 0) g_place.name = std::to_string(g_job_running) + ":" + std::to_string(w.goal);

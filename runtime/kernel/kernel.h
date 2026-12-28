@@ -163,6 +163,10 @@ private:
     std::atomic<int> exit_status_{0};
     size_t ring_lines_ = 0;  // KernelOptions::ring
     std::string spu_cache_;  // KernelOptions::spu_cache
+public:
+    void set_dump_spu_ls(const std::string& dir) { dump_spu_ls_ = dir; }
+
+private:
     std::string dump_spu_ls_;  // KernelOptions::dump_spu_ls
     std::mutex threads_lock_;
     std::map<uint64_t, std::shared_ptr<PpuThread>> threads_;

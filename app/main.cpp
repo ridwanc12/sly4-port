@@ -13,6 +13,8 @@
 //   sly4.exe ... --ring N            prints the last N calls (kept in memory) with the summary
 //   sly4.exe ... --spu-cache f.bin   records the SPU blocks run in the interpreter (for sly4_recomp spu-emit)
 //   sly4.exe ... --spu-native on|off|check[,EVERY]|capture,DIR   SPU loops written for the host (cpu/spu_native.h)
+//   sly4.exe ... --freeze-dump dir   with --no-window: ends the run when no picture came for 30 s, and writes the memory there
+//   sly4.exe ... --cores N           uses the first N logical processors only (threads interrupt each other: finds races)
 //   sly4.exe ... --smoothing gpu|spu|off   who smooths the edges when the game asks for it (kernel/edge_smoothing.h)
 //   sly4.exe ... --spu-interp        runs every SPU instruction in the interpreter, even when compiled
 //   sly4.exe ... --dump-spu-ls dir   writes each running SPU's local store and registers there at the end
@@ -128,6 +130,7 @@ struct Args {
     std::string watch_write;  // --watch-write addr[,size]
     std::string spu_ls_watch;  // --spu-ls-watch lsa
     std::string dump_spu_ls;   // --dump-spu-ls dir
+    std::string freeze_dir;    // --freeze-dump dir
     std::string game_dir, eboot, nid_names, dump_imports, data_dir, firmware_dir, spu_cache;
     bool window = true, run = true, trace = false, spu_interp = false, spu_profile = false, verify_zlib = false, call_times = false;
     bool render = false;      // render without a window (Vulkan headless)
@@ -230,11 +233,17 @@ bool parse_args(int argc, char** argv, Args& out) {
         } else if (std::strcmp(argv[i], "--spu-native") == 0) {
             std::string mode;
             ok = value(mode) && sly4::spu_native_mode(mode);
+        } else if (std::strcmp(argv[i], "--cores") == 0) {
+            std::string n;
+            ok = value(n) && std::atoi(n.c_str()) > 0 && std::atoi(n.c_str()) < 64 &&
+                 SetProcessAffinityMask(GetCurrentProcess(), (1ull << std::atoi(n.c_str())) - 1);
         } else if (std::strcmp(argv[i], "--smoothing") == 0) {
             std::string mode;
             ok = value(mode) && sly4::edge_smoothing_mode(mode);
         } else if (std::strcmp(argv[i], "--dump-spu-ls") == 0) {
             ok = value(out.dump_spu_ls);
+        } else if (std::strcmp(argv[i], "--freeze-dump") == 0) {
+            ok = value(out.freeze_dir);
         } else if (std::strcmp(argv[i], "--spu-ls-watch") == 0) {
             ok = value(out.spu_ls_watch);
         } else if (std::strcmp(argv[i], "--press") == 0) {
@@ -685,7 +694,21 @@ int main(int argc, char** argv) {
     };
     if (!args.window) {
         if (!game) return 0;
-        while (!game_over() && !game_timed_out()) Sleep(10);
+        uint64_t flips = 0;
+        auto last_flip = game_start;
+        while (!game_over() && !game_timed_out()) {
+            Sleep(10);
+            if (args.freeze_dir.empty()) continue;
+            const auto time = std::chrono::steady_clock::now();
+            if (const uint64_t n = sly4::rsx::flip_count(); n != flips) flips = n, last_flip = time;
+            if (time - last_flip < std::chrono::seconds(30)) continue;
+            SLY4_ERROR("frozen: no picture for 30 s, memory goes to %s", args.freeze_dir.c_str());
+            std::error_code ec;
+            std::filesystem::create_directories(args.freeze_dir, ec);
+            g_dump_mem = "0xF00000,0x400000," + args.freeze_dir + "/low.bin;0x30000000,0x10000000," + args.freeze_dir + "/heap.bin";
+            g_kernel->set_dump_spu_ls(args.freeze_dir);
+            stop_with_summary(3);
+        }
         if (!game_over()) SLY4_INFO("tempo esgotado (%ld s): o jogo continua rodando; parando", args.seconds);
         stop_with_summary(game_over() ? game_status() : 0);
     }
