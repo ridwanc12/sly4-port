@@ -1,5 +1,5 @@
 {
- "now": "Both crashes are fixed. Next is one run through all 42 jobs, then the walk through all goals of episode 2.",
+ "now": "Automatic play through all goals of episode 2.",
  "speed": {
   "fps": 89,
   "where": "First job of episode 2, 1920x1080, player at rest",
@@ -219,6 +219,10 @@
   }
  ],
  "log": [
+  [
+   "2026-12-28",
+   "All 42 jobs finish one after the other in a single run, 5 seconds each, with no crash."
+  ],
   [
    "2026-12-28",
    "Two crashes fixed. Both came from a scene of the job before that still ran while the next job started."
