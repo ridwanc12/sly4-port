@@ -88,8 +88,10 @@ TEST(eboot_loads_like_eboot_scan) {
     CHECK_EQ(img.param.sdk_version, 0x00410001u);
     CHECK_EQ(img.param.primary_prio, 1001);
     CHECK_EQ(img.param.primary_stack_size, 0x10000u);
-    CHECK_EQ(img.libstub_start, 0x00ABFB10u);
-    CHECK_EQ(img.libstub_end, 0x00ABFE80u);
+    // The import table of the European (BCES01284) or of the USA disc (BCUS98247).
+    const bool usa = img.libstub_start == 0x00ABFBB0u;
+    CHECK_EQ(img.libstub_start, usa ? 0x00ABFBB0u : 0x00ABFB10u);
+    CHECK_EQ(img.libstub_end, usa ? 0x00ABFF20u : 0x00ABFE80u);
     CHECK_EQ(img.imports.size(), size_t(20));
     CHECK_EQ(img.imported_function_count(), size_t(251));
     if (!img.imports.empty() && !img.imports[0].functions.empty()) {
