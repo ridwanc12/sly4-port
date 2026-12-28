@@ -33,7 +33,8 @@ Builds from this folder, and all accuracy checks pass. *Check:* `tools/check.sh`
 ### 2. 60 in the whole game
 At 1920x1080, or fairly close to 60. A few short pauses go on a list and do not stop the work for 90.
 - Draw at 1.5 times the size of the console and compare the pictures with 720p.
-- Measure the 15 jobs that are left, and find the pauses in three jobs.
+- Measure the 15 jobs that are left at 1080p, then the other 27 again at 1080p.
+- Remove the pause at the first use of a picture effect. The driver needs up to 80 ms to prepare one while the game waits. The program keeps what it has seen and prepares it at the next start. The automatic play collects the full list, so that it is ready before the first game.
 - Look at minigames, hideouts and free roaming, which are not part of the jobs.
 
 *Check:* five places in each of the 42 jobs hold 60, with clean sound, and the same scenes look right.
@@ -65,7 +66,7 @@ One change at a time, old and new program in turn. A change stays only if it is 
 The results come from other games and other PCs. They do not add up. Picture effects that run on the SPUs, such as MLAA, move to the graphics card where a scene needs it.
 
 ### 6. A comfortable program
-Borderless window, settings, controller with vibration and correct button pictures, saves, local trophies, crash report, and a setup that builds the game from the disc copy of the player. *Check:* from an empty folder to the title without a manual step.
+Borderless window, settings, controller with vibration and correct button pictures, saves, local trophies, crash report, and a setup that builds the game from the disc copy of the player and prepares all picture effects. *Check:* from an empty folder to the title without a manual step.
 
 ### 7. More than 120
 Real frames as far as possible, up to the 165 Hz of the monitor. If the main thread stays the limit, show generated frames between real ones, as an option. This costs some input delay.

@@ -89,6 +89,10 @@
     ],
     [
      "Pauses in 3 jobs explained or fixed",
+     true
+    ],
+    [
+     "No pause at the first use of a picture effect",
      false
     ],
     [
@@ -227,6 +231,10 @@
   }
  ],
  "log": [
+  [
+   "2026-12-28",
+   "The three pauses are no speed faults: loading screens after a checkpoint or after a jump of the test."
+  ],
   [
    "2026-12-28",
    "New rule: a speed above 60 counts only if the game still plays the same. The automatic play now comes before 90, to prove it."
