@@ -425,7 +425,7 @@
   "date": "2026-12-28",
   "places": 1,
   "late": 0,
-  "worst": 17.23,
+  "worst": 17.65,
   "frames": 1080,
   "loads": 0
  },
@@ -435,7 +435,7 @@
   "date": "2026-12-28",
   "places": 1,
   "late": 0,
-  "worst": 17.5,
+  "worst": 17.51,
   "frames": 1080,
   "loads": 0
  },
@@ -445,7 +445,7 @@
   "date": "2026-12-28",
   "places": 1,
   "late": 0,
-  "worst": 17.54,
+  "worst": 17.58,
   "frames": 1080,
   "loads": 0
  },
@@ -455,7 +455,7 @@
   "date": "2026-12-28",
   "places": 1,
   "late": 0,
-  "worst": 17.52,
+  "worst": 17.25,
   "frames": 1080,
   "loads": 0
  },
@@ -465,7 +465,7 @@
   "date": "2026-12-28",
   "places": 1,
   "late": 0,
-  "worst": 17.66,
+  "worst": 17.42,
   "frames": 1080,
   "loads": 0
  },
@@ -475,7 +475,7 @@
   "date": "2026-12-28",
   "places": 1,
   "late": 0,
-  "worst": 17.64,
+  "worst": 17.65,
   "frames": 1052,
   "loads": 1
  },
@@ -485,7 +485,7 @@
   "date": "2026-12-28",
   "places": 1,
   "late": 0,
-  "worst": 18.4,
+  "worst": 17.93,
   "frames": 1080,
   "loads": 0
  },
@@ -495,7 +495,7 @@
   "date": "2026-12-28",
   "places": 1,
   "late": 0,
-  "worst": 17.64,
+  "worst": 17.37,
   "frames": 1080,
   "loads": 0
  },
@@ -505,7 +505,7 @@
   "date": "2026-12-28",
   "places": 1,
   "late": 0,
-  "worst": 17.18,
+  "worst": 17.2,
   "frames": 1080,
   "loads": 0
  },
@@ -515,7 +515,7 @@
   "date": "2026-12-28",
   "places": 1,
   "late": 0,
-  "worst": 17.65,
+  "worst": 17.36,
   "frames": 1080,
   "loads": 0
  },
@@ -525,7 +525,7 @@
   "date": "2026-12-28",
   "places": 1,
   "late": 0,
-  "worst": 17.57,
+  "worst": 17.65,
   "frames": 1080,
   "loads": 0
  },
@@ -535,7 +535,7 @@
   "date": "2026-12-28",
   "places": 1,
   "late": 0,
-  "worst": 17.93,
+  "worst": 17.79,
   "frames": 1080,
   "loads": 0
  },
@@ -545,7 +545,7 @@
   "date": "2026-12-28",
   "places": 1,
   "late": 0,
-  "worst": 17.61,
+  "worst": 17.74,
   "frames": 1080,
   "loads": 0
  },
@@ -555,8 +555,8 @@
   "date": "2026-12-28",
   "places": 1,
   "late": 0,
-  "worst": 17.74,
-  "frames": 1038,
+  "worst": 17.36,
+  "frames": 1080,
   "loads": 0
  },
  "56": {
@@ -565,7 +565,7 @@
   "date": "2026-12-28",
   "places": 1,
   "late": 0,
-  "worst": 17.28,
+  "worst": 17.41,
   "frames": 1080,
   "loads": 0
  },
@@ -575,7 +575,7 @@
   "date": "2026-12-28",
   "places": 1,
   "late": 0,
-  "worst": 17.4,
+  "worst": 17.22,
   "frames": 1080,
   "loads": 0
  },
@@ -585,7 +585,7 @@
   "date": "2026-12-28",
   "places": 1,
   "late": 0,
-  "worst": 17.59,
+  "worst": 17.55,
   "frames": 1080,
   "loads": 0
  },
@@ -595,7 +595,7 @@
   "date": "2026-12-28",
   "places": 1,
   "late": 0,
-  "worst": 17.47,
+  "worst": 17.85,
   "frames": 1080,
   "loads": 0
  },
@@ -605,7 +605,7 @@
   "date": "2026-12-28",
   "places": 1,
   "late": 0,
-  "worst": 17.24,
+  "worst": 17.29,
   "frames": 1080,
   "loads": 0
  },
@@ -615,7 +615,7 @@
   "date": "2026-12-28",
   "places": 1,
   "late": 0,
-  "worst": 17.57,
+  "worst": 17.48,
   "frames": 1080,
   "loads": 0
  },
@@ -625,7 +625,7 @@
   "date": "2026-12-28",
   "places": 1,
   "late": 0,
-  "worst": 17.76,
+  "worst": 17.31,
   "frames": 1080,
   "loads": 0
  },
@@ -635,7 +635,7 @@
   "date": "2026-12-28",
   "places": 1,
   "late": 0,
-  "worst": 17.79,
+  "worst": 17.46,
   "frames": 1080,
   "loads": 0
  },
@@ -645,7 +645,7 @@
   "date": "2026-12-28",
   "places": 1,
   "late": 0,
-  "worst": 17.29,
+  "worst": 17.32,
   "frames": 1080,
   "loads": 0
  },
@@ -655,7 +655,7 @@
   "date": "2026-12-28",
   "places": 1,
   "late": 0,
-  "worst": 17.64,
+  "worst": 17.24,
   "frames": 1080,
   "loads": 0
  },
@@ -665,7 +665,7 @@
   "date": "2026-12-28",
   "places": 1,
   "late": 0,
-  "worst": 17.8,
+  "worst": 17.44,
   "frames": 1080,
   "loads": 0
  },
@@ -675,8 +675,8 @@
   "date": "2026-12-28",
   "places": 1,
   "late": 0,
-  "worst": 17.48,
-  "frames": 923,
+  "worst": 17.2,
+  "frames": 1080,
   "loads": 0
  }
 }

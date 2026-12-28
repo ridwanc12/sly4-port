@@ -1,5 +1,5 @@
 {
- "now": "All 42 jobs hold about 60 fps at 1080p with edge smoothing on the graphics card. Minigames, free worlds and hideouts are measured again now. One rare freeze was seen in episode 2, its cause is not known yet.",
+ "now": "60 fps at 1080p is reached at every place tested: all 42 jobs, the 26 minigames, the free worlds and the hideouts, with edge smoothing on. Next is a program that plays the whole game by itself at 60. It also looks for the rare freeze and for short pauses at the first use of a picture effect.",
  "speed": {
   "fps": 88,
   "where": "First job of episode 2, 1920x1080, player at rest",
@@ -96,11 +96,11 @@
      false
     ],
     [
-     "All 26 minigames measured in play, without edge smoothing",
+     "All 26 minigames measured in play",
      true
     ],
     [
-     "Free worlds and hideouts measured, without edge smoothing",
+     "Free worlds and hideouts measured",
      true
     ],
     [
@@ -113,7 +113,7 @@
     ],
     [
      "Minigames, free worlds and hideouts measured again with edge smoothing",
-     false
+     true
     ],
     [
      "Cause of the rare freeze found",
@@ -251,6 +251,10 @@
   }
  ],
  "log": [
+  [
+   "2026-12-28",
+   "Minigames, free worlds and hideouts measured again with edge smoothing on: all hold 60 fps, 1 late frame in 36 places."
+  ],
   [
    "2026-12-28",
    "All 42 jobs measured again with edge smoothing on: 126 places at about 60 fps, 11 late frames in total."
