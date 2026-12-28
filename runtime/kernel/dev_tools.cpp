@@ -37,6 +37,7 @@ constexpr GuestAddr kRefreshRate = 0x010C5A34;  // float: the game divides the V
 constexpr GuestAddr kRefreshesPerFrame = 0x010F0E68;  // 2 in film scenes, which the game runs at 30 fps
 constexpr GuestAddr kStartJob = 0x2E0930;        // (manager, job, goal, hub, hideout, 0, 0, 0, 1)
 constexpr GuestAddr kTeleportToGoal = 0x2E0498;  // (manager, goal, 1, 0)
+constexpr GuestAddr kRestart = 0x489718;         // (game, 0)
 constexpr GuestAddr kToc = 0xF50800;
 constexpr uint32_t kJobSize = 536;
 constexpr uint32_t kGoalName = 0xA00;  // hash of the goal's name
@@ -46,6 +47,7 @@ struct Warp {
     int goal = -1;       // by number
     int percent = -1;    // or by its place among the goals of the level
     uint32_t hash = 0;   // or by the hash of its name
+    bool restart = false;  // the scene that runs starts again
     double at = -1;
     bool after_place = false;  // at counts from the start of the measurement at the place before
 };
@@ -291,6 +293,7 @@ bool dev_warp(const std::string& spec) {
         Warp w;
         w.job = item.substr(0, std::min(at, colon));
         if (colon < at && item.compare(colon + 1, 2, "h_") == 0) w.hash = uint32_t(std::strtoul(item.c_str() + colon + 3, nullptr, 16));
+        else if (colon < at && item.compare(colon + 1, at - colon - 1, "restart") == 0) w.restart = true;
         else if (colon < at) (item[at - 1] == '%' ? w.percent : w.goal) = std::atoi(item.c_str() + colon + 1);
         w.after_place = item[at + 1] == '+';
         w.at = std::strtod(item.c_str() + at + 1, nullptr);
@@ -413,6 +416,7 @@ void dev_tick(PPUContext& c, GuestMemory& m) {
     if (w.job == "end") return kernel().request_exit(0);
     if (w.percent >= 0) w.goal = int(n) * w.percent / 100;
     if (w.job.empty() && w.goal >= 0) g_place.name = std::to_string(g_job_running) + ":" + std::to_string(w.goal);
+    if (w.restart) g_place.name = std::to_string(g_job_running) + ":restart";
     if (!w.job.empty()) g_place.name = w.job + " start";
     g_place.from = t + kPlaceSettles;
     g_ready_at = -1;
@@ -420,6 +424,11 @@ void dev_tick(PPUContext& c, GuestMemory& m) {
     g_loading_seen = false;
     g_short_frames = 0;
     g_warps.pop_front();
+    if (w.restart) {
+        SLY4_INFO("dev: %.1f s restart", t);
+        call(c, m, kRestart, {rd(m, kGame), 0});
+        return;
+    }
     if (w.job.empty()) {  // ":GOAL" acts on the job that runs
         uint32_t goal = 0;
         for (uint32_t i = 0; list && i < n && n <= 400; ++i) {
