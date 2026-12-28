@@ -13,6 +13,7 @@
 #include <immintrin.h>
 
 namespace sly4::sem {
+inline namespace SLY4_SEM_SET {
 
 namespace vmx {
 
@@ -63,8 +64,9 @@ constexpr u32 kDefaultNaN = 0x7FC00000;
 
 struct Flt {
     bool nj;
-    float in(float x) const { return (nj && std::fpclassify(x) == FP_SUBNORMAL) ? std::copysign(0.0f, x) : x; }
-    float out(float x) const { return (nj && std::fpclassify(x) == FP_SUBNORMAL) ? std::copysign(0.0f, x) : x; }
+    // On the bits, because the thread may run with DAZ.
+    float in(float x) const { return nj && !(fb(x) & 0x7F800000) ? bf(fb(x) & 0x80000000) : x; }
+    float out(float x) const { return in(x); }
     static float quiet(float x) { return bf(fb(x) | 0x00400000); }
 };
 
@@ -110,12 +112,14 @@ inline __m128i flush(__m128i v) {
     const __m128i zero = _mm_cmpeq_epi32(_mm_and_si128(v, set1(0x7F800000u)), _mm_setzero_si128());
     return _mm_andnot_si128(_mm_and_si128(zero, set1(0x7FFFFFFFu)), v);
 }
-inline __m128i finput(const PPUContext& c, const Vec128& x) { return (c.vscr & vscr::NJ) ? flush(vi(x)) : vi(x); }
+inline __m128i flushed(const PPUContext& c, const Vec128& x) { return (c.vscr & vscr::NJ) ? flush(vi(x)) : vi(x); }
+// The operand of an operation that DAZ covers.
+inline __m128i finput(const PPUContext& c, const Vec128& x) { return kHostFloats ? vi(x) : flushed(c, x); }
 // A NaN result becomes the default NaN, or the first NaN of the operands (given last to first), quieted.
 template <class... V>
 inline Vec128 fresult(const PPUContext& c, __m128 r, V... operands) {
     const __m128 nan = _mm_cmpunord_ps(r, r);
-    __m128i v = (c.vscr & vscr::NJ) ? flush(vf(r)) : vf(r);
+    __m128i v = !kHostFloats && (c.vscr & vscr::NJ) ? flush(vf(r)) : vf(r);
     if (_mm_movemask_ps(nan)) [[unlikely]] {
         v = pick(v, set1(kDefaultNaN), vf(nan));
         ((v = pick(v, _mm_or_si128(operands, set1(0x00400000u)), vf(_mm_cmpunord_ps(fv(operands), fv(operands))))), ...);
@@ -460,7 +464,7 @@ SLY4_VSEM(vsubfp, const __m128i x = finput(c, A), y = finput(c, B); v[d] = fresu
 // Equal operands differ at most in the sign of zero: max keeps +0, min keeps -0.
 inline Vec128 fminmax(const PPUContext& c, const Vec128& A, const Vec128& B, bool max) {
     using namespace vmx;
-    const __m128i x = finput(c, A), y = finput(c, B);
+    const __m128i x = flushed(c, A), y = flushed(c, B);
     const __m128i first = vf(max ? _mm_cmpgt_ps(fv(x), fv(y)) : _mm_cmplt_ps(fv(x), fv(y)));
     const __m128i same = max ? _mm_and_si128(x, y) : _mm_or_si128(x, y);
     const __m128i r = pick(pick(y, x, first), same, vf(_mm_cmpeq_ps(fv(x), fv(y))));
@@ -504,4 +508,5 @@ SLY4_VSEM(vcmpbfp, const Flt fl{(c.vscr & vscr::NJ) != 0};
 
 #undef SLY4_VSEM
 
+}  // namespace SLY4_SEM_SET
 }  // namespace sly4::sem

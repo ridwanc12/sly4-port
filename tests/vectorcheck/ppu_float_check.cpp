@@ -1,10 +1,10 @@
-// Compares the inline PPU float forms (ppu_fpu_fast.h) with the exact core (ppu_fpu.h) on
-// random and special values: ppu_float_check [ROUNDS] [SEED]
+// Compares the PPU float forms of the translated code (ppu_fpu_fast.h) with the interpreter
+// on random and special values: ppu_float_check [ROUNDS] [SEED]
 #include <cstdio>
 #include <cstdlib>
 #include <random>
 
-#include "cpu/ppu_semantics.h"
+#include "cpu/ppu_interpreter.h"
 
 using namespace sly4;
 using ppu::Insn;
@@ -53,20 +53,37 @@ uint64_t value(std::mt19937_64& g) {
     }
 }
 
+// Doubles below 2^-1022 are zero for the translated code.
+uint64_t flushed(uint64_t x) { return (x << 1 >> 53) ? x : x & 0x8000000000000000ull; }
+
 template <Op O>
 bool check(const char* name, long rounds, std::mt19937_64& g) {
     PPUContext a{}, b{};
-    a.fast_rn = 0;
+    // The ISA asks for singles as the operands of a single operation.
+    const size_t length = std::strlen(name);
+    const bool single = name[length - 1] == 's' && O != Op::fabs && O != Op::fnabs;
+    const bool integer = O == Op::fcfid || (O == Op::fctiw || O == Op::fctiwz || O == Op::fctid || O == Op::fctidz);
     // frD 4, frA 1, frB 2, frC 3; the compares write CR field 1.
     const uint32_t w = 4u << 21 | 1u << 16 | 2u << 11 | 3u << 6;
     for (long n = 0; n < rounds; ++n) {
-        for (int r = 1; r < 5; ++r) a.fpr[r] = b.fpr[r] = value(g);
+        for (int r = 1; r < 5; ++r) {
+            uint64_t v = value(g);
+            if (single) v = std::bit_cast<uint64_t>(double(float(std::bit_cast<double>(v))));
+            if (O != Op::fcfid) v = flushed(v);
+            a.fpr[r] = b.fpr[r] = v;
+        }
         if ((g() & 15) == 0) a.fpr[2] = b.fpr[2] = a.fpr[1];
-        a.fpscr = b.fpscr = (g() & 7) ? 0 : uint32_t(g() & 3);
+        // frsqrte is an estimate, and only its forms for the nearest mode agree in the last bit.
+        a.fpscr = b.fpscr = (g() & 7) || O == Op::frsqrte ? 0 : uint32_t(g() & 3);
         a.cr = b.cr = 0;
-        sem::op<O>(a, g_mem, Insn{O, w});
-        sem::op<O>(b, g_mem, Insn{O, w});
-        if (a.fpr[4] != b.fpr[4] || a.cr != b.cr) {
+        {
+            const fp::HostFloatMode floats;
+            fp::set_host_rounding(a.fpscr);
+            sem::op<O>(a, g_mem, Insn{O, w});
+        }
+        ppu_execute(b, g_mem, Insn{O, w});
+        const uint64_t want = integer ? uint64_t(b.fpr[4]) : flushed(b.fpr[4]);
+        if (a.fpr[4] != want || a.cr != b.cr) {
             std::printf("%s differs, RN %u: A %016llX B %016llX C %016llX: fast %016llX cr %08X, exact %016llX cr %08X\n", name,
                         unsigned(a.fpscr & 3), (unsigned long long)a.fpr[1], (unsigned long long)a.fpr[2],
                         (unsigned long long)a.fpr[3], (unsigned long long)a.fpr[4], a.cr, (unsigned long long)b.fpr[4], b.cr);
@@ -80,7 +97,9 @@ bool check_single(std::mt19937_64& g, long rounds) {
     for (long n = 0; n < rounds; ++n) {
         const uint64_t v = value(g);
         const uint32_t w = (n & 1) ? uint32_t(g()) : uint32_t(g()) & 0x807FFFFFu;
-        if (fp::fast::load_single(w) != fp::single_to_double(w) || fp::fast::store_single(v) != fp::double_to_single_store(v)) {
+        const fp::HostFloatMode floats;
+        if (sem::load_single(w) != fp::single_to_double(w) ||
+            fp::fast::store_single(std::bit_cast<double>(v)) != fp::double_to_single_store(v)) {
             std::printf("lfs/stfs differ: %08X %016llX\n", w, (unsigned long long)v);
             return false;
         }
@@ -99,6 +118,7 @@ int main(int argc, char** argv) {
     CHECK(fsqrt) CHECK(fsqrts) CHECK(fmadd) CHECK(fmadds) CHECK(fmsub) CHECK(fmsubs) CHECK(fnmadd) CHECK(fnmadds)
     CHECK(fnmsub) CHECK(fnmsubs) CHECK(fres) CHECK(frsqrte) CHECK(frsp) CHECK(fcfid)
     CHECK(fctiw) CHECK(fctiwz) CHECK(fctid) CHECK(fctidz) CHECK(fcmpu) CHECK(fcmpo)
+    CHECK(fsel) CHECK(fmr) CHECK(fneg) CHECK(fabs) CHECK(fnabs)
     std::printf("%d checks, %ld rounds each, %d different\n", count, rounds, failed);
     return failed ? 1 : 0;
 }

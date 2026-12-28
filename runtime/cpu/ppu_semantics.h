@@ -7,6 +7,9 @@
 // specialises and folds the operand extraction). Validated against QEMU by
 // "sly4_recomp oracle-check" (docs/RECOMP.md, 2c).
 //
+// SLY4_PPU_TRANSLATED (set by the generated functions.h) selects the float forms that need a
+// thread in fp::HostFloatMode. Both sets have the same results, each in a namespace of its own.
+//
 // Control flow (b, bc, bclr, bcctr), sc, attn and traps are not here: the interpreter
 // and the emitter handle them, using the helpers below (branch_taken, trap_taken).
 #pragma once
@@ -126,9 +129,23 @@ uint64_t timebase();  // PS3 time base (79.8 MHz), ppu_interpreter.cpp
 // Replaces the time base source (deterministic tests); nullptr = host clock.
 extern uint64_t (*timebase_source)();
 
+#ifdef SLY4_PPU_TRANSLATED
+#define SLY4_SEM_SET translated
+inline namespace SLY4_SEM_SET {
+constexpr bool kHostFloats = true;
+}
+#else
+#define SLY4_SEM_SET exact
+inline namespace SLY4_SEM_SET {
+constexpr bool kHostFloats = false;
+}
+#endif
+
 // ---------------------------------------------------------------- per-instruction semantics
+inline namespace SLY4_SEM_SET {
 template <Op O>
 inline PpuStep op(PPUContext& c, GuestMemory& mem, Insn in);
+}
 
 // SLY4_SEM(name, statements...): defines op<Op::name>; d/a/b are the main register fields
 // and r the GPR file. Statements may `return PpuStep::Invalid`.

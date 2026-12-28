@@ -1,6 +1,7 @@
 // Architectural state of one PPU thread (Cell PowerPC64, user mode, 64-bit mode).
 #pragma once
 
+#include <bit>
 #include <cstdint>
 #include <cstring>
 
@@ -23,18 +24,26 @@ constexpr uint32_t NJ = 1u << 16;  // non-Java mode: denormals flushed to zero
 constexpr uint32_t SAT = 1u;       // sticky saturation
 }  // namespace vscr
 
+// The raw bits of one FPR (NaN payloads must survive moves), stored as a double so that
+// translated code keeps the register in a host float register.
+struct Fpr {
+    double value = 0;
+    operator uint64_t() const { return std::bit_cast<uint64_t>(value); }
+    Fpr& operator=(uint64_t bits) {
+        value = std::bit_cast<double>(bits);
+        return *this;
+    }
+};
+
 struct PPUContext {
     uint64_t gpr[32] = {};
-    uint64_t fpr[32] = {};  // raw IEEE double bits (NaN payloads must survive moves)
+    Fpr fpr[32] = {};
     Vec128 vr[32] = {};     // GuestMemory convention: bytes reversed (b[15] = guest byte 0)
     uint32_t cr = 0;        // CR0 in the top nibble (ISA bit 0 = 0x80000000)
     uint64_t lr = 0, ctr = 0;
     bool xer_so = false, xer_ov = false, xer_ca = false;
     uint8_t xer_count = 0;  // XER[57:63], used by lswx/stswx (unused by the game)
     uint32_t fpscr = 0;
-    // FPSCR[RN] for which the inline float forms run (ppu_fpu_fast.h): 0 in the game's
-    // threads; a value RN never has keeps every operation exact, status bits included.
-    uint32_t fast_rn = ~0u;
     uint32_t vscr = vscr::NJ;
     uint32_t vrsave = 0;
     uint32_t cia = 0;  // address of the instruction being executed
@@ -71,12 +80,8 @@ struct PPUContext {
     bool crbit(uint32_t b) const { return (cr >> (31 - b)) & 1; }
     void set_crbit(uint32_t b, bool v) { cr = v ? cr | (1u << (31 - b)) : cr & ~(1u << (31 - b)); }
 
-    double f(uint32_t r) const {
-        double d;
-        std::memcpy(&d, &fpr[r], 8);
-        return d;
-    }
-    void set_f(uint32_t r, double d) { std::memcpy(&fpr[r], &d, 8); }
+    double f(uint32_t r) const { return fpr[r].value; }
+    void set_f(uint32_t r, double d) { fpr[r].value = d; }
 };
 
 }  // namespace sly4

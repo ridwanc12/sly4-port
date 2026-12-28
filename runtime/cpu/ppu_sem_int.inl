@@ -5,6 +5,7 @@
 #pragma once
 
 namespace sly4::sem {
+inline namespace SLY4_SEM_SET {
 
 // ---------------- D-form arithmetic and logical immediates
 SLY4_SEM(addi, r[d] = (a ? r[a] : 0) + static_cast<s64>(in.simm()))
@@ -238,8 +239,9 @@ SLY4_SEM(stdcx_, const bool ok = store_conditional<uint64_t>(c, mem, ea_x(c, in)
 // ---------------- cache and barriers
 SLY4_SEM(dcbz, std::memset(mem.host(ea_x(c, in) & ~127u), 0, 128))  // Cell PPU cache line: 128 bytes
 SLY4_SEM(sync, std::atomic_thread_fence(std::memory_order_seq_cst))
-SLY4_SEM(eieio, )
-SLY4_SEM(isync, )
+// The host keeps the order of these, the compiler must too.
+SLY4_SEM(eieio, std::atomic_signal_fence(std::memory_order_seq_cst))
+SLY4_SEM(isync, std::atomic_signal_fence(std::memory_order_seq_cst))
 SLY4_SEM(dcbt, )
 SLY4_SEM(dcbtst, )
 SLY4_SEM(dcbst, )
@@ -264,4 +266,5 @@ SLY4_SEM_CONTROL(twi)
 SLY4_SEM_CONTROL(tdi)
 #undef SLY4_SEM_CONTROL
 
+}  // namespace SLY4_SEM_SET
 }  // namespace sly4::sem

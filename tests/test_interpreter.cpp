@@ -175,7 +175,7 @@ TEST(interp_spot_checks) {
     p.mem.write<uint32_t>(kData, 0x7F800001);
     p.c.gpr[9] = kData;
     p.run(48u << 26 | 1u << 21 | 9u << 16);  // lfs f1,0(r9)
-    CHECK_EQ(p.c.fpr[1], 0x7FF0000020000000ull);
+    CHECK_EQ(uint64_t(p.c.fpr[1]), 0x7FF0000020000000ull);
     p.run(52u << 26 | 1u << 21 | 9u << 16 | 8);  // stfs f1,8(r9)
     CHECK_EQ(p.mem.read<uint32_t>(kData + 8), 0x7F800001u);
     // dcbz zeroes the whole 128-byte Cell cache line

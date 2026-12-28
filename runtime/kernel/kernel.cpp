@@ -13,6 +13,7 @@
 #include "core/host_sleep.h"
 #include "core/log.h"
 #include "cpu/guest_atomic.h"
+#include "cpu/ppu_fpu.h"
 #include "cpu/ppu_rt.h"
 #include "cpu/ppu_rt_trace.h"
 #include "cpu/spu_blocks.h"
@@ -242,6 +243,7 @@ int Kernel::run_main() {
 void Kernel::start_modules(PpuThread& t) {
     t_current = &t;
     t.host_tid = GetCurrentThreadId();
+    const fp::HostFloatMode floats;
     for (const LoadedImage& m : modules_) {
         if (!m.module_start) continue;
         const PPUContext saved = t.ctx;
@@ -257,6 +259,7 @@ void Kernel::start_modules(PpuThread& t) {
 bool Kernel::run_entry(PpuThread& t) {
     t_current = &t;
     t.host_tid = GetCurrentThreadId();
+    const fp::HostFloatMode floats;
     bool returned = false;
     try {
         rt::call_indirect(t.ctx, mem_, t.entry);
@@ -347,6 +350,7 @@ bool Kernel::start_native_thread(const std::string& name, std::function<void(Ppu
     }
     return start_host_thread([this, t, body = std::move(body)] {
         SetThreadDescription(GetCurrentThread(), std::wstring(t->name.begin(), t->name.end()).c_str());
+        const fp::HostFloatMode floats;
         t_current = t.get();
         t->host_tid = GetCurrentThreadId();
         try {

@@ -17,9 +17,14 @@ target_link_libraries(sly4_tests PRIVATE sly4_runtime sly4_ppu sly4_analysis sly
 target_link_options(sly4_tests PRIVATE -static -static-libgcc -static-libstdc++ -mconsole)
 set_target_properties(sly4_tests PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})
 
-# Vector forms of the PPU and SPU instructions against a lane by lane reference.
-foreach(check ppu_float ppu_vector spu_vector)
-    add_executable(sly4_${check} vectorcheck/${check}_check.cpp)
+# Vector forms of the PPU and SPU instructions against a lane by lane reference, and the
+# float forms of the translated PPU code against the exact ones.
+foreach(check ppu_float ppu_vector ppu_vector_translated spu_vector)
+    string(REPLACE _translated "" source ${check})
+    add_executable(sly4_${check} vectorcheck/${source}_check.cpp)
+    if(check MATCHES "ppu_float|translated")
+        target_compile_definitions(sly4_${check} PRIVATE SLY4_PPU_TRANSLATED)
+    endif()
     target_compile_options(sly4_${check} PRIVATE -frounding-math -fno-fast-math -ffp-contract=off -mfma)
     target_link_libraries(sly4_${check} PRIVATE sly4_cpu)
     target_link_options(sly4_${check} PRIVATE -static -static-libgcc -static-libstdc++ -mconsole)

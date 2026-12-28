@@ -26,6 +26,7 @@ namespace {
 using u64 = uint64_t;
 using u32 = uint32_t;
 using s64 = int64_t;
+using s32 = int32_t;
 
 constexpr u64 kDefaultQNaN = 0x7FF8000000000000ull;
 constexpr u64 kQuietBit = 0x0008000000000000ull;
@@ -99,12 +100,12 @@ unsigned csr_round(int mode) {
         default: return 0;
     }
 }
-// Sets the rounding mode and clears the flags for its lifetime; restores MXCSR after.
+// Sets the rounding mode and clears the flags, DAZ and FTZ for its lifetime; restores MXCSR after.
 // Operands go through volatile loads after the set and results through volatile stores
 // before the flags are read: ldmxcsr/stmxcsr are volatile, so they stay in order.
 class Mxcsr {
 public:
-    explicit Mxcsr(int mode) : saved_(_mm_getcsr()) { _mm_setcsr((saved_ & ~(kCsrRound | kCsrFlags)) | csr_round(mode)); }
+    explicit Mxcsr(int mode) : saved_(_mm_getcsr()) { _mm_setcsr((saved_ & ~(kCsrRound | kCsrFlags | HostFloatMode::kDazFtz)) | csr_round(mode)); }
     ~Mxcsr() { _mm_setcsr(saved_); }
     void round(int mode) { _mm_setcsr((_mm_getcsr() & ~kCsrRound) | csr_round(mode)); }
     int flags() const { return int(_mm_getcsr() & kCsrFlags); }
@@ -149,14 +150,7 @@ uint64_t single_to_double(uint32_t w) {
     if (exp == 0xFF) return s | 0x7FF0000000000000ull | (u64(frac) << 29);
     if (exp) return s | (u64(exp - 127 + 1023) << 52) | (u64(frac) << 29);
     if (!frac) return s;
-    // single denormal: normalise
-    int e = -126;
-    u32 f = frac;
-    while (!(f & 0x800000)) {
-        f <<= 1;
-        --e;
-    }
-    return s | (u64(e + 1023) << 52) | (u64(f & 0x7FFFFF) << 29);
+    return s | bits(double(s32(frac)) * 0x1p-149);
 }
 
 uint32_t double_to_single_store(uint64_t x) {
@@ -241,7 +235,7 @@ void arith(PPUContext& c, uint32_t frt, uint64_t A, uint64_t B, uint64_t C, Arit
         flags = csr.flags() | (z.flags & (kInexact | kDivByZero));
         csr.round(FE_TOWARDZERO);
         volatile float fz = static_cast<float>(vo);
-        res = static_cast<double>(f);
+        res = dbl(single_to_double(fbits(f)));
         fr = std::fabs(f) != std::fabs(fz);
     }
     // Negated forms negate after rounding (IBM: "identical to fmadd with the result negated").
@@ -298,7 +292,7 @@ void frsp(PPUContext& c, uint32_t frt, uint64_t B) {
         const double mag = std::fabs(dbl(B));
         if (mag != 0 && mag < 1.17549435082228750797e-38 && (fl & kInexact)) exc |= fpscr::UX;
         raise(c, exc);
-        c.set_f(frt, static_cast<double>(f));
+        c.fpr[frt] = single_to_double(fbits(f));
         set_fi_fr(c, fl & kInexact, (fl & kInexact) && std::fabs(f) != std::fabs(fz));
         set_fprf(c, fprf_of(c.fpr[frt], true));
     }
@@ -367,6 +361,74 @@ void fcmp(PPUContext& c, uint32_t bf, uint64_t A, uint64_t B, bool ordered) {
     recompute_summary(c);
 }
 
+namespace {
+// A context with the rounding mode of the host thread, for one operation.
+PPUContext host_context() {
+    static constexpr uint32_t kRn[4] = {0, 3, 2, 1};  // MXCSR: nearest, down, up, toward zero
+    PPUContext c;
+    c.fpscr = kRn[(_mm_getcsr() & kCsrRound) >> 13];
+    return c;
+}
+// The NaN of an operation: the first NaN operand, made quiet, or the default one.
+u64 nan_value(u64 A, u64 B, u64 C, Arith k, bool single) {
+    const bool uses_c = k == Arith::Mul || k >= Arith::MAdd;
+    const u64 nan = k != Arith::Sqrt && is_nan(A) ? A : k != Arith::Mul && is_nan(B) ? B : uses_c && is_nan(C) ? C : kDefaultQNaN;
+    return (nan | kQuietBit) & (single ? ~0x1FFFFFFFull : ~0ull);
+}
+}  // namespace
+
+double load_single_value(uint32_t w) { return dbl(single_to_double(w)); }
+uint32_t store_single_value(double x) { return double_to_single_store(bits(x)); }
+double arith_value(double a, double b, double c, Arith k, bool single) {
+    if (std::isnan(host_op(k, a, b, c))) return dbl(nan_value(bits(a), bits(b), bits(c), k, single));
+    PPUContext x = host_context();
+    arith(x, 0, bits(a), bits(b), bits(c), k, single);
+    return x.f(0);
+}
+double arith_single_value(double a, double b, double c, Arith k) {
+    if (std::isnan(host_op(k, a, b, c))) return dbl(nan_value(bits(a), bits(b), bits(c), k, true));
+    const auto single = [](double v) { return !(bits(v) & 0x1FFFFFFF) && std::isfinite(v); };
+    if (k == Arith::Div || k == Arith::Sqrt || !single(a) || !single(k == Arith::Mul ? c : b) ||
+        (k >= Arith::MAdd && !single(c)) || (_mm_getcsr() & kCsrRound))
+        return arith_value(a, b, c, k, true);
+    // The product of two singles is exact in double, and the sum has an error term that is
+    // exact too: with it the sum becomes odd, and rounding once more is right.
+    const double p = k == Arith::Add || k == Arith::Sub ? a : a * c;
+    const double q = k == Arith::Mul ? 0.0 : k == Arith::Sub || k == Arith::MSub || k == Arith::NMSub ? -b : b;
+    double r = p + q;
+    const double part = r - p, error = (p - (r - part)) + (q - part);
+    if (error != 0 && !(bits(r) & 1)) r = dbl(sign(bits(error)) == sign(bits(r)) ? bits(r) | 1 : bits(r) - 1);
+    if (std::fabs(r) < 0x1p-126) {
+        constexpr double kUnit = 0x1.8p-97;  // its last bit is 2^-149
+        r = std::copysign((std::fabs(r) + kUnit) - kUnit, r);
+    } else {
+        r = double(float(r));
+    }
+    return k == Arith::NMAdd || k == Arith::NMSub ? -r : r;
+}
+double frsqrte_value(double b) {
+    PPUContext x = host_context();
+    frsqrte(x, 0, bits(b));
+    return x.f(0);
+}
+double frsp_value(double b) {
+    PPUContext x = host_context();
+    frsp(x, 0, bits(b));
+    return x.f(0);
+}
+uint64_t convert_to_int_value(double b, bool word, bool toward_zero) {
+    PPUContext x = host_context();
+    convert_to_int(x, 0, bits(b), word, toward_zero);
+    return x.fpr[0];
+}
+
+void set_host_rounding(uint32_t fpscr) {
+    const unsigned csr = _mm_getcsr();
+    if (!(csr & HostFloatMode::kDazFtz)) return;
+    static constexpr unsigned kRound[4] = {0, 0x6000, 0x4000, 0x2000};  // RN: nearest, toward zero, up, down
+    _mm_setcsr((csr & ~kCsrRound) | kRound[fpscr & fpscr::RN]);
+}
+
 void mtfsf(PPUContext& c, uint32_t flm, uint64_t B) {
     const u32 v = uint32_t(B);
     for (u32 i = 0; i < 8; ++i)
@@ -376,22 +438,26 @@ void mtfsf(PPUContext& c, uint32_t flm, uint64_t B) {
         }
     c.fpscr &= ~kFpscrReserved;
     recompute_summary(c);
+    set_host_rounding(c.fpscr);
 }
 
 void mtfsfi(PPUContext& c, uint32_t bf, uint32_t imm) {
     const u32 m = 0xF0000000u >> (4 * bf);
     c.fpscr = ((c.fpscr & ~m) | ((imm << 28) >> (4 * bf))) & ~kFpscrReserved;
     recompute_summary(c);
+    set_host_rounding(c.fpscr);
 }
 
 void mtfsb0(PPUContext& c, uint32_t bt) {
     c.fpscr &= ~(0x80000000u >> bt);
     recompute_summary(c);
+    set_host_rounding(c.fpscr);
 }
 
 void mtfsb1(PPUContext& c, uint32_t bt) {
     raise(c, (0x80000000u >> bt) & ~kFpscrReserved);
     recompute_summary(c);
+    set_host_rounding(c.fpscr);
 }
 
 void mcrfs(PPUContext& c, uint32_t bf, uint32_t bfa) {

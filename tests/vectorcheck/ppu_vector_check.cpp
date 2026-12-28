@@ -1,5 +1,6 @@
 // Compares the PPU vector instructions with the lane by lane reference
 // (ppu_sem_vmx_reference.inl) on random and special values: ppu_vector_check [ROUNDS] [SEED]
+// Built for both sets of forms; the one of the translated code needs VSCR[NJ].
 #include "cpu/ppu_semantics.h"
 
 namespace sly4::ref {
@@ -46,21 +47,27 @@ bool check(const char* name, long rounds, std::mt19937& g) {
                 std::memcpy(a.vr[r].b + 4 * i, &v, 4);
             }
         std::memcpy(b.vr, a.vr, sizeof(a.vr));
-        a.vscr = b.vscr = (mode & 16) ? vscr::NJ : 0;
+        const bool nj = sem::kHostFloats || (mode & 16);
+        a.vscr = b.vscr = nj ? vscr::NJ : 0;
         Vec128 before[5];
         std::memcpy(before, a.vr, sizeof(before));
         // vD 5, vA 1 (random for the immediates), vB 2, vC 3 / shift count, Rc.
         uint32_t w = 5u << 21 | 1u << 16 | 2u << 11 | 3u << 6;
-        if (std::strncmp(name, "vsplt", 5) == 0 || std::strncmp(name, "vcf", 3) == 0) w = (w & ~(31u << 16)) | (g() & 31) << 16;
+        if (std::strncmp(name, "vsplt", 5) == 0 || std::strncmp(name, "vcf", 3) == 0 || std::strncmp(name, "vct", 3) == 0) w = (w & ~(31u << 16)) | (g() & 31) << 16;
         if (std::strcmp(name, "vsldoi") == 0) w = (w & ~(31u << 6)) | (g() & 15) << 6;
         if (std::strncmp(name, "vcmp", 4) == 0) w |= 1u << 10;
         const Insn in{O, w};
-        sem::op<O>(a, g_mem, in);
+        if constexpr (sem::kHostFloats) {
+            const fp::HostFloatMode floats;
+            sem::op<O>(a, g_mem, in);
+        } else {
+            sem::op<O>(a, g_mem, in);
+        }
         ref::op<O>(b, g_mem, in);
         bool same = std::memcmp(a.vr, b.vr, sizeof(a.vr)) == 0 && a.vscr == b.vscr;
         for (int f = 0; f < 8; ++f) same = same && a.crf(f) == b.crf(f);
         if (!same) {
-            std::printf("%s w=%08X nj=%d differs\n", name, w, int((mode >> 4) & 1));
+            std::printf("%s w=%08X nj=%d differs\n", name, w, int(nj));
             const Vec128* rows[] = {&before[1], &before[2], &before[3], &a.vr[5], &b.vr[5]};
             const char* names[] = {"A", "B", "C", "vector", "reference"};
             for (int r = 0; r < 5; ++r) {
@@ -90,7 +97,8 @@ int main(int argc, char** argv) {
     CHECK(vcmpequb) CHECK(vcmpequh) CHECK(vcmpequw) CHECK(vcmpgtub) CHECK(vcmpgtuh) CHECK(vcmpgtuw)
     CHECK(vcmpgtsb) CHECK(vcmpgtsh) CHECK(vcmpgtsw)
     CHECK(vaddfp) CHECK(vsubfp) CHECK(vmaxfp) CHECK(vminfp) CHECK(vmaddfp) CHECK(vnmsubfp) CHECK(vrefp) CHECK(vrsqrtefp)
-    CHECK(vcfux) CHECK(vcfsx) CHECK(vcmpeqfp) CHECK(vcmpgefp) CHECK(vcmpgtfp)
+    CHECK(vrfin) CHECK(vrfiz) CHECK(vrfip) CHECK(vrfim) CHECK(vctuxs) CHECK(vctsxs)
+    CHECK(vexptefp) CHECK(vlogefp) CHECK(vcmpbfp) CHECK(vcfux) CHECK(vcfsx) CHECK(vcmpeqfp) CHECK(vcmpgefp) CHECK(vcmpgtfp)
     std::printf("%d instructions, %ld rounds each, %d different\n", count, rounds, failed);
     return failed ? 1 : 0;
 }
