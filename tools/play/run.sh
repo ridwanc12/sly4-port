@@ -8,6 +8,7 @@ while ! mkdir "$RUN_LOCK" 2>/dev/null; do
 done
 echo $$ > "$RUN_LOCK/pid"; trap 'rm -rf "$RUN_LOCK"' EXIT
 while tasklist //fo csv //nh 2>/dev/null | grep -qiE '^"(Sly4-Release|sly4_[a-z0-9]+|sly4|rpcs3)\.exe'; do sleep 2; done
+if [ -n "$RUN_CHECK" ] && ! why=$($RUN_CHECK); then echo "not run: $why" >&2; exit 1; fi
 rm -rf out/$n; mkdir -p out/$n/frames
 build/rel/${EXE:-sly4_play.exe} --game "$SLY4_GAME" --eboot "$SLY4_EBOOT" --firmware work/firmware --data data --no-window --render --no-audio --seconds $s "$@" > out/$n/log.txt 2>&1
 echo "rc $?"
