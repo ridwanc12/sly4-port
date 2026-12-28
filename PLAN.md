@@ -8,7 +8,7 @@ A heavy scene of episode 2, player at rest, without a cap. Parts measured on 202
 
 | Part of a frame | Time | Limit at 60: 16.7 ms | Limit at 90: 11.1 ms | Limit at 120: 8.3 ms |
 |---|---|---|---|---|
-| Complete frame | about 11.3 ms (85 to 91 fps) | fits | at the limit | too much |
+| Complete frame | about 11.2 ms (five runs, 76 to 98 fps) | fits | at the limit | too much |
 | Main thread, own work | 6.5 ms | fits | fits | fits |
 | Main thread, wait for a chain of SPU jobs | 4 ms | fits | at the limit together with its own work | too much on top of its own work |
 | SPU work, all threads together | 40 ms, 6.7 ms for each of 6 threads | fits | fits | fits only if it is spread well |
@@ -22,6 +22,21 @@ What this means:
 - **1080p costs almost nothing here.** Two runs of each size overlap (87 to 90 fps at 720p, 85 to 91 at 1080p). So all steps are measured at 1080p.
 - **120 needs about 25 % less time for each frame.** Most of it is the wait for SPU jobs, and there are known methods for that.
 - **165 with only real frames is not proven.** The main thread alone needs more than the whole 6.1 ms.
+
+## The translation method
+
+On 2026-12-28 each part was compared with the other PS3 ports and toolkits: the ps3recomp family (inFAMOUS 2, Drakengard 3, Killzone, Ratchet, God of War) and XenonRecomp. The times are from the same code of this game, translated by both methods and run side by side.
+
+| Part | Best method | Result for us |
+|---|---|---|
+| Main processor code (PPU) | Registers in local variables, as the other ports do, plus an analysis of the whole program that leaves out stores nobody reads | Changed. 36 busy functions need about 0.65 of the time before. That is as fast as ps3recomp, which leaves out some exact float rules that we keep. The whole game gains only about 4 % in the heavy scene: 7 pairs of runs, 5 of them faster, and single runs differ by more than that |
+| SPU code | Translated blocks that jump directly to each other | Kept. As fast as whole functions (87.5 and 90 microseconds for the same work) |
+| SPU floats | Round toward zero, as the console does | Changed. It was to the nearest number, as in RPCS3 |
+| Memory access | Direct, without a check at each access | Kept. The others check each access |
+| Graphics | Own Vulkan renderer | Kept |
+| Proof | Every function against an interpreter, a build with wrong values in the registers that are left out, then the game itself | Kept and extended |
+
+RPCS3 and AnyPS3 are GPL and this project is MIT, so their code is not used. Another language such as Rust would not make the translated code faster, because the same compiler backend makes the machine code.
 
 ## Milestones
 
@@ -58,10 +73,9 @@ One change at a time, old and new program in turn. A change stays only if it is 
 | 1 | Cheaper SPU transfers and block searches (branch `wip/spu-transfers`) | part of the SPU runtime cuts of inFAMOUS 2 |
 | 2 | Heaviest SPU jobs as C++ with AVX2, equal byte for byte | inFAMOUS 2: 45 to 54 fps on 4 cores |
 | 3 | Better order and spread of the SPU jobs, so that the main thread waits less | Ascension-R: 17 to 32 % more |
-| 4 | Whole SPU functions as one C++ function | Drakengard 3: SPU code 2 to 5 times faster |
-| 5 | Keep vertices that do not change on the card, skip repeated state | Killzone: 13 to 15 % less graphics thread time |
-| 6 | Let two frames overlap | Killzone: 108 to 129 fps |
-| 7 | Hot functions of the main thread as C++ | Drakengard 3: 72 to 114 fps with 250 functions |
+| 4 | Keep vertices that do not change on the card, skip repeated state | Killzone: 13 to 15 % less graphics thread time |
+| 5 | Let two frames overlap | Killzone: 108 to 129 fps |
+| 6 | Hot functions of the main thread as C++ | Drakengard 3: 72 to 114 fps with 250 functions |
 
 The results come from other games and other PCs. They do not add up. Picture effects that run on the SPUs, such as MLAA, move to the graphics card where a scene needs it.
 

@@ -1,10 +1,10 @@
 {
- "now": "A walk through all goals of the 42 jobs, with full scenes, at 60 fps. Jobs 1 to 3 of episode 1 are done, the rest of the episode runs now. The project is on GitHub, without any game files.",
+ "now": "Paused. The comparison of the translation methods is finished. Next is the walk through all goals of episode 2, and two crashes that appear after many direct test jumps.",
  "speed": {
-  "fps": 88,
+  "fps": 89,
   "where": "First job of episode 2, 1920x1080, player at rest",
   "date": "2026-12-28",
-  "note": "Mean of two runs, 85 and 91. No clear difference to 1280x720: 87 and 90."
+  "note": "Mean of five runs with the new translation method, from 76 to 98. The old method gave 87 in the same five pairs."
  },
  "frame": {
   "where": "Same scene. Complete frame and card at 1920x1080 on 2026-12-28, the other parts on 2026-12-26",
@@ -131,7 +131,7 @@
     ],
     [
      "All goals of episode 1",
-     false
+     true
     ],
     [
      "All goals of episodes 2 to 5, prologue and epilogue",
@@ -263,6 +263,14 @@
   }
  ],
  "log": [
+  [
+   "2026-12-28",
+   "Translation method compared with the other PS3 ports and improved. The busiest functions need about a third less time, the heavy scene gains about 4 %. All 73,595 compared cases of the main code are equal."
+  ],
+  [
+   "2026-12-28",
+   "Episode 1 walked through completely with full scenes: 91 of 93 goals were active, two never start in this kind of test. No crash, no freeze, 45 late frames of about 23,800."
+  ],
   [
    "2026-12-28",
    "The project is public on GitHub. A setup script builds the game from the player's own copy, tested from an empty folder. A check refuses game files."
