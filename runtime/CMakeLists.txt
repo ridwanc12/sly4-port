@@ -58,6 +58,7 @@ add_library(sly4_kernel STATIC
     kernel/hle_system.cpp
     kernel/dev_tools.cpp
     kernel/boss_trace.cpp
+    kernel/game_fixes.cpp
     kernel/goal_trace.cpp
     kernel/player_trace.cpp
     kernel/kernel.cpp
