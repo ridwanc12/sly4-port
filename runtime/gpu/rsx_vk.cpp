@@ -22,6 +22,7 @@
 #include "gpu/rsx_shaders.h"
 #include "gpu/rsx_texture.h"
 #include "gpu/shader_store.h"
+#include "gpu/smaa.h"
 #include "gpu/spirv.h"
 #include "rsx/rsx.h"
 #include "memory/write_watch.h"
@@ -427,6 +428,10 @@ private:
     // An image of the PS3's size to exchange img with guest memory: img itself when it has that size.
     Image* native_size(Image& img);
     void resample(Image& from, Image& to);
+    void smooth(Image& img);
+    std::unique_ptr<Smaa> smaa_;
+    bool smooth_due_ = false;  // the game copied a picture out to be smoothed
+    uint64_t smoothed_ = 0;
 
     VkCommandBuffer cmd();
     void submit();
@@ -488,6 +493,7 @@ Renderer::~Renderer() {
     if (!dev_) return;
     vkDeviceWaitIdle(dev_);
     store_.reset();
+    smaa_.reset();
     for (auto& [k, s] : samplers_) vkDestroySampler(dev_, s, nullptr);
     for (auto& [k, img] : surfaces_) destroy(*img);
     for (auto& [k, img] : textures_) destroy(*img);
@@ -1308,6 +1314,16 @@ bool Renderer::scaled_copy(GuestMemory& mem, const ScaledCopy& c) {
     apply_cpu_writes();
     uint32_t sx, sy, dx, dy;
     GuestAddr sbase, dbase;
+    if (opt_.smoothing_picture) {
+        if (opt_.smoothing_picture(mem, c.dst)) return smooth_due_ = true;
+        if (opt_.smoothing_picture(mem, c.src)) {
+            // The copy back comes in parts, the first one stands for the whole picture.
+            Image* d = std::exchange(smooth_due_, false) ? surface_holding(c.dst, c.dst_pitch, dx, dy, dbase) : nullptr;
+            if (d && d->cpu_dirty) upload_surface(mem, dbase, *d);
+            if (d && opt_.smooth) smooth(*d);
+            return true;
+        }
+    }
     Image* s = surface_holding(c.src, c.src_pitch, sx, sy, sbase);
     if (!s || s->format != VK_FORMAT_R8G8B8A8_UNORM || sx + c.src_w > s->width || sy + c.src_h > s->height) return false;
     Image* d = surface_holding(c.dst, c.dst_pitch, dx, dy, dbase);
@@ -1370,6 +1386,20 @@ bool Renderer::scaled_copy(GuestMemory& mem, const ScaledCopy& c) {
     if (!local)
         flush(mem, dbase + (dy + c.dst_y) * d->pitch, c.dst_h * d->pitch);
     return true;
+}
+
+void Renderer::smooth(Image& img) {
+    if (img.format != VK_FORMAT_R8G8B8A8_UNORM) return;
+    if (!smaa_ && !(smaa_ = Smaa::create(ctx_.physical_device(), dev_, img.format))) {
+        opt_.smooth = false;
+        return;
+    }
+    end_rendering();
+    transition(img, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+    if (!smaa_->fits(img.real_width, img.real_height)) submit_and_wait();
+    if (smaa_->record(cmd(), img.image, img.view, img.real_width, img.real_height)) ++smoothed_;
+    drawn(img);
+    bound_ = Bound{};
 }
 
 void Renderer::upload_surface(GuestMemory& mem, GuestAddr ea, Image& img) {
@@ -2351,6 +2381,7 @@ void Renderer::summary() {
               draws_, skipped_, pipelines_.size(), modules_.size(), texture_uploads_, surfaces_.size(), flushes_, gpu_copies_,
               cpu_overwrites_, double(hashed_bytes_) / double(1u << 30), double(vertex_bytes_) / double(1u << 30));
     SLY4_INFO("RSX/Vulkan: %s", store_->summary().c_str());
+    if (smoothed_) SLY4_INFO("RSX/Vulkan: edges smoothed in %" PRIu64 " pictures", smoothed_);
     store_->save_driver_cache();
 }
 

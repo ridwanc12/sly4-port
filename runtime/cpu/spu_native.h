@@ -42,6 +42,8 @@ void spu_native_summary();
 bool spu_native_add(const SpuNative& n, const uint8_t* code);
 // Runs the translated code of the region instead.
 SLY4_SPU_CC SpuStep spu_native_decline(uint8_t* ls, SPUContext& x, uint64_t n, uint32_t at);
+// Leaves a function of the SPU program at once, as if it had nothing to do.
+SLY4_SPU_CC SpuStep spu_native_return(uint8_t* ls, SPUContext& x, uint64_t n, uint32_t at);
 bool spu_native_declined();  // by this thread, since the last call
 
 // The state a region starts with, as a capture holds it.

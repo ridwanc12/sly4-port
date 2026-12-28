@@ -58,6 +58,7 @@ add_library(sly4_kernel STATIC
     kernel/hle_system.cpp
     kernel/dev_tools.cpp
     kernel/boss_trace.cpp
+    kernel/edge_smoothing.cpp
     kernel/game_fixes.cpp
     kernel/goal_trace.cpp
     kernel/player_trace.cpp
@@ -72,6 +73,7 @@ add_library(sly4_kernel STATIC
     kernel/vfs.cpp
     gpu/rsx_vk.cpp
     gpu/shader_store.cpp
+    gpu/smaa.cpp
     rsx/rsx_core.cpp
     rsx/rsx_methods.cpp
     rsx/rsx_state.cpp

@@ -4,6 +4,7 @@
 // window shows (or that is written to a PNG file).
 #pragma once
 
+#include <functional>
 #include <memory>
 #include <string>
 
@@ -17,6 +18,10 @@ struct VulkanRendererOptions {
     uint32_t dump_every = 0;
     uint32_t dump_first = 0;  // and only from this flip on
     double scale = 1;         // surfaces this many times larger than on the PS3
+    // With it the renderer smooths edges: a copy into such a picture in main memory and back stands
+    // for the smoothing of the surface it comes from (kernel/edge_smoothing.h).
+    std::function<bool(const GuestMemory&, GuestAddr)> smoothing_picture;
+    bool smooth = true;  // false: these copies are left out and nothing is smoothed
     std::string store_dir;    // where shaders and pipelines are kept between runs (shader_store.h)
 };
 

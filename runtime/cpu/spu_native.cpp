@@ -137,6 +137,11 @@ SLY4_SPU_CC SpuStep spu_native_decline(uint8_t* ls, SPUContext& x, uint64_t n, u
     x.ran = n;
     return st;
 }
+SLY4_SPU_CC SpuStep spu_native_return(uint8_t* ls, SPUContext& x, uint64_t n, uint32_t) {
+    x.pc = x.gpr[0].pref() & kSpuLsMask & ~3u;
+    ++n;
+    [[clang::musttail]] return spu_next(x, n)(ls, x, n, x.pc);
+}
 bool spu_native_declined() { return std::exchange(t_declined, false); }
 
 bool spu_native_read(const std::string& path, SpuNativeState& s) {

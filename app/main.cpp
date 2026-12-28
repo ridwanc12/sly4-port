@@ -13,6 +13,7 @@
 //   sly4.exe ... --ring N            prints the last N calls (kept in memory) with the summary
 //   sly4.exe ... --spu-cache f.bin   records the SPU blocks run in the interpreter (for sly4_recomp spu-emit)
 //   sly4.exe ... --spu-native on|off|check[,EVERY]|capture,DIR   SPU loops written for the host (cpu/spu_native.h)
+//   sly4.exe ... --smoothing gpu|spu|off   who smooths the edges when the game asks for it (kernel/edge_smoothing.h)
 //   sly4.exe ... --spu-interp        runs every SPU instruction in the interpreter, even when compiled
 //   sly4.exe ... --dump-spu-ls dir   writes each running SPU's local store and registers there at the end
 //   sly4.exe ... --spu-ls-watch 0xLSA  logs each SPU block after which that local store word changed (debugging)
@@ -69,6 +70,7 @@
 #include "gpu/rsx_vk.h"
 #include "gpu/vulkan_context.h"
 #include "kernel/boss_trace.h"
+#include "kernel/edge_smoothing.h"
 #include "kernel/game_fixes.h"
 #include "kernel/goal_trace.h"
 #include "kernel/player_trace.h"
@@ -228,6 +230,9 @@ bool parse_args(int argc, char** argv, Args& out) {
         } else if (std::strcmp(argv[i], "--spu-native") == 0) {
             std::string mode;
             ok = value(mode) && sly4::spu_native_mode(mode);
+        } else if (std::strcmp(argv[i], "--smoothing") == 0) {
+            std::string mode;
+            ok = value(mode) && sly4::edge_smoothing_mode(mode);
         } else if (std::strcmp(argv[i], "--dump-spu-ls") == 0) {
             ok = value(out.dump_spu_ls);
         } else if (std::strcmp(argv[i], "--spu-ls-watch") == 0) {
@@ -571,6 +576,7 @@ bool start_game(const Args& args, sly4::GuestMemory& mem, const sly4::LoadedImag
     opt.data_dir = data_dir_of(args);
     if (!kernel.init(names, opt)) return false;
     if (!args.spu_interp) sly4::spu_native_start(mem);
+    sly4::edge_smoothing_start(mem);
     sly4::rt::hooks().fault = on_guest_fault;
     sly4::install_game_fixes();
     SetUnhandledExceptionFilter(on_unhandled);
@@ -656,6 +662,8 @@ int main(int argc, char** argv) {
             }
         }
         ro.scale = args.scale;
+        if (sly4::edge_smoothing() != sly4::EdgeSmoothing::kSpu) ro.smoothing_picture = sly4::edge_smoothing_picture;
+        ro.smooth = sly4::edge_smoothing() == sly4::EdgeSmoothing::kCard;
         ro.store_dir = data_dir_of(args) + "/shaders";
         g_renderer = sly4::rsx::create_vulkan_renderer(gpu, ro);
         if (g_renderer) sly4::rsx::set_backend(g_renderer.get());

@@ -97,6 +97,7 @@ namespace sly4::vk {
     X(vkCmdBindPipeline)             \
     X(vkCmdBindDescriptorSets)       \
     X(vkCmdBindIndexBuffer)          \
+    X(vkCmdPushConstants)                           \
     X(vkCmdDraw)                     \
     X(vkCmdDrawIndexed)              \
     X(vkCmdSetViewport)              \

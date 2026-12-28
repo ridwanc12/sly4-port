@@ -16,3 +16,5 @@ This repository contains no part of the game. You need your own disc copy (USA, 
 ## Credits
 
 The base is [mvieira-hub/sly4-port](https://github.com/mvieira-hub/sly4-port) by Matheus Vieira, MIT. Its history is part of this repository, and its documents are in `docs` and `docs/base`. The licence is MIT, see [LICENSE](LICENSE).
+
+The edge smoothing on the graphics card is [SMAA](https://github.com/iryoku/smaa) by Jorge Jimenez and others, MIT, see [its licence](runtime/gpu/smaa/LICENSE.txt).
