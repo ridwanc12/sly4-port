@@ -1,0 +1,2 @@
+// The manifest makes every path of the program UTF-8, for user folders with accents.
+1 24 "sly4.manifest"

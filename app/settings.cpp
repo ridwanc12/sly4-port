@@ -30,14 +30,14 @@ void each_setting(const std::string& text, F&& line) {
 }
 
 std::string read_file(const std::string& path) {
-    std::ifstream f(std::filesystem::u8path(path), std::ios::binary);
+    std::ifstream f(std::filesystem::path(path), std::ios::binary);
     return {std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>()};
 }
 
 bool write_file(const std::string& path, const std::string& text) {
     std::error_code ec;
-    std::filesystem::create_directories(std::filesystem::u8path(path).parent_path(), ec);
-    std::ofstream f(std::filesystem::u8path(path), std::ios::binary);
+    std::filesystem::create_directories(std::filesystem::path(path).parent_path(), ec);
+    std::ofstream f(std::filesystem::path(path), std::ios::binary);
     f << text;
     return bool(f.flush());
 }
@@ -101,7 +101,7 @@ double scale_for_screen(int width, int height) {
 
 Settings load_settings(const std::string& path) {
     std::error_code ec;
-    if (!std::filesystem::exists(std::filesystem::u8path(path), ec) && !write_file(path, default_settings_text()))
+    if (!std::filesystem::exists(std::filesystem::path(path), ec) && !write_file(path, default_settings_text()))
         SLY4_WARN("settings: cannot write %s", path.c_str());
     return parse_settings(read_file(path));
 }
