@@ -11,6 +11,8 @@ add_executable(sly4_tests
     test_spu_semantics.cpp
     test_spu_thread.cpp
     test_rsx.cpp
+    test_settings.cpp
+    ../app/settings.cpp
 )
 # The SPU semantics take their SSE4.1 forms with -mfma, as in sly4_cpu.
 target_compile_options(sly4_tests PRIVATE -mfma)

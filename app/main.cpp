@@ -47,6 +47,7 @@
 //   sly4.exe --frames 300            presents 300 frames and exits (exit code 0 = ok)
 //   sly4.exe --validation            enables VK_LAYER_KHRONOS_validation when installed
 //   sly4.exe ... --scale 1.5         draws at 1920x1080 (0.5 to 4 times the size of the PS3)
+//   sly4.exe ... --fullscreen, --windowed   instead of the choice in settings.ini (settings.h)
 //   sly4.exe --no-vsync              MAILBOX/IMMEDIATE present mode when available
 #ifdef _WIN32
 #undef _WIN32_WINNT
@@ -85,6 +86,7 @@
 #include "loader/image_report.h"
 #include "loader/nid.h"
 #include "pad_input.h"
+#include "settings.h"
 #include "memory/guest_memory.h"
 #include "rsx/rsx.h"
 
@@ -114,6 +116,7 @@ void register_spu_code();             // gen_firmware.cpp (generated/spu, when p
 
 namespace {
 
+constexpr const char* kTitle = "Sly Cooper: Thieves in Time";
 constexpr const char* kDefaultNidNames = "tools/data/ps3_nid_candidates.txt";
 
 struct Args {
@@ -134,7 +137,8 @@ struct Args {
     std::string game_dir, eboot, nid_names, dump_imports, data_dir, firmware_dir, spu_cache;
     bool window = true, run = true, trace = false, spu_interp = false, spu_profile = false, verify_zlib = false, call_times = false;
     bool render = false;      // render without a window (Vulkan headless)
-    double scale = 1;         // size of the picture, in PS3 pictures
+    double scale = 0;         // size of the picture, in PS3 pictures (0: from the settings, 1 without a window)
+    int fullscreen = -1;      // -1: from the settings
     std::string dump_frames;  // "dir[,every]": PNG of every Nth flip
     bool audio = true;        // sound output (--no-audio)
     std::string dump_audio;   // --dump-audio: the mixed output as a WAV
@@ -279,6 +283,10 @@ bool parse_args(int argc, char** argv, Args& out) {
             out.seconds = std::strtol(argv[++i], nullptr, 10);
         } else if (std::strcmp(argv[i], "--validation") == 0) {
             out.vulkan.validation = true;
+        } else if (std::strcmp(argv[i], "--fullscreen") == 0) {
+            out.fullscreen = 1;
+        } else if (std::strcmp(argv[i], "--windowed") == 0) {
+            out.fullscreen = 0;
         } else if (std::strcmp(argv[i], "--no-vsync") == 0) {
             out.vulkan.vsync = false;
         } else {
@@ -635,14 +643,24 @@ int main(int argc, char** argv) {
         SLY4_WARN("áudio: SDL_Init: %s (sem som)", SDL_GetError());
         args.audio = false;
     }
-    sly4::audio_configure({args.audio, args.dump_audio});
+    const std::string settings_file = data_dir_of(args) + "/settings.ini";
+    const sly4::Settings settings = args.window ? sly4::load_settings(settings_file) : sly4::Settings{};
+    bool fullscreen = args.fullscreen < 0 ? settings.fullscreen : args.fullscreen;
+    if (args.window && !settings.vsync) args.vulkan.vsync = false;
+    if (args.scale == 0) args.scale = args.window ? settings.scale : 1;
+    sly4::audio_configure({args.audio, args.dump_audio, float(settings.volume) / 100});
     if (args.window) {
         if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD)) {
             SLY4_ERROR("SDL_Init: %s", SDL_GetError());
             return 1;
         }
-        window = SDL_CreateWindow("Sly Cooper: Thieves in Time - port nativo", 1280, 720,
-                                  SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY);
+        if (args.scale == 0) {
+            const SDL_DisplayMode* screen = SDL_GetDesktopDisplayMode(SDL_GetPrimaryDisplay());
+            args.scale = screen ? sly4::scale_for_screen(int(screen->w * screen->pixel_density), int(screen->h * screen->pixel_density)) : 1;
+        }
+        window = SDL_CreateWindow(kTitle, 1280, 720,
+                                  SDL_WINDOW_VULKAN | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY | (fullscreen ? SDL_WINDOW_FULLSCREEN : 0));
+        if (fullscreen) SDL_HideCursor();
         if (!window) {
             SLY4_ERROR("SDL_CreateWindow: %s", SDL_GetError());
             SDL_Quit();
@@ -723,6 +741,7 @@ int main(int argc, char** argv) {
     long presented = 0;
     bool running = true, ok = true;
     sly4::PadInput pad;
+    pad.set_vibration(settings.vibration);
     // The game's frame rate (its flips, not the window's presents) in the title, every
     // half second, and in the log every 10 s.
     auto fps_at = start;
@@ -740,7 +759,11 @@ int main(int argc, char** argv) {
                 case SDL_EVENT_QUIT:
                 case SDL_EVENT_WINDOW_CLOSE_REQUESTED: running = false; break;
                 case SDL_EVENT_KEY_DOWN:
-                    if (ev.key.key == SDLK_ESCAPE) running = false;
+                    if (ev.key.repeat || !(ev.key.key == SDLK_F11 || (ev.key.key == SDLK_RETURN && (ev.key.mod & SDL_KMOD_ALT)))) break;
+                    if (!SDL_SetWindowFullscreen(window, !fullscreen)) break;
+                    fullscreen = !fullscreen;
+                    fullscreen ? SDL_HideCursor() : SDL_ShowCursor();
+                    sly4::store_setting(settings_file, "fullscreen", fullscreen ? "on" : "off");
                     break;
                 case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED: gpu.notify_resized(); break;
                 default: break;
@@ -774,7 +797,7 @@ int main(int argc, char** argv) {
             const double dt = std::chrono::duration<double>(now - fps_at).count();
             const double fps = double(flips - fps_flips) / dt;
             char title[160];
-            std::snprintf(title, sizeof(title), "Sly Cooper: Thieves in Time - port nativo  |  %.1f quadros/s", fps);
+            std::snprintf(title, sizeof(title), "%s  |  %.0f fps", kTitle, fps);
             SDL_SetWindowTitle(window, title);
             const double t = std::chrono::duration<double>(now - start).count();
             if (t - fps_logged >= 10.0) {

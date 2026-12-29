@@ -71,16 +71,17 @@ Any controller that SDL knows should work, including PlayStation and Xbox ones. 
 | Q, E and R, T | L1, R1 and L2, R2 |
 | F, G | L3, R3 |
 | Arrows | D-pad |
-| Enter, Space | Start, Select |
-| Esc | Quit |
+| Enter or Esc, Space | Start, Select |
+| Alt+Enter or F11 | Full screen or window |
+| Alt+F4 | Quit |
 
-The picture is 1920x1080. For another size, change `--scale 1.5` in the `.cmd` file: 1 is the PS3's 1280x720, 2 is 2560x1440, 3 is 4K. Only 1080p has been tested properly.
+The game starts in full screen, and the picture size fits your screen. You can change that, the volume, the vibration and vsync in `data/settings.ini`, which appears after the first start. Only 1080p has been tested properly.
 
 ## Known problems
 
 - The game froze once in episode 2 during a test. It hasn't happened again, and the cause isn't certain.
 - A new visual effect can cause a very short pause the first time it shows up. After that it's stored.
-- There is no settings menu yet, and part of the log is in Portuguese.
+- The settings are only in a file, there is no menu yet. Part of the log is in Portuguese.
 
 If you find something else, open an issue with your PC's specs, where in the game it happened and the text from the window. Please don't attach files from the game.
 

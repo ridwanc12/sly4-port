@@ -84,6 +84,6 @@ step "Build the game (this takes a while)"
 tools/build.sh conf || stop "the build failed, see out/build.txt"
 build/rel/sly4_tests.exe > out/tests.txt 2>&1 || stop "a test failed, see out/tests.txt"
 w=$(cygpath -w "$PWD"); W=$(cygpath -w "$game")
-printf '@echo off\r\ncd /d "%s"\r\nbuild\\rel\\sly4.exe --game "%s" --eboot work\\EBOOT.elf --firmware work\\firmware --data data --scale 1.5 %%*\r\nif errorlevel 1 pause\r\n' "$w" "$W" > "Play Sly 4.cmd"
+printf '@echo off\r\ncd /d "%s"\r\nbuild\\rel\\sly4.exe --game "%s" --eboot work\\EBOOT.elf --firmware work\\firmware --data data %%*\r\nif errorlevel 1 pause\r\n' "$w" "$W" > "Play Sly 4.cmd"
 [ -d .git/hooks ] && [ ! -f .git/hooks/pre-commit ] && cp tools/hooks/pre-commit .git/hooks/
 echo; echo "Done. Start the game with \"Play Sly 4.cmd\"."

@@ -108,10 +108,10 @@ void PadInput::update(bool focused) {
         const PadRumble r = pad_rumble();
         if (r.serial != rumble_serial_) {
             rumble_serial_ = r.serial;
-            SDL_RumbleGamepad(gamepad_, uint16_t(r.large * 257), r.small ? 0xFFFF : 0, r.small || r.large ? 2000 : 0);
+            if (vibration_) SDL_RumbleGamepad(gamepad_, uint16_t(r.large * 257), r.small ? 0xFFFF : 0, r.small || r.large ? 2000 : 0);
         }
     }
-    if (focused) {
+    if (focused && !(SDL_GetModState() & SDL_KMOD_ALT)) {  // Alt+Enter and Alt+F4 are for the window
         const bool* k = SDL_GetKeyboardState(nullptr);
         struct Key {
             SDL_Scancode from;
@@ -123,7 +123,7 @@ void PadInput::update(bool focused) {
             {SDL_SCANCODE_SPACE, &kSelectB},  {SDL_SCANCODE_X, &kCrossB},       {SDL_SCANCODE_C, &kCircleB},
             {SDL_SCANCODE_Z, &kSquareB},      {SDL_SCANCODE_V, &kTriangleB},    {SDL_SCANCODE_Q, &kL1B},
             {SDL_SCANCODE_E, &kR1B},          {SDL_SCANCODE_R, &kL2B},          {SDL_SCANCODE_T, &kR2B},
-            {SDL_SCANCODE_F, &kL3B},          {SDL_SCANCODE_G, &kR3B},
+            {SDL_SCANCODE_F, &kL3B},          {SDL_SCANCODE_G, &kR3B},      {SDL_SCANCODE_ESCAPE, &kStartB},
         };
         for (const Key& m : kKeys)
             if (k[m.from]) press(s, *m.to);

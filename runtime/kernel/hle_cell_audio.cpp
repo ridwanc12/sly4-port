@@ -97,6 +97,7 @@ void open_output() {
         if (!g_out.stream) {
             SLY4_WARN("cellAudio: sem dispositivo de som (%s)", SDL_GetError());
         } else {
+            SDL_SetAudioStreamGain(g_out.stream, g_out.options.volume);
             SDL_ResumeAudioStreamDevice(g_out.stream);
             const char* name = SDL_GetAudioDeviceName(SDL_GetAudioStreamDevice(g_out.stream));
             SLY4_INFO("cellAudio: som em \"%s\" (48 kHz, estéreo)", name ? name : "?");

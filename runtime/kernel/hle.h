@@ -202,6 +202,7 @@ void audio_summary();                   // audio counters for the end-of-run sum
 struct AudioOptions {
     bool output = true;
     std::string dump_wav;
+    float volume = 1;  // of the output only, not of the WAV
 };
 void audio_configure(const AudioOptions& o);
 // Frequency of the display the game sees, set before the game starts (59.94 Hz without it).
