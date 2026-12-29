@@ -11,5 +11,12 @@ while tasklist //fo csv //nh 2>/dev/null | grep -qiE '^"(Sly4-Release|sly4_[a-z0
 if [ -n "$RUN_CHECK" ] && ! why=$($RUN_CHECK); then echo "not run: $why" >&2; exit 1; fi
 low=; case "$why" in *busy*) low="nice -n 10"; echo "$n: a game is open, so the speed of this run does not count" >&2;; esac
 rm -rf out/$n; mkdir -p out/$n/frames
-$low build/rel/${EXE:-sly4_play.exe} --game "$SLY4_GAME" --eboot "$SLY4_EBOOT" --firmware work/firmware --data data --no-window --render --no-audio --freeze-dump out/$n/freeze --seconds $s "$@" > out/$n/log.txt 2>&1
+$low build/rel/${EXE:-sly4_play.exe} --game "$SLY4_GAME" --eboot "$SLY4_EBOOT" --firmware work/firmware --data data --no-window --render --no-audio --freeze-dump out/$n/freeze --seconds $s "$@" > out/$n/log.txt 2>&1 &
+pid=$!
+# The check goes on during the run, because a game can start after it. RUN_CHECK knows with "running" that this copy is no reason.
+for ((i = 1; ; i++)); do
+  sleep 1; kill -0 $pid 2>/dev/null || break
+  [ -z "$RUN_CHECK" ] || ((i % 10)) || why=$(nice -n 19 $RUN_CHECK running) || { kill -9 $pid; echo "stopped during the run: $why" >&2; wait $pid 2>/dev/null; exit 1; }
+done
+wait $pid
 echo "rc $?"
