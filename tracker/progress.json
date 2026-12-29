@@ -1,5 +1,5 @@
 {
- "now": "Automatic play through all goals of episode 3, and one crash that came late in job 10.",
+ "now": "Automatic play through all goals of episode 4, and one rare crash in job 10.",
  "speed": {
   "fps": 89,
   "where": "First job of episode 2, 1920x1080, player at rest",
@@ -139,7 +139,7 @@
     ],
     [
      "All goals of episode 3",
-     false
+     true
     ],
     [
      "All goals of episodes 4 and 5, prologue and epilogue",
@@ -227,6 +227,10 @@
   }
  ],
  "log": [
+  [
+   "2026-12-28",
+   "All 120 goals of episode 3 were reached with no crash. Jobs 25 and 26 of episode 4 too."
+  ],
   [
    "2026-12-28",
    "All goals of episodes 1 and 2 were reached, 257 in total. One crash in job 10 after ten minutes is still open."
