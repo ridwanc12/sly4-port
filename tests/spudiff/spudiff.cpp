@@ -84,18 +84,18 @@ void interpret(Run& r, const Run& gen) {
 }
 
 const char* diff(const Run& a, const Run& b) {
-    if (a.st != b.st) return "resultado";
-    if (a.n != b.n) return "contagem de instruções";
+    if (a.st != b.st) return "result";
+    if (a.n != b.n) return "instruction count";
     if (a.c.pc != b.c.pc) return "pc";
-    if (std::memcmp(a.c.gpr, b.c.gpr, sizeof(a.c.gpr)) != 0) return "registradores";
+    if (std::memcmp(a.c.gpr, b.c.gpr, sizeof(a.c.gpr)) != 0) return "registers";
     if (std::memcmp(a.ls->data, b.ls->data, kSpuLsSize) != 0) return "local store";
     if (a.c.stop_code != b.c.stop_code || a.c.srr0 != b.c.srr0) return "stop/srr0";
     if (std::memcmp(a.c.fpscr, b.c.fpscr, sizeof(a.c.fpscr)) != 0) return "fpscr";
     if (std::memcmp(&a.c.mfc, &b.c.mfc, sizeof(a.c.mfc)) != 0 || a.c.tag_mask != b.c.tag_mask ||
         a.c.tag_update != b.c.tag_update || a.c.atomic_stat != b.c.atomic_stat)
         return "MFC";
-    if (a.c.event_mask != b.c.event_mask || a.c.event_stat != b.c.event_stat || a.c.irq != b.c.irq) return "eventos";
-    if (a.io.next != b.io.next) return "canais";
+    if (a.c.event_mask != b.c.event_mask || a.c.event_stat != b.c.event_stat || a.c.irq != b.c.irq) return "events";
+    if (a.io.next != b.io.next) return "channels";
     return nullptr;
 }
 
@@ -150,8 +150,8 @@ int blocks(int argc, char** argv) {
             if (const char* what = diff(ref, gen)) {
                 ++different;
                 if (shown_blocks.insert(b).second && shown++ < 40) {  // the first case of each block
-                    SLY4_ERROR("bloco %zu em 0x%05X (%u bytes), caso %d: %s diferente (interpretador: pc 0x%05X, %" PRIu64
-                               " instruções; compilado: pc 0x%05X, %" PRIu64 ")",
+                    SLY4_ERROR("block %zu at 0x%05X (%u bytes), case %d: %s different (interpreter: pc 0x%05X, %" PRIu64
+                               " instructions; compiled: pc 0x%05X, %" PRIu64 ")",
                                b, pc, e.size, k, what, ref.c.pc, ref.n, gen.c.pc, gen.n);
                     for (int r = 0; r < 128; ++r) {
                         if (std::memcmp(&ref.c.gpr[r], &gen.c.gpr[r], 16) == 0) continue;
@@ -173,8 +173,8 @@ int blocks(int argc, char** argv) {
             }
         }
     }
-    SLY4_INFO("%zu blocos compilados; %zu deixados de lado (DMA ou decrementador)", count, skipped_blocks);
-    SLY4_INFO("%zu casos comparados: %zu iguais, %zu diferentes; %zu casos em que o bloco se reescreveu", compared,
+    SLY4_INFO("%zu compiled blocks; %zu left out (DMA or decrementer)", count, skipped_blocks);
+    SLY4_INFO("%zu cases compared: %zu equal, %zu different; %zu cases where the block rewrote itself", compared,
               equal, different, skipped_cases);
     return different ? 1 : 0;
 }

@@ -263,10 +263,10 @@ void syscall_dispatch(PPUContext& c, GuestMemory& m) {
         char line[320];
         const PpuThread* th = current_thread();
         std::snprintf(line, sizeof(line),
-                      "{%s} sc %" PRIu64 " %s(0x%" PRIX64 ", 0x%" PRIX64 ", 0x%" PRIX64 ", 0x%" PRIX64 ") em 0x%08X%s",
+                      "{%s} sc %" PRIu64 " %s(0x%" PRIX64 ", 0x%" PRIX64 ", 0x%" PRIX64 ", 0x%" PRIX64 ") at 0x%08X%s",
                       th ? th->name.c_str() : "?", n, e && e->name ? e->name : "?", c.gpr[3], c.gpr[4], c.gpr[5],
                       c.gpr[6], c.cia - 4,
-                      e && e->fn ? "" : "  [sem implementação: CELL_OK]");
+                      e && e->fn ? "" : "  [not implemented: CELL_OK]");
         log.record(line);
     }
     const auto t0 = log.timing ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};

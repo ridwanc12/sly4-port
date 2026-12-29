@@ -12,4 +12,4 @@ for ((i = 0; i < count; i++)); do
 done
 tools/play/run.sh "$n" $((60 + count * 8)) --goal-log --warp "$w,end@+1" ${OPTS---scale 1.5} \
   --press "start@8,start@10,${MOVES-lup@p0.1:0.6,cross@p0.2,square@p0.5,square@p0.9,lright@p1:0.6,cross@p1.3,square@p1.6,circle@p1.9,square@p2.2}" > /dev/null || exit 1
-echo "$n ${EXE:-sly4_play.exe}: $(grep -acE 's (teleport to goal.*: called|restart|start job)' "out/$n/log.txt") of $((count + 1)) starts and jumps, $(grep -ac 'fix: ' "out/$n/log.txt" || true) fixes, $(grep -aoE 'exceção 0x[0-9A-F]+.*' "out/$n/log.txt" | head -1 || true)"
+echo "$n ${EXE:-sly4_play.exe}: $(grep -acE 's (teleport to goal.*: called|restart|start job)' "out/$n/log.txt") of $((count + 1)) starts and jumps, $(grep -ac 'fix: ' "out/$n/log.txt" || true) fixes, $(grep -aoE 'exception 0x[0-9A-F]+.*' "out/$n/log.txt" | head -1 || true)"

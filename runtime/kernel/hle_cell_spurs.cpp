@@ -164,8 +164,8 @@ void cellSpursCreateTask(PPUContext& c, GuestMemory& m) {
     for (int i = 0; i < 4 && arg; ++i) words[i] = m.read<uint32_t>(arg + 4 * i);
     const SpursTaskInfo info{a32(c, 3), id, elf, {words[0], words[1], words[2], words[3]}};
     const char* native = start_native_spurs_task(m, info);
-    SLY4_INFO("SPURS: tarefa %u do taskset 0x%08X, ELF SPU em 0x%08X (%s), argumento %08X %08X %08X %08X", id,
-              info.taskset, elf, native ? native : "sem SPU: não executada", words[0], words[1], words[2], words[3]);
+    SLY4_INFO("SPURS: task %u of taskset 0x%08X, SPU ELF at 0x%08X (%s), argument %08X %08X %08X %08X", id,
+              info.taskset, elf, native ? native : "no SPU: not run", words[0], words[1], words[2], words[3]);
     c.gpr[3] = CELL_OK;
 }
 

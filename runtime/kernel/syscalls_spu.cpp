@@ -94,7 +94,7 @@ void sys_spu_thread_group_create(PPUContext& c, GuestMemory& m) {
     if (attr && m.read<uint32_t>(attr + 4)) g->name = m.read_cstring(m.read<uint32_t>(attr + 4), 128);
     g->id = idm().add(g, kGroupId);
     m.write<uint32_t>(a32(c, 3), g->id);
-    SLY4_INFO("SPU: grupo 0x%08X '%s' criado com %u SPUs, prioridade %d", g->id, g->name.c_str(), num, g->priority);
+    SLY4_INFO("SPU: group 0x%08X '%s' created with %u SPUs, priority %d", g->id, g->name.c_str(), num, g->priority);
     c.gpr[3] = CELL_OK;
 }
 void sys_spu_thread_group_destroy(PPUContext& c, GuestMemory&) {
@@ -165,7 +165,7 @@ void sys_spu_thread_group_start(PPUContext& c, GuestMemory& m) {
         t->out_mbox.clear();
         std::thread([t] { t->run(); }).detach();
     }
-    SLY4_INFO("SPU: grupo 0x%08X '%s' iniciado", g->id, g->name.c_str());
+    SLY4_INFO("SPU: group 0x%08X '%s' started", g->id, g->name.c_str());
     c.gpr[3] = CELL_OK;
 }
 void sys_spu_thread_group_terminate(PPUContext& c, GuestMemory&) {
@@ -276,7 +276,7 @@ void sys_spu_thread_connect_event(PPUContext& c, GuestMemory&) {
         return;
     }
     t->ports[spup] = q;
-    SLY4_INFO("SPU 0x%08X: porta SPU %u -> fila 0x%08X", a32(c, 3), spup, a32(c, 4));
+    SLY4_INFO("SPU 0x%08X: SPU port %u -> queue 0x%08X", a32(c, 3), spup, a32(c, 4));
     c.gpr[3] = CELL_OK;
 }
 void sys_spu_thread_disconnect_event(PPUContext& c, GuestMemory&) {
@@ -295,7 +295,7 @@ void sys_spu_thread_bind_queue(PPUContext& c, GuestMemory&) {
             return;
         }
     t->bound.push_back({a32(c, 5), q});
-    SLY4_INFO("SPU 0x%08X: fila 0x%08X recebida como spuq %u", a32(c, 3), a32(c, 4), a32(c, 5));
+    SLY4_INFO("SPU 0x%08X: queue 0x%08X received as spuq %u", a32(c, 3), a32(c, 4), a32(c, 5));
     c.gpr[3] = CELL_OK;
 }
 void sys_spu_thread_unbind_queue(PPUContext& c, GuestMemory&) {
@@ -330,7 +330,7 @@ void sys_spu_thread_group_connect_event_all_threads(PPUContext& c, GuestMemory& 
         for (auto& t : g->threads)
             if (t) t->ports[p] = q;
         m.write<uint8_t>(a32(c, 6), uint8_t(p));
-        SLY4_INFO("grupo SPU 0x%08X: porta SPU %u de todas as threads -> fila 0x%08X", a32(c, 3), p, a32(c, 4));
+        SLY4_INFO("SPU group 0x%08X: SPU port %u of all threads -> queue 0x%08X", a32(c, 3), p, a32(c, 4));
         c.gpr[3] = CELL_OK;
         return;
     }

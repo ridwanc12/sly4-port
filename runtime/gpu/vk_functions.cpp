@@ -73,7 +73,7 @@ const char* result_name(VkResult r) {
         SLY4_CASE(VK_ERROR_OUT_OF_DATE_KHR)
 #undef SLY4_CASE
         default:
-            return "VkResult desconhecido";
+            return "unknown VkResult";
     }
 }
 

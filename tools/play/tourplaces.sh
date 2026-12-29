@@ -7,8 +7,8 @@
 for j in "$@"; do
   tools/play/run.sh ${n}_$j 200 --goal-log --warp "$j@title,:20%@+5,:45%@+5,:70%@+5,:95%@+5,end@+5" --spu-cache work/spu_cache_${n}_$j.bin --dump-audio out/${n}_$j.wav \
     --press "start@8,start@10,lup@p0.3:1.2,cross@p0.8,square@p1.5,lright@p1.8:0.8,cross@p2.3,ldown@p2.8:0.9,square@p3.2,lleft@p3.8:0.9,cross@p4.2" ${OPTS---scale 1.5} > /dev/null || exit 1
-  { echo "== job $j $(grep -aoE "[0-9]+ blocos novos" out/${n}_$j/log.txt | tail -1)"
-    grep -aE "place |FIFO em|exce|Potential" out/${n}_$j/log.txt | sort -u | sort -V | sed "s/^\[info\] //; s/, [0-9]* pictures//"; } | tee -a out/$n.txt
+  { echo "== job $j $(grep -aoE "[0-9]+ new interpreted blocks" out/${n}_$j/log.txt | tail -1)"
+    grep -aE "place |FIFO at|exce|Potential" out/${n}_$j/log.txt | sort -u | sort -V | sed "s/^\[info\] //; s/, [0-9]* pictures//"; } | tee -a out/$n.txt
   gaps=$(python tools/play/soundgaps.py out/${n}_$j.wav); echo "== job $j $gaps" >> out/$n.sound.txt
   case $gaps in *" 0 hard gaps"*) rm out/${n}_$j.wav;; esac
 done

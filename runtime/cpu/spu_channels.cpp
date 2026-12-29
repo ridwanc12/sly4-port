@@ -36,7 +36,7 @@ const char* spu_who(const SPUContext& c, const char* op, char (&buf)[96]) {
         idx = size_t(it - seen.begin());
         if (it == seen.end()) seen.push_back(c.ls);
     }
-    std::snprintf(buf, sizeof(buf), "SPU#%zu %s tarefa %u lr 0x%05X", idx, op, c.ls_u32(0x27D4),
+    std::snprintf(buf, sizeof(buf), "SPU#%zu %s task %u lr 0x%05X", idx, op, c.ls_u32(0x27D4),
                   c.gpr[0].pref());
     return buf;
 }
@@ -229,7 +229,7 @@ SpuChannelResult spu_mfc_command(SPUContext& c, uint32_t cmd) {
         case 0xC0: case 0xC8: case 0xCC:  // barrier, eieio, sync
             return SpuChannelResult::Ok;
         default:
-            SLY4_WARN("SPU: comando MFC 0x%X sem implementação (lsa 0x%X, ea 0x%X, tamanho 0x%X)", cmd, lsa, ea, size);
+            SLY4_WARN("SPU: MFC command 0x%X is not implemented (lsa 0x%X, ea 0x%X, size 0x%X)", cmd, lsa, ea, size);
             return SpuChannelResult::Invalid;
     }
 }

@@ -99,7 +99,7 @@ TEST(ppu_disasm_matches_objdump_samples) {
         const std::string got = collapse(disasm(decode(s.word), s.addr));
         if (got != s.text) {
             ++::sly4::test::failures();
-            std::printf("    FALHOU 0x%08x: esperado '%s', obtido '%s'\n", s.word, s.text, got.c_str());
+            std::printf("    FAILED 0x%08x: expected '%s', got '%s'\n", s.word, s.text, got.c_str());
         }
     }
 }

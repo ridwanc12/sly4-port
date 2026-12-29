@@ -32,7 +32,7 @@ TEST(spu_disasm_matches_objdump_samples) {
     };
     for (const Case& c : cases) {
         const std::string got = spu::disasm(spu::decode(c.w), c.ip);
-        if (got != c.text) std::printf("    %08x: [%s] esperado [%s]\n", c.w, got.c_str(), c.text);
+        if (got != c.text) std::printf("    %08x: [%s] expected [%s]\n", c.w, got.c_str(), c.text);
         CHECK(got == c.text);
     }
 }
@@ -44,7 +44,7 @@ TEST(spu_every_op_decodes_to_itself) {
         const spu::Op op = spu::Op(i);
         bool found = false;
         for (uint32_t v = 0; v < 2048 && !found; ++v) found = spu::decode(v << 21).op == op;
-        if (!found) std::printf("    %s nunca é decodificada\n", spu::mnemonic(op));
+        if (!found) std::printf("    %s is never decoded\n", spu::mnemonic(op));
         CHECK(found);
     }
 }

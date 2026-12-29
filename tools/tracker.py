@@ -27,7 +27,7 @@ def read_tour(path, rate, lines):
         if (m := re.match(r"== job (\d+)", line)) or (m := re.match(r"place (\d+) start", line)) and m[1] != current:
             current = m[1]
             part = jobs[m[1]] = {"rate": rate, "lines": lines, "date": date, "places": 0, "late": 0, "worst": 0.0, "frames": 0, "loads": 0}
-        if "exce\u00e7\u00e3o" in line and part:
+        if "exception" in line and part:
             part["crash"] = True
         elif m := re.match(r"place .*: (\d+) frames, .* worst ([\d.]+) ms, (\d+) late, (\d+) at 30 fps(?: by the game, (\d+) loading screens, ([\d.]+) ms)?", line):
             part["places"] += 1

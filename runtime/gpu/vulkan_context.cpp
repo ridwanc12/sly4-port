@@ -28,7 +28,7 @@ constexpr const char* kValidationLayer = "VK_LAYER_KHRONOS_validation";
 
 bool check(VkResult r, const char* what) {
     if (r == VK_SUCCESS) return true;
-    SLY4_ERROR("%s falhou: %s (%d)", what, result_name(r), static_cast<int>(r));
+    SLY4_ERROR("%s failed: %s (%d)", what, result_name(r), static_cast<int>(r));
     return false;
 }
 
@@ -55,24 +55,24 @@ bool VulkanContext::init(SDL_Window* window, const VulkanOptions& options) {
 
     auto gipa = reinterpret_cast<PFN_vkGetInstanceProcAddr>(SDL_Vulkan_GetVkGetInstanceProcAddr());
     if (!gipa) {
-        SLY4_ERROR("vulkan-1.dll não encontrado (driver da GPU sem Vulkan?): %s", SDL_GetError());
+        SLY4_ERROR("vulkan-1.dll not found (a graphics driver without Vulkan?): %s", SDL_GetError());
         return false;
     }
     if (!load_global(gipa, &missing)) {
-        SLY4_ERROR("função global do Vulkan ausente: %s", missing);
+        SLY4_ERROR("global Vulkan function missing: %s", missing);
         return false;
     }
     uint32_t loader_version = VK_API_VERSION_1_0;
     if (vkEnumerateInstanceVersion) vkEnumerateInstanceVersion(&loader_version);
     SLY4_INFO("loader Vulkan %s", version_string(loader_version).c_str());
     if (loader_version < VK_API_VERSION_1_3) {
-        SLY4_ERROR("é preciso Vulkan 1.3; atualize o driver da GPU");
+        SLY4_ERROR("Vulkan 1.3 is needed; update the graphics driver");
         return false;
     }
 
     if (!create_instance()) return false;
     if (!load_instance(instance_, &missing)) {
-        SLY4_ERROR("função de instância do Vulkan ausente: %s", missing);
+        SLY4_ERROR("Vulkan instance function missing: %s", missing);
         return false;
     }
     if (!SDL_Vulkan_CreateSurface(window_, instance_, nullptr, &surface_)) {
@@ -82,7 +82,7 @@ bool VulkanContext::init(SDL_Window* window, const VulkanOptions& options) {
     if (!pick_physical_device()) return false;
     if (!create_device()) return false;
     if (!load_device(device_, &missing)) {
-        SLY4_ERROR("função de dispositivo do Vulkan ausente: %s", missing);
+        SLY4_ERROR("Vulkan device function missing: %s", missing);
         return false;
     }
     vkGetDeviceQueue(device_, queue_family_, 0, &queue_);
@@ -100,25 +100,25 @@ bool VulkanContext::init_headless(const VulkanOptions& options) {
                           reinterpret_cast<void*>(GetProcAddress(lib, "vkGetInstanceProcAddr")))
                     : nullptr;
     if (!gipa) {
-        SLY4_ERROR("vulkan-1.dll não encontrado (driver da GPU sem Vulkan?)");
+        SLY4_ERROR("vulkan-1.dll not found (a graphics driver without Vulkan?)");
         return false;
     }
     if (!load_global(gipa, &missing)) {
-        SLY4_ERROR("função global do Vulkan ausente: %s", missing);
+        SLY4_ERROR("global Vulkan function missing: %s", missing);
         return false;
     }
     if (!create_instance()) return false;
     if (!load_instance(instance_, &missing)) {
-        SLY4_ERROR("função de instância do Vulkan ausente: %s", missing);
+        SLY4_ERROR("Vulkan instance function missing: %s", missing);
         return false;
     }
     if (!pick_physical_device() || !create_device()) return false;
     if (!load_device(device_, &missing)) {
-        SLY4_ERROR("função de dispositivo do Vulkan ausente: %s", missing);
+        SLY4_ERROR("Vulkan device function missing: %s", missing);
         return false;
     }
     vkGetDeviceQueue(device_, queue_family_, 0, &queue_);
-    SLY4_INFO("Vulkan sem janela em %s", device_name_.c_str());
+    SLY4_INFO("Vulkan without a window on %s", device_name_.c_str());
     return true;
 }
 
@@ -148,14 +148,14 @@ bool VulkanContext::create_instance() {
         });
         if (found) {
             layers.push_back(kValidationLayer);
-            SLY4_INFO("camada de validação ativada");
+            SLY4_INFO("validation layer enabled");
         } else {
-            SLY4_WARN("%s não instalada (vem com o Vulkan SDK); seguindo sem validação", kValidationLayer);
+            SLY4_WARN("%s is not installed (it comes with the Vulkan SDK); going on without validation", kValidationLayer);
         }
     }
 
     VkApplicationInfo app{VK_STRUCTURE_TYPE_APPLICATION_INFO};
-    app.pApplicationName = "Sly Cooper: Thieves in Time (port nativo)";
+    app.pApplicationName = "Sly Cooper: Thieves in Time (native port)";
     app.applicationVersion = VK_MAKE_API_VERSION(0, 0, 0, 1);
     app.pEngineName = "sly4-runtime";
     app.engineVersion = VK_MAKE_API_VERSION(0, 0, 0, 1);
@@ -204,7 +204,7 @@ bool VulkanContext::pick_physical_device() {
                         family >= 0 && has_extension(dev, VK_KHR_SWAPCHAIN_EXTENSION_NAME);
         int score = !ok ? -1 : props.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU ? 2 : 1;
         SLY4_INFO("GPU: %s (Vulkan %s)%s", props.deviceName, version_string(props.apiVersion).c_str(),
-                  ok ? "" : " - não atende aos requisitos");
+                  ok ? "" : " - does not meet the requirements");
         if (score > best_score) {
             best_score = score;
             physical_ = dev;
@@ -214,10 +214,10 @@ bool VulkanContext::pick_physical_device() {
         }
     }
     if (best_score < 0) {
-        SLY4_ERROR("nenhuma GPU com Vulkan 1.3, dynamic rendering, synchronization2 e swapchain");
+        SLY4_ERROR("no graphics card with Vulkan 1.3, dynamic rendering, synchronization2 and swapchain");
         return false;
     }
-    SLY4_INFO("usando: %s", device_name_.c_str());
+    SLY4_INFO("using: %s", device_name_.c_str());
     return true;
 }
 

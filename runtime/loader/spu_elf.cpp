@@ -10,11 +10,11 @@ namespace sly4 {
 bool parse_spu_elf(const uint8_t* d, size_t size, SpuImage& out, std::string& error) {
     out = {};
     if (size < 52 || std::memcmp(d, "\x7F" "ELF", 4) != 0 || d[4] != 1 || d[5] != 2) {
-        error = "não é um ELF32 big-endian";
+        error = "not a big-endian ELF32";
         return false;
     }
     if (load_be<uint16_t>(d + 18) != 0x17) {
-        error = "não é um programa SPU (e_machine != 0x17)";
+        error = "not an SPU program (e_machine != 0x17)";
         return false;
     }
     out.entry = load_be<uint32_t>(d + 24);
@@ -22,7 +22,7 @@ bool parse_spu_elf(const uint8_t* d, size_t size, SpuImage& out, std::string& er
     const uint32_t phentsize = load_be<uint16_t>(d + 42), phnum = load_be<uint16_t>(d + 44);
     const uint32_t shentsize = load_be<uint16_t>(d + 46), shnum = load_be<uint16_t>(d + 48);
     if (phentsize < 32 || uint64_t(phoff) + uint64_t(phnum) * phentsize > size) {
-        error = "tabela de segmentos fora do arquivo";
+        error = "segment table outside the file";
         return false;
     }
     uint64_t end = std::max<uint64_t>(uint64_t(phoff) + phnum * phentsize, shoff ? uint64_t(shoff) + shnum * shentsize : 0);
@@ -37,7 +37,7 @@ bool parse_spu_elf(const uint8_t* d, size_t size, SpuImage& out, std::string& er
         s.flags = load_be<uint32_t>(ph + 24);
         if (uint64_t(s.vaddr) + std::max(s.file_size, s.mem_size) > kSpuLocalStoreSize ||
             uint64_t(s.offset) + s.file_size > size) {
-            error = "segmento fora do local store ou do arquivo";
+            error = "segment outside the local store or the file";
             return false;
         }
         end = std::max<uint64_t>(end, uint64_t(s.offset) + s.file_size);

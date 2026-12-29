@@ -30,16 +30,16 @@ constexpr uint32_t kNidModuleStart = 0xBC9A0086, kNidModuleStop = 0xAB779874;
 bool load_prx(const std::string& path, GuestMemory& mem, GuestAddr base, LoadedImage& out, std::string& error) {
     std::ifstream f(path, std::ios::binary);
     if (!f) {
-        error = "não foi possível abrir " + path;
+        error = "cannot open " + path;
         return false;
     }
     const std::vector<uint8_t> d((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
     if (d.size() < 64 || d[0] != 0x7F || d[1] != 'E' || d[4] != 2 || d[5] != 2) {
-        error = "não é um ELF64 big-endian";
+        error = "not a big-endian ELF64";
         return false;
     }
     if (load_be<uint16_t>(&d[16]) != ET_SCE_PPURELEXEC || load_be<uint16_t>(&d[18]) != EM_PPC64) {
-        error = "não é um módulo PRX do PPU (tipo 0xFFA4)";
+        error = "not a PPU PRX module (type 0xFFA4)";
         return false;
     }
     const uint64_t phoff = load_be<uint64_t>(&d[32]);
@@ -48,7 +48,7 @@ bool load_prx(const std::string& path, GuestMemory& mem, GuestAddr base, LoadedI
     for (uint16_t i = 0; i < phnum; ++i) {
         const uint64_t o = phoff + uint64_t(i) * phentsize;
         if (o + 56 > d.size()) {
-            error = "cabeçalho de programa fora do arquivo";
+            error = "program header outside the file";
             return false;
         }
         const uint8_t* p = &d[o];
@@ -62,7 +62,7 @@ bool load_prx(const std::string& path, GuestMemory& mem, GuestAddr base, LoadedI
         if (p.type != PT_LOAD) continue;
         const GuestAddr at = base + GuestAddr(p.vaddr);
         if (p.offset + p.file_size > d.size() || !mem.commit(at, uint32_t(std::max(p.mem_size, uint64_t(1))), Protection::ReadWrite)) {
-            error = "segmento fora do arquivo ou da memória";
+            error = "segment outside the file or the memory";
             return false;
         }
         mem.copy_to(at, &d[p.offset], p.file_size);
@@ -77,7 +77,7 @@ bool load_prx(const std::string& path, GuestMemory& mem, GuestAddr base, LoadedI
         out.image_end = std::max<GuestAddr>(out.image_end, at + GuestAddr(p.mem_size));
     }
     if (seg_addr.empty()) {
-        error = "módulo sem segmentos";
+        error = "module without segments";
         return false;
     }
 
@@ -94,7 +94,7 @@ bool load_prx(const std::string& path, GuestMemory& mem, GuestAddr base, LoadedI
             const uint32_t type = load_be<uint32_t>(r + 12);
             const uint64_t ptr = load_be<uint64_t>(r + 16);
             if (index_addr >= seg_addr.size() || (index_value != 0xFF && index_value >= seg_addr.size())) {
-                error = "relocação com segmento inválido";
+                error = "relocation with an invalid segment";
                 return false;
             }
             const GuestAddr raddr = seg_addr[index_addr] + GuestAddr(offset);
@@ -126,7 +126,7 @@ bool load_prx(const std::string& path, GuestMemory& mem, GuestAddr base, LoadedI
                 }
                 default: {
                     char buf[64];
-                    std::snprintf(buf, sizeof(buf), "tipo de relocação %u sem suporte", type);
+                    std::snprintf(buf, sizeof(buf), "relocation type %u is not supported", type);
                     error = buf;
                     return false;
                 }
@@ -137,7 +137,7 @@ bool load_prx(const std::string& path, GuestMemory& mem, GuestAddr base, LoadedI
     // Library info: first segment + (p_paddr - p_offset) of the first program header.
     // {u16 attributes, u8 version[2], char name[28], u32 toc, exports start/end, imports start/end}
     if (!ph[0].paddr) {
-        error = "módulo sem informação de biblioteca";
+        error = "module without library information";
         return false;
     }
     const GuestAddr info = seg_addr[0] + GuestAddr(ph[0].paddr - ph[0].offset);
@@ -151,7 +151,7 @@ bool load_prx(const std::string& path, GuestMemory& mem, GuestAddr base, LoadedI
     for (GuestAddr a = exp_start; a + 28 <= exp_end;) {
         const uint8_t size = mem.read<uint8_t>(a);
         if (size < 28) {
-            error = "registro de exportação inválido";
+            error = "invalid export record";
             return false;
         }
         const uint16_t attr = mem.read<uint16_t>(a + 4), nfunc = mem.read<uint16_t>(a + 6);

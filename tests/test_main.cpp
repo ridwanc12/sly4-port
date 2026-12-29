@@ -41,13 +41,13 @@ int main(int argc, char** argv) {
                 std::printf("ok      %s\n", c.name);
             } else {
                 ++failed;
-                std::printf("FALHOU  %s\n", c.name);
+                std::printf("FAILED  %s\n", c.name);
             }
         } catch (const Skip& s) {
             ++skipped;
-            std::printf("pulado  %s (%s)\n", c.name, s.reason.c_str());
+            std::printf("skipped %s (%s)\n", c.name, s.reason.c_str());
         }
     }
-    std::printf("\n%d ok, %d falharam, %d pulados\n", passed, failed, skipped);
+    std::printf("\n%d ok, %d failed, %d skipped\n", passed, failed, skipped);
     return failed ? 1 : 0;
 }

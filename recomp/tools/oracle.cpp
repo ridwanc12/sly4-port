@@ -397,12 +397,12 @@ void accept_known(const PPUContext& in, const PPUContext& got, PPUContext& want,
         !(want.fpscr & ~in.fpscr & kExc)) {
         want.fpscr &= ~fpscr::FX;
         if (fp_rc && insn.rc_bit()) copy_cr(0x08000000);
-        accepted["QEMU liga FX sem transicao 0->1 (ISA: so na transicao)"]++;
+        accepted["QEMU sets FX without a 0->1 transition (ISA: only at the transition)"]++;
     }
     // fcmpu/fcmpo alter only FPCC/FX/VX bits; QEMU also clears FI.
     if (any_of(op, {Op::fcmpu, Op::fcmpo}) && ((want.fpscr ^ got.fpscr) & fpscr::FI)) {
         copy_fpscr(fpscr::FI);
-        accepted["QEMU zera FI em fcmpu/fcmpo"]++;
+        accepted["QEMU clears FI in fcmpu/fcmpo"]++;
     }
     // Single-precision results that are single denormals are classified as denormal
     // (as the IBM-derived Microwatt FPU does); QEMU classifies them with the double range.
@@ -411,7 +411,7 @@ void accept_known(const PPUContext& in, const PPUContext& got, PPUContext& want,
         const uint32_t cg = (got.fpscr >> 12) & 0x1F, cw = (want.fpscr >> 12) & 0x1F;
         if ((cg == 0x14 && cw == 0x04) || (cg == 0x18 && cw == 0x08)) {
             copy_fpscr(fpscr::FPRF);
-            accepted["FPRF de denormal de precisao simples (QEMU usa a faixa double)"]++;
+            accepted["FPRF of a single precision denormal (QEMU uses the double range)"]++;
         }
     }
     // fnmadd/fnmsub round, then negate (IBM docs); QEMU negates before rounding, which
@@ -421,7 +421,7 @@ void accept_known(const PPUContext& in, const PPUContext& got, PPUContext& want,
         want.fpr[d] = got.fpr[d];
         want.fpscr = got.fpscr;
         if (insn.rc_bit()) copy_cr(kCr1);
-        accepted["fnmadd/fnmsub com arredondamento direcionado (QEMU nega antes de arredondar)"]++;
+        accepted["fnmadd/fnmsub with directed rounding (QEMU negates before it rounds)"]++;
     }
     // Estimates: hardware returns an approximation (about 12 bits); compare with tolerance.
     if (any_of(op, {Op::fres, Op::frsqrte})) {
@@ -429,7 +429,7 @@ void accept_known(const PPUContext& in, const PPUContext& got, PPUContext& want,
             want.fpr[d] = got.fpr[d];
             copy_fpscr(fpscr::FX | fpscr::XX | fpscr::FI);
             if (insn.rc_bit()) copy_cr(kCr1);
-            accepted["estimativa de ponto flutuante dentro de 2^-12"]++;
+            accepted["floating point estimate within 2^-12"]++;
         }
     }
     if (any_of(op, {Op::vrefp, Op::vrsqrtefp, Op::vexptefp, Op::vlogefp})) {
@@ -442,7 +442,7 @@ void accept_known(const PPUContext& in, const PPUContext& got, PPUContext& want,
         }
         if (ok && std::memcmp(want.vr[d].b, got.vr[d].b, 16)) {
             want.vr[d] = got.vr[d];
-            accepted["estimativa VMX dentro de 2^-11"]++;
+            accepted["VMX estimate within 2^-11"]++;
         }
     }
     // Undefined by the ISA: high word of mulhw/mulhwu (and CR0 derived from it).
@@ -450,7 +450,7 @@ void accept_known(const PPUContext& in, const PPUContext& got, PPUContext& want,
         want.gpr[d] != got.gpr[d]) {
         want.gpr[d] = got.gpr[d];
         if (insn.rc_bit()) copy_cr(kCr0);
-        accepted["palavra alta de mulhw/mulhwu (indefinida)"]++;
+        accepted["high word of mulhw/mulhwu (undefined)"]++;
     }
     // Undefined by the ISA: quotient on division by zero / overflow.
     {
@@ -463,7 +463,7 @@ void accept_known(const PPUContext& in, const PPUContext& got, PPUContext& want,
         if (undefined && (want.gpr[d] != got.gpr[d] || ((want.cr ^ got.cr) & kCr0))) {
             want.gpr[d] = got.gpr[d];
             if (insn.rc_bit()) copy_cr(kCr0);
-            accepted["quociente de divisao por zero/estouro (indefinido)"]++;
+            accepted["quotient of a division by zero or an overflow (undefined)"]++;
         }
     }
     // lvebx/lvehx/lvewx: only the addressed element is defined. The interpreter loads the
@@ -476,7 +476,7 @@ void accept_known(const PPUContext& in, const PPUContext& got, PPUContext& want,
         for (uint32_t k = first; k < first + size; ++k) same = same && want.vr[d].b[15 - k] == got.vr[d].b[15 - k];
         if (same && std::memcmp(want.vr[d].b, got.vr[d].b, 16)) {
             want.vr[d] = got.vr[d];
-            accepted["lvebx/lvehx/lvewx: elementos nao enderecados (indefinidos)"]++;
+            accepted["lvebx/lvehx/lvewx: elements not addressed (undefined)"]++;
         }
     }
     // Undefined by the ISA: high word of fctiw/fctiwz, FPRF of every fcti*.
@@ -491,7 +491,7 @@ void accept_known(const PPUContext& in, const PPUContext& got, PPUContext& want,
             copy_fpscr(fpscr::FPRF);
             changed = true;
         }
-        if (changed) accepted["fcti*: palavra alta / FPRF (indefinidos)"]++;
+        if (changed) accepted["fcti*: high word / FPRF (undefined)"]++;
     }
 }
 
@@ -508,7 +508,7 @@ int cmd_gen(int argc, char** argv) {
         else if (!std::strcmp(argv[i], "--seed")) seed = std::strtoull(argv[i + 1], nullptr, 0);
     }
     if (eboot.empty() || out_dir.empty()) {
-        std::fprintf(stderr, "uso: sly4_recomp oracle-gen --eboot EBOOT.elf --out-dir pasta [--per-op 256] [--seed 1]\n");
+        std::fprintf(stderr, "usage: sly4_recomp oracle-gen --eboot EBOOT.elf --out-dir folder [--per-op 256] [--seed 1]\n");
         return 2;
     }
     GuestMemory mem;
@@ -573,7 +573,7 @@ int cmd_gen(int argc, char** argv) {
     std::ofstream(std::filesystem::path(out_dir) / "cases.bin", std::ios::binary)
         .write(reinterpret_cast<const char*>(records.data()), std::streamsize(records.size()));
     write_harness(std::filesystem::path(out_dir) / "harness.S", insns);
-    SLY4_INFO("%zu instruções testáveis, %zu casos gravados em %s", samples.size(), insns.size(), out_dir.c_str());
+    SLY4_INFO("%zu testable instructions, %zu cases written to %s", samples.size(), insns.size(), out_dir.c_str());
     return 0;
 }
 
@@ -585,7 +585,7 @@ int cmd_check(int argc, char** argv) {
         else if (!std::strcmp(argv[i], "--examples")) examples = std::atoi(argv[i + 1]);
     }
     if (dir.empty()) {
-        std::fprintf(stderr, "uso: sly4_recomp oracle-check --dir pasta [--examples 2]\n");
+        std::fprintf(stderr, "usage: sly4_recomp oracle-check --dir folder [--examples 2]\n");
         return 2;
     }
     auto read_all = [](const std::filesystem::path& p) {
@@ -595,7 +595,7 @@ int cmd_check(int argc, char** argv) {
     const std::vector<uint8_t> in = read_all(std::filesystem::path(dir) / "cases.bin");
     const std::vector<uint8_t> out = read_all(std::filesystem::path(dir) / "results.bin");
     if (in.empty() || in.size() != out.size() || in.size() % kRec) {
-        SLY4_ERROR("cases.bin/results.bin ausentes ou de tamanhos diferentes em %s", dir.c_str());
+        SLY4_ERROR("cases.bin/results.bin are missing or have different sizes in %s", dir.c_str());
         return 3;
     }
     GuestMemory mem;
@@ -627,16 +627,16 @@ int cmd_check(int argc, char** argv) {
         ++s.cases;
         std::vector<std::string> diffs;
         char buf[200];
-        if (st != PpuStep::Ok) diffs.push_back("passo != Ok");
+        if (st != PpuStep::Ok) diffs.push_back("step != Ok");
         for (uint32_t r : kHarnessGprs)
             if (got.gpr[r] != want.gpr[r]) {
-                std::snprintf(buf, sizeof(buf), "r%u qemu=%016llx nosso=%016llx", r,
+                std::snprintf(buf, sizeof(buf), "r%u qemu=%016llx ours=%016llx", r,
                               (unsigned long long)want.gpr[r], (unsigned long long)got.gpr[r]);
                 diffs.push_back(buf);
             }
         for (int r = 0; r < 32; ++r)
             if (got.fpr[r] != want.fpr[r]) {
-                std::snprintf(buf, sizeof(buf), "f%d qemu=%016llx nosso=%016llx", r,
+                std::snprintf(buf, sizeof(buf), "f%d qemu=%016llx ours=%016llx", r,
                               (unsigned long long)want.fpr[r], (unsigned long long)got.fpr[r]);
                 diffs.push_back(buf);
             }
@@ -649,14 +649,14 @@ int cmd_check(int argc, char** argv) {
                     std::snprintf(buf, sizeof(buf), "%02x", got.vr[r].b[k]);
                     b += buf;
                 }
-                diffs.push_back("v" + std::to_string(r) + " qemu=" + a + " nosso=" + b);
+                diffs.push_back("v" + std::to_string(r) + " qemu=" + a + " ours=" + b);
             }
         if (got.cr != want.cr) {
-            std::snprintf(buf, sizeof(buf), "cr qemu=%08x nosso=%08x", want.cr, got.cr);
+            std::snprintf(buf, sizeof(buf), "cr qemu=%08x ours=%08x", want.cr, got.cr);
             diffs.push_back(buf);
         }
         if ((got.xer() & 0xE0000000) != (want.xer() & 0xE0000000)) {
-            std::snprintf(buf, sizeof(buf), "xer qemu=%08llx nosso=%08llx", (unsigned long long)want.xer(),
+            std::snprintf(buf, sizeof(buf), "xer qemu=%08llx ours=%08llx", (unsigned long long)want.xer(),
                           (unsigned long long)got.xer());
             diffs.push_back(buf);
         }
@@ -676,13 +676,13 @@ int cmd_check(int argc, char** argv) {
             }
             if (ok) {
                 mem_accepted = true;
-                accepted["dcbz: Cell zera 128 bytes, o 970 do QEMU 32"]++;
+                accepted["dcbz: the Cell clears 128 bytes, the 970 of QEMU 32"]++;
             }
         }
         for (uint32_t k = 0; k < kMemSize && !mem_accepted; ++k) {
             const uint8_t ours = mem.read<uint8_t>(kWindow + k), theirs = rout[kMem + k];
             if (ours != theirs) {
-                std::snprintf(buf, sizeof(buf), "mem +0x%02x qemu=%02x nosso=%02x", k, theirs, ours);
+                std::snprintf(buf, sizeof(buf), "mem +0x%02x qemu=%02x ours=%02x", k, theirs, ours);
                 diffs.push_back(buf);
                 break;
             }
@@ -690,11 +690,11 @@ int cmd_check(int argc, char** argv) {
         // FPSCR[FR] is not modelled by QEMU (it keeps or clears it arbitrarily), so it is
         // not compared; the interpreter computes it as the hardware does.
         if ((got.fpscr & ~fpscr::FR) != (want.fpscr & ~fpscr::FR)) {
-            std::snprintf(buf, sizeof(buf), "fpscr qemu=%08x nosso=%08x", want.fpscr, got.fpscr);
+            std::snprintf(buf, sizeof(buf), "fpscr qemu=%08x ours=%08x", want.fpscr, got.fpscr);
             diffs.push_back(buf);
         }
         if (got.vscr != want.vscr) {
-            std::snprintf(buf, sizeof(buf), "vscr qemu=%08x nosso=%08x", want.vscr, got.vscr);
+            std::snprintf(buf, sizeof(buf), "vscr qemu=%08x ours=%08x", want.vscr, got.vscr);
             diffs.push_back(buf);
         }
         if (diffs.empty()) continue;
@@ -709,7 +709,7 @@ int cmd_check(int argc, char** argv) {
             std::string e = "      " + ppu::disasm(insn, 0x10000) + ":";
             for (size_t k = 0; k < diffs.size() && k < 4; ++k) e += "\n        " + diffs[k];
             // inputs of the operands, for reproduction
-            std::snprintf(buf, sizeof(buf), "\n        entrada: fpscr=%08x vscr=%08x cr=%08x xer=%08llx",
+            std::snprintf(buf, sizeof(buf), "\n        input: fpscr=%08x vscr=%08x cr=%08x xer=%08llx",
                           uint32_t(load_be<uint64_t>(rin + kFpscr)),
                           load_be<uint32_t>(rin + kVscr + 12), load_be<uint32_t>(rin + kCr),
                           (unsigned long long)load_be<uint64_t>(rin + kXer));
@@ -719,9 +719,9 @@ int cmd_check(int argc, char** argv) {
     }
     size_t ops_bad = 0;
     for (const auto& [op, s] : stats) ops_bad += s.bad != 0;
-    SLY4_INFO("%zu casos, %zu instruções; casos divergentes: %zu; instruções com divergência: %zu", n, stats.size(),
+    SLY4_INFO("%zu cases, %zu instructions; different cases: %zu; instructions with a difference: %zu", n, stats.size(),
               bad_total, ops_bad);
-    for (const auto& [why, count] : accepted) std::printf("  aceito (%u casos): %s\n", count, why.c_str());
+    for (const auto& [why, count] : accepted) std::printf("  accepted (%u cases): %s\n", count, why.c_str());
     std::vector<std::pair<Op, const Stat*>> order;
     for (const auto& [op, s] : stats)
         if (s.bad) order.emplace_back(op, &s);

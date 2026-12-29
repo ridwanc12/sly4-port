@@ -62,19 +62,19 @@ TEST(elf_rejects_non_elf) {
     CHECK(mem.reserve());
     LoadedImage img;
     std::string error;
-    CHECK(!load_elf("arquivo-que-nao-existe.elf", mem, img, error));
+    CHECK(!load_elf("file-that-does-not-exist.elf", mem, img, error));
     CHECK(!error.empty());
 }
 
 TEST(eboot_loads_like_eboot_scan) {
     const std::string path = eboot_path();
-    if (!std::filesystem::exists(path)) SKIP("EBOOT.elf não encontrado; defina SLY4_EBOOT");
+    if (!std::filesystem::exists(path)) SKIP("EBOOT.elf not found; set SLY4_EBOOT");
     GuestMemory mem;
     CHECK(mem.reserve());
     LoadedImage img;
     std::string error;
     CHECK(load_elf(path, mem, img, error));
-    if (!error.empty()) std::printf("    erro: %s\n", error.c_str());
+    if (!error.empty()) std::printf("    error: %s\n", error.c_str());
 
     // Values established by tools/eboot_scan.py and the program header dump.
     CHECK_EQ(img.entry_descriptor, 0x00F3B2D8u);

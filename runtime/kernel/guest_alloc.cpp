@@ -27,7 +27,7 @@ GuestAddr GuestAllocator::alloc(uint32_t size, uint32_t align, bool commit) {
         if (commit) std::memset(mem_.host(GuestAddr(a)), 0, size);
         return GuestAddr(a);
     }
-    SLY4_WARN("memória esgotada na área %s: pedido de 0x%X bytes", name_, size);
+    SLY4_WARN("no memory left in area %s: 0x%X bytes were asked for", name_, size);
     return 0;
 }
 

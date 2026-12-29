@@ -54,7 +54,7 @@ void decrement_be32(GuestMemory& m, uint32_t ea) {
     do {
         const uint32_t v = __builtin_bswap32(old);
         if (v == 0) {
-            SLY4_ERROR("EDGE zlib: contador de trabalho em 0x%08X já está em zero", ea);
+            SLY4_ERROR("EDGE zlib: the work counter at 0x%08X is already zero", ea);
             return;
         }
         next = __builtin_bswap32(v - 1);
@@ -77,7 +77,7 @@ void edge_zlib_worker(GuestMemory* mp, std::shared_ptr<SpursQueue> queue) {
         size_t out = 0, used = 0;
         const InflateResult r = inflate_raw(m.host(src), src_size, block.data(), expected, out, used);
         if (r != InflateResult::Ok || out != expected) {
-            SLY4_ERROR("EDGE zlib: 0x%08X (+%u) -> %zu de %zu bytes esperados: %s", src, src_size, out, expected,
+            SLY4_ERROR("EDGE zlib: 0x%08X (+%u) -> %zu of %zu bytes expected: %s", src, src_size, out, expected,
                        inflate_result_name(r));
         }
         m.copy_to(dst, block.data() + std::min<size_t>(skip_begin, out),
@@ -89,7 +89,7 @@ void edge_zlib_worker(GuestMemory* mp, std::shared_ptr<SpursQueue> queue) {
         if (flag)
             if (auto f = spurs_event_flag(flag)) f->set(uint16_t(bits));
         if (++done == 1 || done % 1000 == 0)
-            SLY4_INFO("EDGE zlib: %" PRIu64 " blocos descomprimidos (último: 0x%08X +%u -> 0x%08X +%u de %zu bytes)",
+            SLY4_INFO("EDGE zlib: %" PRIu64 " blocks inflated (last: 0x%08X +%u -> 0x%08X +%u of %zu bytes)",
                       done, src, src_size, dst, deliver, out);
     }
 }
@@ -103,9 +103,9 @@ const char* start_native_spurs_task(GuestMemory& m, const SpursTaskInfo& task) {
         auto queue = spurs_queue(task.arg[0]);
         if (!queue) return nullptr;
         std::thread(edge_zlib_worker, &m, queue).detach();
-        return "EDGE zlib inflate, nativo";
+        return "EDGE zlib inflate, native";
     }
-    SLY4_INFO("SPURS: ELF SPU 0x%08X desconhecido (%u bytes, hash %016" PRIX64 ")", task.elf, size, hash);
+    SLY4_INFO("SPURS: unknown SPU ELF 0x%08X (%u bytes, hash %016" PRIX64 ")", task.elf, size, hash);
     return nullptr;
 }
 
@@ -146,12 +146,12 @@ void compare_pending(GuestMemory& m) {
             const uint64_t n = g_verified.fetch_add(1) + 1;
             g_bytes += p.expected.size();
             if (n == 1 || n % 1000 == 0)
-                SLY4_INFO("EDGE zlib (SPU): %" PRIu64 " blocos conferidos com o inflate nativo", n);
+                SLY4_INFO("EDGE zlib (SPU): %" PRIu64 " blocks checked against the native inflate", n);
         } else {
             size_t at = 0;
             while (at < p.expected.size() && m.read<uint8_t>(p.dst + uint32_t(at)) == p.expected[at]) ++at;
             if (g_mismatched.fetch_add(1) < 10)
-                SLY4_ERROR("EDGE zlib (SPU): bloco em 0x%08X difere do inflate nativo a partir do byte %zu de %zu", p.dst,
+                SLY4_ERROR("EDGE zlib (SPU): block at 0x%08X differs from the native inflate from byte %zu of %zu", p.dst,
                            at, p.expected.size());
         }
     }
@@ -173,7 +173,7 @@ void zlib_verify_call(PPUContext& c, GuestMemory& m, const char* name) {
 
 void zlib_verify_summary() {
     if (!g_verified && !g_mismatched) return;
-    SLY4_INFO("EDGE zlib (SPU): %" PRIu64 " blocos iguais ao inflate nativo (%.1f MiB), %" PRIu64 " diferentes",
+    SLY4_INFO("EDGE zlib (SPU): %" PRIu64 " blocks equal to the native inflate (%.1f MiB), %" PRIu64 " different",
               g_verified.load(), double(g_bytes.load()) / 1048576.0, g_mismatched.load());
 }
 

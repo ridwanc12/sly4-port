@@ -131,7 +131,7 @@ void cellVideoOutGetResolutionAvailability(PPUContext& c, GuestMemory&) {
     c.gpr[3] = a32(c, 3) == 0 && resolution_size(a32(c, 4), w, h) ? 1 : 0;
 }
 void cellVideoOutConfigure(PPUContext& c, GuestMemory& m) {
-    SLY4_INFO("cellVideoOutConfigure: resolução %u, formato %u, pitch %u", m.read<uint8_t>(a32(c, 4)),
+    SLY4_INFO("cellVideoOutConfigure: resolution %u, format %u, pitch %u", m.read<uint8_t>(a32(c, 4)),
               m.read<uint8_t>(a32(c, 4) + 1), m.read<uint32_t>(a32(c, 4) + 12));
     c.gpr[3] = CELL_OK;
 }
@@ -164,7 +164,7 @@ void cellSysCacheMount(PPUContext& c, GuestMemory& m) {
 
 // Dialogs: logged; the game gets no button press yet.
 void cellMsgDialogOpen2(PPUContext& c, GuestMemory& m) {
-    SLY4_WARN("cellMsgDialogOpen2(tipo 0x%X): \"%s\"", a32(c, 3), m.read_cstring(a32(c, 4), 512).c_str());
+    SLY4_WARN("cellMsgDialogOpen2(type 0x%X): \"%s\"", a32(c, 3), m.read_cstring(a32(c, 4), 512).c_str());
     c.gpr[3] = CELL_OK;
 }
 void cellMsgDialogOpenErrorCode(PPUContext& c, GuestMemory&) {

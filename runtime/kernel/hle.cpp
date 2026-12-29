@@ -43,7 +43,7 @@ void CallLog::ring(const char* thread, const char* name, uint64_t r3, uint64_t r
 void CallLog::print_ring(size_t last) const {
     std::lock_guard<std::mutex> g(ring_lock_);
     const size_t n = std::min({last, ring_next_, kRing});
-    std::fprintf(stderr, "[info] últimas %zu chamadas:\n", n);
+    std::fprintf(stderr, "[info] last %zu calls:\n", n);
     for (size_t i = ring_next_ - n; i < ring_next_; ++i) {
         const RingEntry& e = ring_[i % kRing];
         std::fprintf(stderr, "  {%s} %s(0x%" PRIX64 ", 0x%" PRIX64 ") <- 0x%08X\n", e.thread, e.name, e.r3, e.r4, e.lr);
@@ -92,10 +92,10 @@ void CallLog::print_times() const {
         by_thread[key.first].push_back({t.ns, key.second + " (" + std::to_string(t.calls) + "x)"});
         total[key.first] += t.ns;
     }
-    std::fprintf(stderr, "[info] tempo dentro das chamadas (%.1f s de execução):\n", wall);
+    std::fprintf(stderr, "[info] time inside the calls (%.1f s of run time):\n", wall);
     for (auto& [thread, v] : by_thread) {
         std::sort(v.rbegin(), v.rend());
-        std::fprintf(stderr, "  %-26s %6.1f%% em chamadas:", thread.c_str(), 100.0 * double(total[thread]) * 1e-9 / wall);
+        std::fprintf(stderr, "  %-26s %6.1f%% in calls:", thread.c_str(), 100.0 * double(total[thread]) * 1e-9 / wall);
         for (size_t i = 0; i < v.size() && i < 4; ++i)
             std::fprintf(stderr, " %s %.1f%%;", v[i].second.c_str(), 100.0 * double(v[i].first) * 1e-9 / wall);
         std::fprintf(stderr, "\n");
@@ -197,7 +197,7 @@ bool HleTable::bind(GuestMemory& mem, GuestAllocator& alloc, const std::vector<c
     }
     for (const GuestAddr slot : ready_count_slots)
         mem.write<uint32_t>(slot, callback(mem, "cellSpursReadyCountStore", ready_count_store));
-    SLY4_INFO("importações: %zu para módulos do firmware (LLE), %zu HLE (%zu com implementação nativa); descritores em 0x%08X",
+    SLY4_INFO("imports: %zu for firmware modules (LLE), %zu HLE (%zu with a native implementation); descriptors at 0x%08X",
               lle, imports_.size(), implemented, desc_base);
     return true;
 }
@@ -209,7 +209,7 @@ void HleTable::call(PPUContext& c, GuestMemory& m, uint32_t target) {
         return;
     }
     if (i >= imports_.size()) {
-        SLY4_ERROR("HLE: salto para o retorno de thread fora da entrada (LR 0x%08" PRIX64 ")", c.lr);
+        SLY4_ERROR("HLE: jump to the thread return outside the entry (LR 0x%08" PRIX64 ")", c.lr);
         return;
     }
     Import& im = imports_[i];
@@ -231,7 +231,7 @@ void HleTable::call(PPUContext& c, GuestMemory& m, uint32_t target) {
                       ") <- 0x%08X%s",
                       t ? t->name.c_str() : "?", im.module.c_str(), im.name.c_str(), c.gpr[3], c.gpr[4], c.gpr[5], c.gpr[6],
                       c.gpr[7], c.gpr[8],
-                      uint32_t(c.lr) & ~3u, im.fn ? "" : "  [sem implementação: CELL_OK]");
+                      uint32_t(c.lr) & ~3u, im.fn ? "" : "  [not implemented: CELL_OK]");
         log.record(line);
     }
     if (call_hook_) call_hook_(c, m, im.name.c_str());

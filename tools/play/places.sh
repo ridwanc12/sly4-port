@@ -9,4 +9,4 @@ for g in $(seq $a $b) $b; do
   t=$((t + 7))
 done
 tools/play/run.sh $n $((t - 5)) --goal-log --press "$p" --warp "$w" "$@" > /dev/null
-grep -aE "place |FIFO em|exce|Potential" out/$n/log.txt | sort -u | sort -V | sed "s/^\[info\] //"
+grep -aE "place |FIFO at|exce|Potential" out/$n/log.txt | sort -u | sort -V | sed "s/^\[info\] //"

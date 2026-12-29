@@ -220,7 +220,7 @@ TEST(rsx_state_decoders) {
 // to work/shaders; path in SLY4_SHADERS) goes through the translators. Skipped without them.
 TEST(rsx_game_shaders_translate) {
     const char* dir = std::getenv("SLY4_SHADERS");
-    if (!dir || !std::filesystem::is_directory(dir)) SKIP("defina SLY4_SHADERS com a pasta work/shaders");
+    if (!dir || !std::filesystem::is_directory(dir)) SKIP("set SLY4_SHADERS to the folder work/shaders");
     int vps = 0, fps = 0;
     std::map<std::string, int> errors;  // message -> count
     for (const auto& e : std::filesystem::directory_iterator(dir)) {
@@ -252,7 +252,7 @@ TEST(rsx_game_shaders_translate) {
         std::printf("    %4d x %s\n", n, msg.c_str());
         failed += n;
     }
-    std::printf("    %d VPs, %d FPs, %d sem tradução\n", vps, fps, failed);
+    std::printf("    %d VPs, %d FPs, %d without a translation\n", vps, fps, failed);
     CHECK_EQ(vps, 326);
     CHECK_EQ(fps, 215);
     CHECK_EQ(failed, 0);

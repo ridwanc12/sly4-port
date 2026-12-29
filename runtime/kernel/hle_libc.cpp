@@ -205,7 +205,7 @@ void sys_process_get_paramsfo(PPUContext& c, GuestMemory& m) {
 }
 // sys_prx_get_module_id_by_name: no other module is loaded by name.
 void sys_prx_get_module_id_by_name(PPUContext& c, GuestMemory& m) {
-    SLY4_INFO("sys_prx_get_module_id_by_name(\"%s\"): não carregado", m.read_cstring(a32(c, 3), 64).c_str());
+    SLY4_INFO("sys_prx_get_module_id_by_name(\"%s\"): not loaded", m.read_cstring(a32(c, 3), 64).c_str());
     c.gpr[3] = 0x8001112E;  // CELL_PRX_ERROR_UNKNOWN_MODULE
 }
 

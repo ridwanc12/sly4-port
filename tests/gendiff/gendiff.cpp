@@ -53,14 +53,14 @@ struct Region {
 
 jmp_buf g_jmp;  // a null frame: longjmp restores the registers without unwinding the generated code
 volatile int g_armed = 0;
-const char* const kBudgetMsg = "orçamento de execução esgotado";
+const char* const kBudgetMsg = "the budget of instructions is used up";
 const char* g_why = "";
 bool g_overflow = false;
 
 LONG CALLBACK on_exception(EXCEPTION_POINTERS* e) {
     if (g_armed && e->ExceptionRecord->ExceptionCode == EXCEPTION_ACCESS_VIOLATION) {
         g_armed = 0;
-        g_why = "acesso inválido";
+        g_why = "invalid access";
         longjmp(g_jmp, 1);
     }
     if (g_armed && e->ExceptionRecord->ExceptionCode == EXCEPTION_STACK_OVERFLOW) {
@@ -85,7 +85,7 @@ std::map<uint32_t, std::pair<uint32_t, uint32_t>> g_lr_sites;  // blr address ->
 void on_lr_mismatch(PPUContext& c, GuestMemory& m, uint32_t at, uint32_t expected) {
     ++g_lr_mismatch;
     g_lr_sites.emplace(at, std::make_pair(expected, uint32_t(c.lr) & ~3u));
-    on_fault(c, m, "blr com LR diferente do da entrada");
+    on_fault(c, m, "blr with an LR other than the one at the entry");
 }
 uint64_t fixed_timebase() { return 0x123456789ull; }
 
@@ -124,13 +124,13 @@ std::string compare(const PPUContext& a, const PPUContext& g, const GuestMemory&
     char buf[200];
     for (int i = 0; i < 32; ++i)
         if (a.gpr[i] != g.gpr[i]) {
-            std::snprintf(buf, sizeof(buf), "r%d interp=%016llx gerado=%016llx", i, (unsigned long long)a.gpr[i],
+            std::snprintf(buf, sizeof(buf), "r%d interp=%016llx compiled=%016llx", i, (unsigned long long)a.gpr[i],
                           (unsigned long long)g.gpr[i]);
             return buf;
         }
     for (int i = 0; i < 32; ++i)
         if (a.fpr[i] != g.fpr[i]) {
-            std::snprintf(buf, sizeof(buf), "f%d interp=%016llx gerado=%016llx", i, (unsigned long long)a.fpr[i],
+            std::snprintf(buf, sizeof(buf), "f%d interp=%016llx compiled=%016llx", i, (unsigned long long)a.fpr[i],
                           (unsigned long long)g.fpr[i]);
             return buf;
         }
@@ -140,7 +140,7 @@ std::string compare(const PPUContext& a, const PPUContext& g, const GuestMemory&
     if (a.fpscr != g.fpscr) return "fpscr";
     if (a.xer() != g.xer()) return "xer";
     if (a.lr != g.lr) {
-        std::snprintf(buf, sizeof(buf), "lr interp=%llx gerado=%llx", (unsigned long long)a.lr,
+        std::snprintf(buf, sizeof(buf), "lr interp=%llx compiled=%llx", (unsigned long long)a.lr,
                       (unsigned long long)g.lr);
         return buf;
     }
@@ -151,7 +151,7 @@ std::string compare(const PPUContext& a, const PPUContext& g, const GuestMemory&
         m.copy_from(now.data(), rs[i].addr, rs[i].size);
         for (uint32_t k = 0; k < rs[i].size; ++k)
             if (now[k] != after_interp.parts[i][k]) {
-                std::snprintf(buf, sizeof(buf), "memoria 0x%08x interp=%02x gerado=%02x", rs[i].addr + k,
+                std::snprintf(buf, sizeof(buf), "memory 0x%08x interp=%02x compiled=%02x", rs[i].addr + k,
                               after_interp.parts[i][k], now[k]);
                 return buf;
             }
@@ -177,7 +177,7 @@ int main(int argc, char** argv) {
         else if (!std::strcmp(argv[i], "--only")) only.push_back(uint32_t(std::strtoul(argv[i + 1], nullptr, 0)));
     }
     if (eboot.empty()) {
-        std::fprintf(stderr, "uso: sly4_gendiff --eboot EBOOT.elf [--cases 8] [--seed 1] [--examples 3]\n");
+        std::fprintf(stderr, "usage: sly4_gendiff --eboot EBOOT.elf [--cases 8] [--seed 1] [--examples 3]\n");
         return 2;
     }
     GuestMemory mem;
@@ -266,12 +266,12 @@ int main(int argc, char** argv) {
                 if (ok_a != ok_g && !budget) {
                     ++one_side_fault;
                     char line[160];
-                    std::snprintf(line, sizeof(line), "f_%08X caso %d: so o %s falhou (%s)", table[fi].addr, k,
-                                  ok_a ? "gerado" : "interpretador", ok_a ? why_g : why_a);
+                    std::snprintf(line, sizeof(line), "f_%08X case %d: only the %s failed (%s)", table[fi].addr, k,
+                                  ok_a ? "compiled code" : "interpreter", ok_a ? why_g : why_a);
                     failures.push_back(line);
                 }
                 if (!ok_a) aside_reasons[std::string("interp: ") + why_a]++;
-                if (!ok_g) aside_reasons[std::string("gerado: ") + why_g]++;
+                if (!ok_g) aside_reasons[std::string("compiled: ") + why_g]++;
                 continue;
             }
             ++compared;
@@ -282,17 +282,17 @@ int main(int argc, char** argv) {
             }
             if (failing_functions[table[fi].addr]++ == 0 && int(failures.size()) < examples * 10) {
                 char head[64];
-                std::snprintf(head, sizeof(head), "f_%08X caso %d: ", table[fi].addr, k);
+                std::snprintf(head, sizeof(head), "f_%08X case %d: ", table[fi].addr, k);
                 failures.push_back(head + diff);
             }
         }
     }
-    SLY4_INFO("%zu funções, %zu casos comparados: %zu iguais, %zu diferentes (%zu funções); %zu deixados de lado",
+    SLY4_INFO("%zu functions, %zu cases compared: %zu equal, %zu different (%zu functions); %zu left out",
               nfn, compared, equal, compared - equal, failing_functions.size(), set_aside);
-    SLY4_INFO("lr_mismatch: %d; falha em só um dos lados: %zu", g_lr_mismatch, one_side_fault);
-    for (const auto& [why, n] : aside_reasons) std::printf("  deixado de lado (%zu): %s\n", n, why.c_str());
+    SLY4_INFO("lr_mismatch: %d; failure on one side only: %zu", g_lr_mismatch, one_side_fault);
+    for (const auto& [why, n] : aside_reasons) std::printf("  left out (%zu): %s\n", n, why.c_str());
     for (const auto& [at, v] : g_lr_sites)
-        std::printf("  lr_mismatch: blr em 0x%08X voltou para 0x%08X, esperado 0x%08X\n", at, v.second, v.first);
+        std::printf("  lr_mismatch: blr at 0x%08X returned to 0x%08X, expected 0x%08X\n", at, v.second, v.first);
     for (size_t i = 0; i < failures.size() && int(i) < examples * 10; ++i) std::printf("  FALHA %s\n", failures[i].c_str());
     std::fflush(stdout);
     return compared != equal || one_side_fault ? 1 : 0;

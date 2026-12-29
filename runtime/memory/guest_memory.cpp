@@ -54,7 +54,7 @@ bool GuestMemory::reserve() {
     // Windows records the pages that are written (write_watch.h).
     void* p = VirtualAlloc(nullptr, kSize + kPageMapSize, MEM_RESERVE | MEM_WRITE_WATCH, PAGE_NOACCESS);
     if (!p || !VirtualAlloc(page_map(static_cast<uint8_t*>(p)), kPageMapSize, MEM_COMMIT, PAGE_READWRITE)) {
-        SLY4_ERROR("não foi possível reservar 4 GiB para a memória do PS3 (erro %lu)", GetLastError());
+        SLY4_ERROR("cannot reserve 4 GiB for the PS3 memory (error %lu)", GetLastError());
         return false;
     }
     base_ = static_cast<uint8_t*>(p);
@@ -70,7 +70,7 @@ bool GuestMemory::commit(GuestAddr addr, uint32_t size, Protection prot) {
     uint64_t start, length;
     if (!base_ || !page_range(addr, size, start, length)) return false;
     if (!VirtualAlloc(base_ + start, length, MEM_COMMIT, to_win32(prot))) {
-        SLY4_ERROR("commit de 0x%08X (+0x%X) falhou (erro %lu)", addr, size, GetLastError());
+        SLY4_ERROR("commit of 0x%08X (+0x%X) failed (error %lu)", addr, size, GetLastError());
         return false;
     }
     mark_pages(base_, start, length, 1);
@@ -272,12 +272,12 @@ LONG CALLBACK guest_fault_handler(EXCEPTION_POINTERS* info) {
         }
     }
     if (guest) {
-        const char* kind = rec->ExceptionInformation[0] == 1 ? "escrita" : rec->ExceptionInformation[0] == 8 ? "execução" : "leitura";
+        const char* kind = rec->ExceptionInformation[0] == 1 ? "write" : rec->ExceptionInformation[0] == 8 ? "execute" : "read";
         const uintptr_t exe = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
-        SLY4_ERROR("acesso inválido à memória do PS3: %s em 0x%08X (código do host: RVA 0x%llX no sly4.exe; página %s, "
-                   "%u faixas vigiadas nela)",
+        SLY4_ERROR("invalid access to PS3 memory: %s at 0x%08X (host code: RVA 0x%llX in sly4.exe; page %s, "
+                   "%u watched ranges in it)",
                    kind, *guest, static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(rec->ExceptionAddress) - exe),
-                   g_fault_memory->is_committed(*guest & ~(kPage - 1), 1) ? "confirmada" : "não confirmada",
+                   g_fault_memory->is_committed(*guest & ~(kPage - 1), 1) ? "committed" : "not committed",
                    g_page_count ? unsigned(page_count(*guest & ~(kPage - 1))) : 0u);
     }
     return EXCEPTION_CONTINUE_SEARCH;

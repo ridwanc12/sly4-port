@@ -94,7 +94,7 @@ int cmd(int argc, char** argv) {
         else if (!std::strcmp(argv[i], "--seed")) seed = std::strtoull(argv[i + 1], nullptr, 0);
     }
     if (elf_path.empty() || psarc_path.empty()) {
-        std::fprintf(stderr, "uso: sly4_recomp spu-oracle --spu-elf work\\spu\\spu_00E32D00.elf --psarc <Sly4.psarc> [--blocks 200] [--seed 1]\n");
+        std::fprintf(stderr, "usage: sly4_recomp spu-oracle --spu-elf work\\spu\\spu_00E32D00.elf --psarc <Sly4.psarc> [--blocks 200] [--seed 1]\n");
         return 2;
     }
 
@@ -109,7 +109,7 @@ int cmd(int argc, char** argv) {
     std::ifstream pf(psarc_path, std::ios::binary);
     std::vector<Block> blocks;
     if (!pf || !psarc_blocks(pf, blocks) || blocks.empty()) {
-        SLY4_ERROR("não foi possível ler os blocos de %s", psarc_path.c_str());
+        SLY4_ERROR("cannot read the blocks of %s", psarc_path.c_str());
         return 3;
     }
     std::mt19937_64 rng(seed);
@@ -181,8 +181,8 @@ int cmd(int argc, char** argv) {
         instructions += ran;
         if (st != SpuStep::Stop || c.stop_code != 0x1234) {
             ++failed;
-            SLY4_ERROR("bloco em 0x%" PRIX64 ": o SPU parou (%d, código 0x%X) em 0x%05X depois de %" PRIu64
-                       " instruções",
+            SLY4_ERROR("block at 0x%" PRIX64 ": the SPU stopped (%d, code 0x%X) at 0x%05X after %" PRIu64
+                       " instructions",
                        b.offset, int(st), c.stop_code, c.pc, ran);
             continue;
         }
@@ -192,13 +192,13 @@ int cmd(int argc, char** argv) {
             ++different;
             size_t at = 0;
             while (at < n && mem.read<uint8_t>(kDst + uint32_t(at)) == native[at]) ++at;
-            SLY4_ERROR("bloco em 0x%" PRIX64 ": saída diferente a partir do byte %zu de %zu (r3 = 0x%X)", b.offset,
+            SLY4_ERROR("block at 0x%" PRIX64 ": different output from byte %zu of %zu (r3 = 0x%X)", b.offset,
                        at, n, c.gpr[3].pref());
         }
     }
     const double s = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
-    SLY4_INFO("%zu blocos do psarc: %zu iguais ao inflate nativo, %zu diferentes, %zu com o SPU parado; "
-              "%" PRIu64 " instruções SPU em %.1f s",
+    SLY4_INFO("%zu blocks of the psarc: %zu equal to the native inflate, %zu different, %zu where the SPU stopped; "
+              "%" PRIu64 " SPU instructions in %.1f s",
               equal + different + failed, equal, different, failed, instructions, s);
 #ifdef SLY4_SPU_ORACLE_BLOCKS
     return different || failed ? 1 : 0;
@@ -210,7 +210,7 @@ int cmd(int argc, char** argv) {
             ++covered;
             ops += std::string(" ") + spu::mnemonic(spu::Op(i));
         }
-    SLY4_INFO("%zu instruções diferentes executadas:%s", covered, ops.c_str());
+    SLY4_INFO("%zu different instructions run:%s", covered, ops.c_str());
     return different || failed ? 1 : 0;
 }
 
@@ -228,13 +228,13 @@ int cmd_hash(int argc, char** argv) {
         else if (!std::strcmp(argv[i], "--out")) out_path = argv[i + 1];
     }
     if (psarc_path.empty() || out_path.empty()) {
-        std::fprintf(stderr, "uso: sly4_recomp psarc-hash --psarc <Sly4.psarc> --out arquivo.txt\n");
+        std::fprintf(stderr, "usage: sly4_recomp psarc-hash --psarc <Sly4.psarc> --out file.txt\n");
         return 2;
     }
     std::ifstream pf(psarc_path, std::ios::binary);
     std::vector<Block> blocks;
     if (!pf || !psarc_blocks(pf, blocks)) {
-        SLY4_ERROR("não foi possível ler os blocos de %s", psarc_path.c_str());
+        SLY4_ERROR("cannot read the blocks of %s", psarc_path.c_str());
         return 3;
     }
     FILE* out = std::fopen(out_path.c_str(), "wb");  // LF line ends, as the Python script writes
@@ -250,13 +250,13 @@ int cmd_hash(int argc, char** argv) {
         if (raw.size() < 2 || inflate_raw(raw.data() + 2, raw.size() - 2, data.data(), data.size(), n, used) !=
                                   InflateResult::Ok) {
             ++failed;
-            std::fprintf(out, "%" PRIx64 " erro\n", b.offset);
+            std::fprintf(out, "%" PRIx64 " error\n", b.offset);
             continue;
         }
         std::fprintf(out, "%" PRIx64 " %zu %08x\n", b.offset, n, crc32(data.data(), n));
     }
     std::fclose(out);
-    SLY4_INFO("%zu blocos comprimidos -> %s (%zu com erro)", blocks.size(), out_path.c_str(), failed);
+    SLY4_INFO("%zu compressed blocks -> %s (%zu with an error)", blocks.size(), out_path.c_str(), failed);
     return failed ? 1 : 0;
 }
 

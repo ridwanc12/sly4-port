@@ -47,7 +47,7 @@ bool read_import_table(const GuestMemory& mem, GuestAddr start, GuestAddr end, s
     for (GuestAddr a = start; a + kStubRecordSize <= end;) {
         const uint8_t size = mem.read<uint8_t>(a);
         if (size < kStubRecordSize) {
-            error = "registro .lib.stub com tamanho inválido em " + hex(a);
+            error = ".lib.stub record with an invalid size at " + hex(a);
             return false;
         }
         ImportedModule m;
@@ -61,7 +61,7 @@ bool read_import_table(const GuestMemory& mem, GuestAddr start, GuestAddr end, s
         const GuestAddr slots = mem.read<uint32_t>(a + 0x18);
         m.name = mem.read_cstring(name, 128);
         if (num_func && (!mem.is_committed(nids, 4u * num_func) || !mem.is_committed(slots, 4u * num_func))) {
-            error = "tabelas de importação de " + m.name + " fora da imagem";
+            error = "import tables of " + m.name + " outside the image";
             return false;
         }
         for (uint16_t i = 0; i < num_func; ++i)
@@ -87,12 +87,12 @@ const ElfSection* LoadedImage::section_containing(GuestAddr a) const {
 bool load_elf(const std::string& path, GuestMemory& mem, LoadedImage& out, std::string& error) {
     out = LoadedImage{};
     if (!mem.reserved()) {
-        error = "memória do convidado não reservada";
+        error = "the guest memory is not reserved";
         return false;
     }
     std::ifstream f(path, std::ios::binary);
     if (!f) {
-        error = "não foi possível abrir " + path;
+        error = "cannot open " + path;
         return false;
     }
     const std::vector<uint8_t> file((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
@@ -100,15 +100,15 @@ bool load_elf(const std::string& path, GuestMemory& mem, LoadedImage& out, std::
     auto in_file = [&](uint64_t off, uint64_t size) { return off <= file.size() && size <= file.size() - off; };
 
     if (file.size() < 0x40 || std::memcmp(b, "\x7F" "ELF", 4) != 0) {
-        error = "não é um ELF (o EBOOT.BIN precisa ser descriptografado para EBOOT.elf)";
+        error = "not an ELF file (EBOOT.BIN must be decrypted to EBOOT.elf)";
         return false;
     }
     if (b[4] != 2 || b[5] != 2) {
-        error = "esperado ELF de 64 bits big-endian";
+        error = "expected a 64-bit big-endian ELF";
         return false;
     }
     if (load_be<uint16_t>(b + 0x10) != ET_EXEC || load_be<uint16_t>(b + 0x12) != EM_PPC64) {
-        error = "esperado executável PowerPC64 (ET_EXEC, EM_PPC64)";
+        error = "expected a PowerPC64 executable (ET_EXEC, EM_PPC64)";
         return false;
     }
     const uint64_t entry = load_be<uint64_t>(b + 0x18);
@@ -116,7 +116,7 @@ bool load_elf(const std::string& path, GuestMemory& mem, LoadedImage& out, std::
     const uint16_t phentsize = load_be<uint16_t>(b + 0x36);
     const uint16_t phnum = load_be<uint16_t>(b + 0x38);
     if (phentsize < 0x38 || !in_file(phoff, uint64_t(phentsize) * phnum)) {
-        error = "tabela de program headers inválida";
+        error = "invalid table of program headers";
         return false;
     }
 
@@ -133,13 +133,13 @@ bool load_elf(const std::string& path, GuestMemory& mem, LoadedImage& out, std::
         if (ph.type != PT_LOAD || ph.mem_size == 0) continue;  // the EBOOT has three empty PT_LOADs
         if (ph.vaddr + ph.mem_size > GuestMemory::kSize || ph.file_size > ph.mem_size ||
             !in_file(ph.offset, ph.file_size)) {
-            error = "segmento PT_LOAD inválido em " + hex(ph.vaddr);
+            error = "invalid PT_LOAD segment at " + hex(ph.vaddr);
             return false;
         }
         const auto va = static_cast<GuestAddr>(ph.vaddr);
         const auto msz = static_cast<uint32_t>(ph.mem_size);
         if (!mem.commit(va, msz, Protection::ReadWrite)) {
-            error = "commit do segmento " + hex(va) + " falhou";
+            error = "commit of segment " + hex(va) + " failed";
             return false;
         }
         mem.copy_to(va, b + ph.offset, ph.file_size);
@@ -147,7 +147,7 @@ bool load_elf(const std::string& path, GuestMemory& mem, LoadedImage& out, std::
         out.image_end = std::max<GuestAddr>(out.image_end, va + msz);
     }
     if (out.segments.empty()) {
-        error = "nenhum segmento PT_LOAD";
+        error = "no PT_LOAD segment";
         return false;
     }
 
@@ -158,7 +158,7 @@ bool load_elf(const std::string& path, GuestMemory& mem, LoadedImage& out, std::
         } else if (ph.type == PT_PROC_PARAM && ph.file_size >= 0x20 && in_file(ph.offset, 0x20)) {
             const uint8_t* p = b + ph.offset;
             if (load_be<uint32_t>(p + 4) != kProcParamMagic) {
-                error = "sys_process_param com magic inválido";
+                error = "sys_process_param with an invalid magic";
                 return false;
             }
             out.param.present = true;
@@ -171,7 +171,7 @@ bool load_elf(const std::string& path, GuestMemory& mem, LoadedImage& out, std::
         } else if (ph.type == PT_PROC_PRX_PARAM && ph.file_size >= 0x20 && in_file(ph.offset, 0x20)) {
             const uint8_t* p = b + ph.offset;
             if (load_be<uint32_t>(p + 4) != kPrxParamMagic) {
-                error = "sys_process_prx_param com magic inválido";
+                error = "sys_process_prx_param with an invalid magic";
                 return false;
             }
             out.libent_start = load_be<uint32_t>(p + 0x10);
@@ -184,7 +184,7 @@ bool load_elf(const std::string& path, GuestMemory& mem, LoadedImage& out, std::
     // The ELF entry is a function descriptor: {code address, TOC}.
     out.entry_descriptor = static_cast<GuestAddr>(entry);
     if (!mem.is_committed(out.entry_descriptor, 8)) {
-        error = "descritor de entrada " + hex(entry) + " fora da imagem";
+        error = "entry descriptor " + hex(entry) + " outside the image";
         return false;
     }
     out.entry_function = mem.read<uint32_t>(out.entry_descriptor);
@@ -212,7 +212,7 @@ bool load_elf(const std::string& path, GuestMemory& mem, LoadedImage& out, std::
 
     if (out.libstub_end > out.libstub_start) {
         if (!mem.is_committed(out.libstub_start, out.libstub_end - out.libstub_start)) {
-            error = ".lib.stub fora da imagem";
+            error = ".lib.stub outside the image";
             return false;
         }
         if (!read_import_table(mem, out.libstub_start, out.libstub_end, out.imports, error)) return false;

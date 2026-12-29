@@ -8,4 +8,4 @@ for j in "$@"; do
 done
 tools/play/run.sh "$n" $((60 + ($# + c) * 25)) --goal-log --warp "$w,end@+5" --spu-cache "work/spu_cache_$n.bin" \
   --press "start@8,start@10,lup@p0.3:1.2,cross@p0.8,square@p1.5,lright@p1.8:0.8,cross@p2.3,ldown@p2.8:0.9,square@p3.2,lleft@p3.8:0.9,cross@p4.2" ${OPTS---scale 1.5} > /dev/null || exit 1
-grep -aE "place |FIFO em|exce|Potential|fix:|edges smoothed" "out/$n/log.txt" | sort -u | sort -V | sed "s/^\[info\] //; s/, [0-9]* pictures//" | tee "out/$n.txt"
+grep -aE "place |FIFO at|exce|Potential|fix:|edges smoothed" "out/$n/log.txt" | sort -u | sort -V | sed "s/^\[info\] //; s/, [0-9]* pictures//" | tee "out/$n.txt"

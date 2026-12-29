@@ -316,7 +316,7 @@ bool emit_program(const Program& prog, const GuestMemory& mem, const EmitOptions
     std::error_code ec;
     fs::create_directories(opt.out_dir, ec);
     if (ec) {
-        error = "não foi possível criar " + opt.out_dir.string();
+        error = "cannot create " + opt.out_dir.string();
         return false;
     }
     std::vector<const Function*> funcs;

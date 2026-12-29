@@ -34,7 +34,7 @@ void sys_initialize_tls(PPUContext& c, GuestMemory&) {
     if (!t) return;
     if (!t->tls_block) {
         const uint64_t r13 = k.alloc_tls(*t);
-        if (!r13) SLY4_ERROR("sys_initialize_tls: sem memória para o TLS");
+        if (!r13) SLY4_ERROR("sys_initialize_tls: no memory for the TLS");
         c.gpr[13] = r13;
     }
 }
@@ -66,9 +66,9 @@ void sys_ppu_thread_create(PPUContext& c, GuestMemory& m) {
         return;
     }
     m.write<uint64_t>(a32(c, 3), t->id);
-    SLY4_INFO("thread 0x%" PRIX64 " '%s' criada: entrada 0x%08X, arg 0x%" PRIX64 ", prioridade %d, pilha 0x%X%s",
+    SLY4_INFO("thread 0x%" PRIX64 " '%s' created: entry 0x%08X, arg 0x%" PRIX64 ", priority %d, stack 0x%X%s",
               t->id, name.c_str(), t->entry, c.gpr[5], t->priority, t->stack_size,
-              flags & kThreadInterrupt ? " (de interrupção: não iniciada)" : "");
+              flags & kThreadInterrupt ? " (interrupt thread: not started)" : "");
     if (name == "Loading Screen") dev_loading_screen(t);
     if (!(flags & kThreadInterrupt) && !kernel().start_thread(t)) {
         c.gpr[3] = CELL_EAGAIN;

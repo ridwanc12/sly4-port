@@ -44,7 +44,7 @@ constexpr bool kMirroredWinding = false;
 
 bool ok(VkResult r, const char* what) {
     if (r == VK_SUCCESS) return true;
-    SLY4_ERROR("RSX/Vulkan: %s falhou: %s", what, result_name(r));
+    SLY4_ERROR("RSX/Vulkan: %s failed: %s", what, result_name(r));
     return false;
 }
 
@@ -747,7 +747,7 @@ bool Renderer::init() {
         transition(*img, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
     }
     submit_and_wait();
-    SLY4_INFO("RSX/Vulkan: renderizador pronto (profundidade %s), escala %g",
+    SLY4_INFO("RSX/Vulkan: renderer ready (depth %s), scale %g",
               depth_format_ == VK_FORMAT_D24_UNORM_S8_UINT ? "D24S8" : "D32S8", scale_);
     return true;
 }
@@ -2174,7 +2174,7 @@ void Renderer::draw(GuestMemory& mem, const State& s, const DrawCommand& d) {
     }
     if (capturing()) {  // --rsx-capture: the inline constants, which live in memory, not in methods
         char buf[48];
-        std::snprintf(buf, sizeof(buf), "  # fp 0x%08X constantes:", fp_ea);
+        std::snprintf(buf, sizeof(buf), "  # fp 0x%08X constants:", fp_ea);
         std::string line = buf;
         for (uint32_t c = 0; c < nconst * 4; ++c) {
             float f;
@@ -2375,9 +2375,9 @@ void Renderer::flip(GuestMemory& mem, const State&, uint32_t buffer) {
 }
 
 void Renderer::summary() {
-    SLY4_INFO("RSX/Vulkan: %" PRIu64 " draws (%" PRIu64 " não desenhados), %zu pipelines, %zu programas, %" PRIu64
-              " texturas enviadas, %zu superfícies, %" PRIu64 " leituras da GPU, %" PRIu64 " cópias na GPU, %" PRIu64
-              " superfícies sobrescritas pela CPU; %.1f GiB de texturas conferidas, %.1f GiB de vértices copiados",
+    SLY4_INFO("RSX/Vulkan: %" PRIu64 " draws (%" PRIu64 " not drawn), %zu pipelines, %zu programs, %" PRIu64
+              " textures uploaded, %zu surfaces, %" PRIu64 " reads from the GPU, %" PRIu64 " copies on the GPU, %" PRIu64
+              " surfaces overwritten by the CPU; %.1f GiB of textures checked, %.1f GiB of vertices copied",
               draws_, skipped_, pipelines_.size(), modules_.size(), texture_uploads_, surfaces_.size(), flushes_, gpu_copies_,
               cpu_overwrites_, double(hashed_bytes_) / double(1u << 30), double(vertex_bytes_) / double(1u << 30));
     SLY4_INFO("RSX/Vulkan: %s", store_->summary().c_str());

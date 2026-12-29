@@ -95,12 +95,12 @@ void open_output() {
         const SDL_AudioSpec spec{SDL_AUDIO_F32, 2, int(kRate)};
         g_out.stream = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, nullptr, nullptr);
         if (!g_out.stream) {
-            SLY4_WARN("cellAudio: sem dispositivo de som (%s)", SDL_GetError());
+            SLY4_WARN("cellAudio: no sound device (%s)", SDL_GetError());
         } else {
             SDL_SetAudioStreamGain(g_out.stream, g_out.options.volume);
             SDL_ResumeAudioStreamDevice(g_out.stream);
             const char* name = SDL_GetAudioDeviceName(SDL_GetAudioStreamDevice(g_out.stream));
-            SLY4_INFO("cellAudio: som em \"%s\" (48 kHz, estéreo)", name ? name : "?");
+            SLY4_INFO("cellAudio: sound on \"%s\" (48 kHz, stereo)", name ? name : "?");
         }
     }
     if (!g_out.options.dump_wav.empty()) {
@@ -108,7 +108,7 @@ void open_output() {
         if (g_out.wav)
             wav_header(g_out.wav, 0);
         else
-            SLY4_ERROR("cellAudio: não foi possível gravar %s", g_out.options.dump_wav.c_str());
+            SLY4_ERROR("cellAudio: cannot write %s", g_out.options.dump_wav.c_str());
     }
 }
 
@@ -307,7 +307,7 @@ void cellAudioPortOpen(PPUContext& c, GuestMemory& m) {
         std::memset(m.host(port_buffer(n)), 0, kPortBytes);
         m.write<uint64_t>(g.indexes + 8 * n, 0);
         m.write<uint32_t>(a32(c, 4), n);
-        SLY4_INFO("cellAudio: porta %u aberta, %u canais, %u blocos, buffer em 0x%08X", n, p.channels, p.blocks,
+        SLY4_INFO("cellAudio: port %u open, %u channels, %u blocks, buffer at 0x%08X", n, p.channels, p.blocks,
                   port_buffer(n));
         c.gpr[3] = CELL_OK;
         return;
@@ -402,18 +402,18 @@ void audio_configure(const AudioOptions& o) { g_out.options = o; }
 
 void audio_summary() {
     if (!g.buffers) return;
-    SLY4_INFO("cellAudio: %" PRIu64 " blocos de 256 amostras consumidos, pico %.3f, %" PRIu64
-              " blocos descartados (fila cheia), %" PRIu64 " vezes em que a fila secou, %" PRIu64
-              " esperas por blocos atrasados do jogo",
+    SLY4_INFO("cellAudio: %" PRIu64 " blocks of 256 samples used, peak %.3f, %" PRIu64
+              " blocks dropped (queue full), %" PRIu64 " times the queue ran dry, %" PRIu64
+              " waits for late blocks of the game",
               g.blocks.load(), double(std::bit_cast<float>(g.peak_bits.load())), g_out.dropped.load(),
               g_out.underruns.load(), g_out.held.load());
-    SLY4_INFO("cellAudio: esperas que terminaram com o bloco: %" PRIu64 ", sem ele: %" PRIu64, g_out.arrived.load(),
+    SLY4_INFO("cellAudio: waits that ended with the block: %" PRIu64 ", without it: %" PRIu64, g_out.arrived.load(),
               g_out.gave_up.load());
     std::lock_guard<std::mutex> lk(g.lock);
     if (g_out.wav) {
         wav_header(g_out.wav, g_out.wav_frames);
         std::fflush(g_out.wav);
-        SLY4_INFO("cellAudio: %.1f s de som gravados em %s", double(g_out.wav_frames) / kRate,
+        SLY4_INFO("cellAudio: %.1f s of sound written to %s", double(g_out.wav_frames) / kRate,
                   g_out.options.dump_wav.c_str());
     }
 }

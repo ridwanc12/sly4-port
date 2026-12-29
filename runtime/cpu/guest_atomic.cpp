@@ -157,7 +157,7 @@ void debug_line_log(GuestMemory& mem, GuestAddr line, const uint8_t* before, con
     changes[n] = 0;
     // Absolute steady-clock milliseconds: the same clock as the RSX's --rsx-timeline.
     const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count();
-    SLY4_INFO("%10.3f ms linha 0x%08X: %s (pc 0x%05X)%s", ms, line, who, pc, n ? changes : " sem mudança");
+    SLY4_INFO("%10.3f ms line 0x%08X: %s (pc 0x%05X)%s", ms, line, who, pc, n ? changes : " no change");
 }
 
 }  // namespace sly4

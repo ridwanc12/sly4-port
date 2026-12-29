@@ -49,11 +49,11 @@ void PadInput::open(SDL_JoystickID id) {
     if (gamepad_) return;
     gamepad_ = SDL_OpenGamepad(id);
     if (!gamepad_) {
-        SLY4_WARN("controle: SDL_OpenGamepad: %s", SDL_GetError());
+        SLY4_WARN("controller: SDL_OpenGamepad: %s", SDL_GetError());
         return;
     }
     id_ = id;
-    SLY4_INFO("controle: %s conectado", gamepad_name());
+    SLY4_INFO("controller: %s connected", gamepad_name());
 }
 
 const char* PadInput::gamepad_name() const {
@@ -65,7 +65,7 @@ void PadInput::handle(const SDL_Event& ev) {
     if (ev.type == SDL_EVENT_GAMEPAD_ADDED) {
         open(ev.gdevice.which);
     } else if (ev.type == SDL_EVENT_GAMEPAD_REMOVED && gamepad_ && ev.gdevice.which == id_) {
-        SLY4_INFO("controle: %s desconectado", gamepad_name());
+        SLY4_INFO("controller: %s disconnected", gamepad_name());
         SDL_CloseGamepad(gamepad_);
         gamepad_ = nullptr;
         // Another one still plugged in takes over.

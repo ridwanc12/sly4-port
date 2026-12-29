@@ -149,7 +149,7 @@ void _cellGcmInitBody(PPUContext& c, GuestMemory& m) {
         return;
     }
     if (!m.is_committed(kLocalBase, kLocalSize) && !m.commit(kLocalBase, kLocalSize, Protection::ReadWrite)) {
-        SLY4_ERROR("cellGcm: não foi possível reservar a memória local (0x%08X, %u MiB)", kLocalBase, kLocalSize >> 20);
+        SLY4_ERROR("cellGcm: cannot reserve the local memory (0x%08X, %u MiB)", kLocalBase, kLocalSize >> 20);
         c.gpr[3] = CELL_GCM_ERROR_FAILURE;
         return;
     }
@@ -187,7 +187,7 @@ void _cellGcmInitBody(PPUContext& c, GuestMemory& m) {
     rsx::start(m, g.control, g.labels);
     rsx::set_flip_hook(flip_hook);
     kernel().start_native_thread("_gcm_intr_thread", vblank_thread);
-    SLY4_INFO("cellGcm: comandos em 0x%08X (%u fragmentos de 32 KiB), IO 0x%08X + %u MiB, memória local 0x%08X + %u MiB",
+    SLY4_INFO("cellGcm: commands at 0x%08X (%u segments of 32 KiB), IO 0x%08X + %u MiB, local memory 0x%08X + %u MiB",
               g.buffer, g.fragments, io_address, io_size >> 20, kLocalBase, kLocalSize >> 20);
     c.gpr[3] = CELL_OK;
 }
@@ -336,7 +336,7 @@ void cellGcmSetDisplayBuffer(PPUContext& c, GuestMemory&) {
         return;
     }
     rsx::set_display_buffer(id, {a32(c, 4), a32(c, 5), a32(c, 6), a32(c, 7)});
-    SLY4_INFO("cellGcm: buffer de tela %u em 0x%08X, %ux%u, pitch %u", id, a32(c, 4), a32(c, 6), a32(c, 7), a32(c, 5));
+    SLY4_INFO("cellGcm: display buffer %u at 0x%08X, %ux%u, pitch %u", id, a32(c, 4), a32(c, 6), a32(c, 7), a32(c, 5));
     c.gpr[3] = CELL_OK;
 }
 

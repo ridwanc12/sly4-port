@@ -172,7 +172,7 @@ void Processor::capture(uint32_t reg, uint32_t arg) {
     if (g_capture && flip != g_capture_open) {
         std::fclose(g_capture);
         g_capture = nullptr;
-        SLY4_INFO("RSX: quadro capturado em %s", capture_file(g_capture_open).c_str());
+        SLY4_INFO("RSX: frame captured in %s", capture_file(g_capture_open).c_str());
         if (flip >= g_capture_end) g_capture_frame = UINT32_MAX;
     }
     if (flip < g_capture_frame || flip >= g_capture_end) return;
@@ -255,7 +255,7 @@ void Processor::method(uint32_t reg, uint32_t arg, uint32_t index) {
                 for (int i = 0; m_.read<uint32_t>(a) != arg && !kernel().exited(); ++i) host_sleep_us(i < 100 ? 10 : 50);
                 if (waits) timeline::event(timeline::Kind::RsxWake, a);
                 if (g_timeline && steady_ms() - t0 > 1.0)
-                    SLY4_INFO("%10.3f ms RSX: esperou %.2f ms no semáforo 0x%08X = 0x%X", steady_ms(), steady_ms() - t0, a, arg);
+                    SLY4_INFO("%10.3f ms RSX: waited %.2f ms at semaphore 0x%08X = 0x%X", steady_ms(), steady_ms() - t0, a, arg);
             }
             break;
         // Releases need no wait for the GPU: what the guest may reuse after them (vertices,
@@ -270,7 +270,7 @@ void Processor::method(uint32_t reg, uint32_t arg, uint32_t index) {
             if (GuestAddr a = dma_address(s_.reg(SetContextDmaSemaphore), s_.reg(SetSemaphoreOffset))) {
                 timeline::event(timeline::Kind::RsxLabel, a, arg);
                 m_.write<uint32_t>(a, (arg & 0xFF00FF00) | ((arg & 0xFF) << 16) | ((arg >> 16) & 0xFF));
-                if (g_timeline) SLY4_INFO("%10.3f ms RSX: label em 0x%08X = 0x%X", steady_ms(), a, m_.read<uint32_t>(a));
+                if (g_timeline) SLY4_INFO("%10.3f ms RSX: label at 0x%08X = 0x%X", steady_ms(), a, m_.read<uint32_t>(a));
             }
             break;
         case TextureReadSemaphoreRelease:
@@ -455,7 +455,7 @@ void capture_image(const char* what, GuestMemory& m, GuestAddr ea, uint32_t pitc
     std::snprintf(path, sizeof(path), ".%u.%s_%08X.png", n++, what, ea);
     const std::string file = capture_file(g_capture_open) + path;
     write_png(file, rgba.data(), w, h);
-    std::fprintf(g_capture, "  # imagem %s 0x%08X %ux%u em %s\n", what, ea, w, h, file.c_str());
+    std::fprintf(g_capture, "  # image %s 0x%08X %ux%u at %s\n", what, ea, w, h, file.c_str());
 }
 
 // NV3089: scaled copy from the source image into the NV3062 surface, nearest sampling,
@@ -480,7 +480,7 @@ void Processor::scaled_blit() {
     if (!src || !dst || !out_w || !out_h || src_bpp != dst_bpp) {
         static std::atomic<bool> warned{false};
         if (!warned.exchange(true))
-            SLY4_WARN("RSX: cópia escalada não suportada (formato %u -> %u, %ux%u)", src_fmt,
+            SLY4_WARN("RSX: scaled copy not supported (format %u -> %u, %ux%u)", src_fmt,
                       s_.reg(nv3062::SetColorFormat), out_w, out_h);
         return;
     }
@@ -497,9 +497,9 @@ void Processor::scaled_blit() {
         c.dst_w = out_w;
         c.dst_h = out_h;
         c.linear = ((in_fmt >> 24) & 0xFF) == 1;  // interpolator: 0 zero-order hold, 1 first-order
-        capture_image("origem", m_, src, src_pitch, in_w, in_h);
+        capture_image("source", m_, src, src_pitch, in_w, in_h);
         if (c.src_w && c.src_h && g_backend->scaled_copy(m_, c)) {
-            capture_image("destino", m_, dst + out_y * dst_pitch, dst_pitch, out_w, out_h);
+            capture_image("target", m_, dst + out_y * dst_pitch, dst_pitch, out_w, out_h);
             return;
         }
     }
@@ -552,7 +552,7 @@ void Processor::run() {
         idle = 0;
         uint32_t ea;
         if (!io_to_ea(get, ea)) {
-            SLY4_ERROR("RSX: FIFO em offset 0x%08X sem mapeamento de IO; parando", get);
+            SLY4_ERROR("RSX: FIFO at offset 0x%08X has no IO mapping; stopping", get);
             report_path();
             return;
         }
@@ -581,7 +581,7 @@ void Processor::run() {
             if (waiting_since && g_timeline) {
                 const double now = steady_ms();
                 if (now - waiting_since > 1.0)
-                    SLY4_INFO("%10.3f ms RSX: esperou %.2f ms no salto para si em 0x%08X", now, now - waiting_since, ea);
+                    SLY4_INFO("%10.3f ms RSX: waited %.2f ms in the jump to itself at 0x%08X", now, now - waiting_since, ea);
             }
             waiting_since = 0;
         }
@@ -723,19 +723,19 @@ uint64_t flip_count() { return g_count.flips.load(std::memory_order_relaxed); }
 void summary() {
     if (!g_control) return;
     const uint64_t flips = g_count.flips.load();
-    SLY4_INFO("RSX: %" PRIu64 " comandos, %" PRIu64 " flips, %" PRIu64 " draws (%" PRIu64 " vértices), %" PRIu64
-              " clears, %" PRIu64 " cópias, %" PRIu64 " cópias escaladas; %" PRIu64 " esperas em salto para si",
+    SLY4_INFO("RSX: %" PRIu64 " commands, %" PRIu64 " flips, %" PRIu64 " draws (%" PRIu64 " vertices), %" PRIu64
+              " clears, %" PRIu64 " copies, %" PRIu64 " scaled copies; %" PRIu64 " waits in a jump to itself",
               g_count.commands.load(), flips, g_count.draws.load(), g_count.vertices.load(), g_count.clears.load(),
               g_count.copies.load(), g_count.blits.load(), g_count.self_jumps.load());
     std::vector<std::pair<uint64_t, uint32_t>> jumps;
     for (const auto& [ea, n] : g_self_jump_at) jumps.push_back({n, ea});
     std::sort(jumps.rbegin(), jumps.rend());
     for (size_t i = 0; i < jumps.size() && i < 5; ++i)
-        SLY4_INFO("RSX: %" PRIu64 " esperas no salto para si em 0x%08X", jumps[i].first, jumps[i].second);
+        SLY4_INFO("RSX: %" PRIu64 " waits in the jump to itself at 0x%08X", jumps[i].first, jumps[i].second);
     const double second = (steady_ms() - g_start_ms) * 1e-3 / double(__rdtsc() - g_start_tsc);
     auto sec = [&](const std::atomic<uint64_t>& n) { return double(n.load()) * second; };
-    SLY4_INFO("RSX, tempo da thread: ocioso %.1f s, salto para si %.1f s, semáforo %.1f s, draws %.1f s, clears %.1f s, "
-              "cópias escaladas %.1f s, flips %.1f s",
+    SLY4_INFO("RSX, thread time: idle %.1f s, jump to itself %.1f s, semaphore %.1f s, draws %.1f s, clears %.1f s, "
+              "scaled copies %.1f s, flips %.1f s",
               sec(g_count.t_idle), sec(g_count.t_self), sec(g_count.t_acquire), sec(g_count.t_draw), sec(g_count.t_clear),
               sec(g_count.t_blit), sec(g_count.t_flip));
 }

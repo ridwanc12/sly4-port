@@ -361,7 +361,7 @@ ShaderResult translate_fragment_program(const uint8_t* code, const FragmentProgr
                 break;
             default: {
                 char e[64];
-                std::snprintf(e, sizeof(e), "FP: opcode 0x%X sem tradução", op);
+                std::snprintf(e, sizeof(e), "FP: opcode 0x%X has no translation", op);
                 r.error = e;
                 return r;
             }

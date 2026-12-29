@@ -364,7 +364,7 @@ uint32_t savedata_op(PPUContext& c, GuestMemory& m, const Args& a) {
     }
     if (a.dir_name) dir = guest_string(m, a.dir_name, 32);
     if (!valid_dir_name(dir)) {
-        SLY4_WARN("cellSaveData: nome de diretório inválido '%s'", dir.c_str());
+        SLY4_WARN("cellSaveData: invalid directory name '%s'", dir.c_str());
         return CELL_SAVEDATA_ERROR_BROKEN;
     }
 
@@ -425,7 +425,7 @@ uint32_t savedata_op(PPUContext& c, GuestMemory& m, const Args& a) {
     m.write<int32_t>(x.stat_get + off::sget_size_kb, is_new ? 0 : int32_t(bytes / 1024) + 35);
     call(a.func_stat, x.stat_get, x.stat_set);
     if (const int32_t r = result(); r != CBRESULT_OK_NEXT) {
-        SLY4_INFO("cellSaveData: %s %s: funcStat devolveu %d", op_name(a.op), dir.c_str(), r);
+        SLY4_INFO("cellSaveData: %s %s: funcStat returned %d", op_name(a.op), dir.c_str(), r);
         return r == CBRESULT_OK_LAST ? CELL_OK : CELL_SAVEDATA_ERROR_CBRESULT;
     }
     bool modified = false, recreated = false;
@@ -450,7 +450,7 @@ uint32_t savedata_op(PPUContext& c, GuestMemory& m, const Args& a) {
     } else if (is_new) {
         // Nothing to load and nothing to create: what the system software answers too
         // ("sysutil savedata parameter error : 50"). The game then starts from defaults.
-        SLY4_INFO("cellSaveData: %s %s: não existe (o jogo usa os padrões)", op_name(a.op), dir.c_str());
+        SLY4_INFO("cellSaveData: %s %s: does not exist (the game uses its defaults)", op_name(a.op), dir.c_str());
         return CELL_SAVEDATA_ERROR_PARAM;
     }
     switch (m.read<uint32_t>(x.stat_set + off::sset_recreate) & RECREATE_MASK) {
@@ -511,7 +511,7 @@ uint32_t savedata_op(PPUContext& c, GuestMemory& m, const Args& a) {
         if (op == FILEOP_READ) {
             const auto it = files.find(name);
             if (it == files.end() || it->second.size() <= offset) {
-                SLY4_INFO("cellSaveData: %s %s: %s não existe", op_name(a.op), dir.c_str(), name.c_str());
+                SLY4_INFO("cellSaveData: %s %s: %s does not exist", op_name(a.op), dir.c_str(), name.c_str());
                 status = CELL_SAVEDATA_ERROR_FAILURE;
                 break;
             }
@@ -548,14 +548,14 @@ uint32_t savedata_op(PPUContext& c, GuestMemory& m, const Args& a) {
         bool ok = write_file(work / "PARAM.SFO", save_sfo(sfo));
         for (const auto& [name, bytes_] : files) ok = ok && write_file(work / name, bytes_);
         if (!ok) {
-            SLY4_ERROR("cellSaveData: não foi possível gravar %s", path_to_utf8(work).c_str());
+            SLY4_ERROR("cellSaveData: cannot write %s", path_to_utf8(work).c_str());
             return CELL_SAVEDATA_ERROR_ACCESS_ERROR;
         }
         fsys::remove_all(backup, ec);
         if (fsys::exists(path)) fsys::rename(path, backup, ec);
         fsys::rename(work, path, ec);
         fsys::remove_all(backup, ec);
-        SLY4_INFO("cellSaveData: %s %s: gravado (%zu arquivos)", op_name(a.op), dir.c_str(), files.size());
+        SLY4_INFO("cellSaveData: %s %s: written (%zu files)", op_name(a.op), dir.c_str(), files.size());
     } else if (status == CELL_OK) {
         SLY4_INFO("cellSaveData: %s %s: ok", op_name(a.op), dir.c_str());
     }

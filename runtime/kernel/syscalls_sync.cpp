@@ -226,7 +226,7 @@ const char* thread_name() {
     return t ? t->name.c_str() : "?";
 }
 void log_object(const PPUContext& c, const char* what, uint32_t id, const char* name) {
-    SLY4_INFO("{%s} %s 0x%08X criada%s%s (LR 0x%08X)", thread_name(), what, id, *name ? ": " : "", name,
+    SLY4_INFO("{%s} %s 0x%08X created%s%s (LR 0x%08X)", thread_name(), what, id, *name ? ": " : "", name,
               uint32_t(c.lr));
 }
 
@@ -242,7 +242,7 @@ void sys_event_queue_create(PPUContext& c, GuestMemory& m) {
     q->name = name8(m, a32(c, 4) + 8);
     const GuestAddr out = a32(c, 3);
     c.gpr[3] = publish(m, out, q, idbase::kEventQueue);
-    if (c.gpr[3] == CELL_OK) log_object(c, "fila de evento", m.read<uint32_t>(out), q->name.c_str());
+    if (c.gpr[3] == CELL_OK) log_object(c, "event queue", m.read<uint32_t>(out), q->name.c_str());
 }
 void sys_event_queue_destroy(PPUContext& c, GuestMemory&) {
     OBJ(EventQueue, q, c.gpr[3]);
@@ -302,7 +302,7 @@ void sys_event_port_create(PPUContext& c, GuestMemory& m) {
     const uint32_t id = idm().add(p, idbase::kEventPort);
     p->id = id;
     m.write<uint32_t>(a32(c, 3), id);
-    log_object(c, "porta de evento", id, "");
+    log_object(c, "event port", id, "");
     c.gpr[3] = CELL_OK;
 }
 void sys_event_port_destroy(PPUContext& c, GuestMemory&) {
@@ -322,7 +322,7 @@ void sys_event_port_connect_local(PPUContext& c, GuestMemory&) {
         return;
     }
     p->queue = q;
-    SLY4_INFO("{%s} porta 0x%08X ligada à fila 0x%08X (LR 0x%08X)", thread_name(), a32(c, 3), a32(c, 4),
+    SLY4_INFO("{%s} port 0x%08X connected to queue 0x%08X (LR 0x%08X)", thread_name(), a32(c, 3), a32(c, 4),
               uint32_t(c.lr));
     c.gpr[3] = CELL_OK;
 }

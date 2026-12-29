@@ -244,8 +244,8 @@ void ls_watch_report(const SPUContext& c, uint32_t lsa, uint32_t old, uint32_t n
         s += buf;
     }
     std::fprintf(stderr,
-                 "[spu-ls-watch] LS %p (taskset SPURS 0x%08X): [0x%05X] %08X -> %08X no bloco 0x%05X, que saiu em 0x%05X "
-                 "($0 %08X $3 %08X)\n  registradores na entrada:%s\n",
+                 "[spu-ls-watch] LS %p (SPURS taskset 0x%08X): [0x%05X] %08X -> %08X in block 0x%05X, which left at 0x%05X "
+                 "($0 %08X $3 %08X)\n  registers at the entry:%s\n",
                  static_cast<const void*>(c.ls), c.ls_u32(0x27BC), lsa, old, now, pc, c.pc,
                  c.gpr[0].pref(), c.gpr[3].pref(), s.c_str());
 }
@@ -331,7 +331,7 @@ bool spu_cache_read(const std::string& path, std::vector<SpuCachedBlock>& out) {
         if (ok) out.push_back(std::move(b));
     }
     std::fclose(f);
-    if (!ok) SLY4_ERROR("cache SPU %s: arquivo inválido", path.c_str());
+    if (!ok) SLY4_ERROR("SPU cache %s: invalid file", path.c_str());
     return ok;
 }
 

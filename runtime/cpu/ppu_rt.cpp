@@ -43,7 +43,7 @@ void fault(PPUContext& c, GuestMemory& m, const char* what) {
         hooks().fault(c, m, what);
         return;
     }
-    SLY4_ERROR("PPU: %s em 0x%08X (LR 0x%08llX)", what, c.cia, static_cast<unsigned long long>(c.lr));
+    SLY4_ERROR("PPU: %s at 0x%08X (LR 0x%08llX)", what, c.cia, static_cast<unsigned long long>(c.lr));
     std::abort();
 }
 
@@ -160,24 +160,24 @@ void syscall(PPUContext& c, GuestMemory& m) {
         hooks().syscall(c, m);
         return;
     }
-    SLY4_WARN("syscall %llu sem implementação (0x%08X)", static_cast<unsigned long long>(c.gpr[11]), c.cia - 4);
+    SLY4_WARN("syscall %llu is not implemented (0x%08X)", static_cast<unsigned long long>(c.gpr[11]), c.cia - 4);
     c.gpr[3] = kCellEnosys;
 }
 
-void trap(PPUContext& c, GuestMemory& m) { fault(c, m, "armadilha (tw/td)"); }
-void invalid(PPUContext& c, GuestMemory& m) { fault(c, m, "instrução inválida"); }
+void trap(PPUContext& c, GuestMemory& m) { fault(c, m, "trap (tw/td)"); }
+void invalid(PPUContext& c, GuestMemory& m) { fault(c, m, "invalid instruction"); }
 void bad_jump(PPUContext& c, GuestMemory& m, uint32_t from, uint32_t target) {
     c.cia = from;
     c.ctr = target;
-    fault(c, m, "destino fora da tabela de salto");
+    fault(c, m, "target outside the jump table");
 }
 void lr_mismatch(PPUContext& c, GuestMemory& m, uint32_t at, uint32_t expected) {
     if (hooks().lr_mismatch) {
         hooks().lr_mismatch(c, m, at, expected);
         return;
     }
-    SLY4_WARN("blr em 0x%08X volta para 0x%08X, esperado 0x%08X", at, uint32_t(c.lr) & ~3u, expected);
+    SLY4_WARN("blr at 0x%08X returns to 0x%08X, expected 0x%08X", at, uint32_t(c.lr) & ~3u, expected);
 }
-void budget_exceeded(PPUContext& c, GuestMemory& m) { fault(c, m, "orçamento de execução esgotado"); }
+void budget_exceeded(PPUContext& c, GuestMemory& m) { fault(c, m, "the budget of instructions is used up"); }
 
 }  // namespace sly4::rt

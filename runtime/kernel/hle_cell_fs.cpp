@@ -90,11 +90,11 @@ void sys_fs_open(PPUContext& c, GuestMemory& m) { fs_open_(c, m); }
 // ---------------------------------------------------------------- cellFs only
 // cellFsSdataOpen: SDATA (NPD-encrypted) files. Plain files are opened as they are.
 void cellFsSdataOpen(PPUContext& c, GuestMemory& m) {
-    SLY4_WARN("[fs] cellFsSdataOpen(%s): aberto como arquivo comum", path_arg(c, m, 3).c_str());
+    SLY4_WARN("[fs] cellFsSdataOpen(%s): opened as a plain file", path_arg(c, m, 3).c_str());
     fs_open_(c, m);
 }
 void cellFsSdataOpenByFd(PPUContext& c, GuestMemory&) {
-    SLY4_WARN("[fs] cellFsSdataOpenByFd(%u) sem implementação", a32(c, 3));
+    SLY4_WARN("[fs] cellFsSdataOpenByFd(%u) is not implemented", a32(c, 3));
     c.gpr[3] = CELL_ENOSYS;
 }
 

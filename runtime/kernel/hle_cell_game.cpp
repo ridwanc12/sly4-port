@@ -42,7 +42,7 @@ const Sfo& param_sfo() {
         std::ifstream f(host, std::ios::binary);
         std::vector<uint8_t> b((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
         if (b.size() < 20 || std::memcmp(b.data(), "\0PSF", 4) != 0) {
-            SLY4_WARN("PARAM.SFO não encontrado ou inválido em %s", path_to_utf8(host).c_str());
+            SLY4_WARN("PARAM.SFO not found or invalid in %s", path_to_utf8(host).c_str());
             return;
         }
         const uint32_t keys = le32(b, 8), data = le32(b, 12), count = le32(b, 16);
@@ -59,7 +59,7 @@ const Sfo& param_sfo() {
                 sfo.strings[key] = std::string(reinterpret_cast<const char*>(&b[data + off]),
                                                strnlen(reinterpret_cast<const char*>(&b[data + off]), len));
         }
-        SLY4_INFO("PARAM.SFO: %s (%s), versão %s, categoria %s", sfo.strings["TITLE"].c_str(),
+        SLY4_INFO("PARAM.SFO: %s (%s), version %s, category %s", sfo.strings["TITLE"].c_str(),
                   sfo.strings["TITLE_ID"].c_str(), sfo.strings["APP_VER"].c_str(), sfo.strings["CATEGORY"].c_str());
     });
     return sfo;
@@ -165,7 +165,7 @@ void cellGameGetParamString(PPUContext& c, GuestMemory& m) {
 }
 
 void cellGameContentErrorDialog(PPUContext& c, GuestMemory&) {
-    SLY4_WARN("cellGameContentErrorDialog(tipo %u, faltam %u KB)", a32(c, 3), a32(c, 4));
+    SLY4_WARN("cellGameContentErrorDialog(type %u, %u KB missing)", a32(c, 3), a32(c, 4));
     c.gpr[3] = CELL_OK;
 }
 

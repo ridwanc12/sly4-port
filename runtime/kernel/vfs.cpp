@@ -111,7 +111,7 @@ void log_fs(const char* op, const std::string& path, uint32_t r) {
 
 bool resolve_or_log(const std::string& path, fsys::path& host) {
     if (vfs().resolve(path, host)) return true;
-    SLY4_WARN("[fs] caminho fora do VFS: %s", path.c_str());
+    SLY4_WARN("[fs] path outside the VFS: %s", path.c_str());
     return false;
 }
 
@@ -149,7 +149,7 @@ void Vfs::setup(const fsys::path& game_dir, const fsys::path& data_dir) {
     std::error_code ec;
     fsys::create_directories(data_dir / "hdd0" / "game", ec);
     fsys::create_directories(data_dir / "hdd1", ec);
-    SLY4_INFO("VFS: /dev_bdvd = %s; /dev_hdd0 e /dev_hdd1 em %s", path_to_utf8(game_dir.parent_path()).c_str(),
+    SLY4_INFO("VFS: /dev_bdvd = %s; /dev_hdd0 and /dev_hdd1 in %s", path_to_utf8(game_dir.parent_path()).c_str(),
               path_to_utf8(data_dir).c_str());
 }
 

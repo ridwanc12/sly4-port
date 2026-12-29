@@ -132,7 +132,7 @@ SpuChannelResult SpuThread::read(SPUContext& c, uint32_t ch, uint32_t& value) {
         if (g_spu_timeline && idle_since) {
             const double now = steady_ms_now();
             if (now - idle_since > 1.0)
-                SLY4_INFO("%10.3f ms SPU%u: acordou após %.2f ms (pc 0x%05X, evento 0x%X)", now, id & 0xFF, now - idle_since,
+                SLY4_INFO("%10.3f ms SPU%u: woke up after %.2f ms (pc 0x%05X, event 0x%X)", now, id & 0xFF, now - idle_since,
                           c.pc, ev);
         }
         idle_since = 0;
@@ -175,7 +175,7 @@ SpuChannelResult SpuThread::read(SPUContext& c, uint32_t ch, uint32_t& value) {
                 }
                 break;
             default:
-                SLY4_WARN("SPU %08X: leitura do canal %u sem implementação (pc 0x%05X)", id, ch, c.pc);
+                SLY4_WARN("SPU %08X: read of channel %u is not implemented (pc 0x%05X)", id, ch, c.pc);
                 return SpuChannelResult::Invalid;
         }
         if (!waited) timeline::event(timeline::Kind::SpuWait, c.pc, ch);
@@ -214,11 +214,11 @@ SpuChannelResult SpuThread::write(SPUContext& c, uint32_t ch, uint32_t value) {
                 if (code == 128) push_in_mbox(f ? CELL_OK : CELL_ESRCH);
                 return SpuChannelResult::Ok;
             }
-            SLY4_WARN("SPU %08X: SPU_WrOutIntrMbox desconhecido 0x%08X", id, value);
+            SLY4_WARN("SPU %08X: unknown SPU_WrOutIntrMbox 0x%08X", id, value);
             return SpuChannelResult::Invalid;
         }
         default:
-            SLY4_WARN("SPU %08X: escrita no canal %u sem implementação (0x%X, pc 0x%05X)", id, ch, value, c.pc);
+            SLY4_WARN("SPU %08X: write to channel %u is not implemented (0x%X, pc 0x%05X)", id, ch, value, c.pc);
             return SpuChannelResult::Invalid;
     }
 }
@@ -301,7 +301,7 @@ bool SpuThread::handle_stop(uint32_t code) {
             return true;
         }
         default:
-            SLY4_WARN("SPU %08X: stop 0x%X sem implementação (pc 0x%05X)", id, code, ctx.pc - 4);
+            SLY4_WARN("SPU %08X: stop 0x%X is not implemented (pc 0x%05X)", id, code, ctx.pc - 4);
             return false;
     }
 }
@@ -319,8 +319,8 @@ void SpuThread::run() {
             if (!handle_stop(ctx.stop_code)) break;
             continue;
         }
-        SLY4_ERROR("SPU %08X '%s': %s em 0x%05X", id, name.c_str(),
-                   st == SpuStep::Halt ? "halt" : "instrução inválida", ctx.pc);
+        SLY4_ERROR("SPU %08X '%s': %s at 0x%05X", id, name.c_str(),
+                   st == SpuStep::Halt ? "halt" : "invalid instruction", ctx.pc);
         break;
     }
     running = false;
@@ -433,8 +433,8 @@ void spu_profile_reset() {
 
 void spu_profile_print() {
     if (const uint64_t late = g_waits_late.load())
-        SLY4_INFO("SPU: %" PRIu64 " esperas de canal acordadas, %" PRIu64
-                  " só vistas no timeout de 1 ms (reserva %" PRIu64 ", decrementador %" PRIu64 ", outras %" PRIu64 ")",
+        SLY4_INFO("SPU: %" PRIu64 " channel waits woken up, %" PRIu64
+                  " seen only at the 1 ms timeout (reservation %" PRIu64 ", decrementer %" PRIu64 ", others %" PRIu64 ")",
                   g_waits_woken.load(), late, g_late_events[0].load(), g_late_events[1].load(), g_late_events[2].load());
     if (!g_profiling) return;
     std::lock_guard<std::mutex> g(g_profile_lock);
@@ -444,7 +444,7 @@ void spu_profile_print() {
         std::sort(v.rbegin(), v.rend());
         uint64_t total = 0;
         for (const auto& [n, pc] : v) total += n;
-        std::fprintf(stderr, "  perfil do SPU 0x%08X (%" PRIu64 " amostras):\n", id, total);
+        std::fprintf(stderr, "  profile of SPU 0x%08X (%" PRIu64 " samples):\n", id, total);
         std::shared_ptr<SpuThread> t;
         for (const auto& s : spu_threads())
             if (s->id == id) t = s;

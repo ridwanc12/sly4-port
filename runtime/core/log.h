@@ -11,5 +11,5 @@
     } while (0)
 
 #define SLY4_INFO(...) SLY4_LOG("info", __VA_ARGS__)
-#define SLY4_WARN(...) SLY4_LOG("aviso", __VA_ARGS__)
-#define SLY4_ERROR(...) SLY4_LOG("erro", __VA_ARGS__)
+#define SLY4_WARN(...) SLY4_LOG("warn", __VA_ARGS__)
+#define SLY4_ERROR(...) SLY4_LOG("error", __VA_ARGS__)

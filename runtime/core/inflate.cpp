@@ -212,9 +212,9 @@ InflateResult inflate_raw(const uint8_t* src, size_t src_len, uint8_t* out, size
 const char* inflate_result_name(InflateResult r) {
     switch (r) {
         case InflateResult::Ok: return "ok";
-        case InflateResult::InputTruncated: return "entrada truncada";
-        case InflateResult::OutputTooSmall: return "saída maior que o espaço";
-        case InflateResult::BadData: return "dados inválidos";
+        case InflateResult::InputTruncated: return "the input ends too early";
+        case InflateResult::OutputTooSmall: return "output larger than its space";
+        case InflateResult::BadData: return "invalid data";
     }
     return "?";
 }

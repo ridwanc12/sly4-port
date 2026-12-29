@@ -250,7 +250,7 @@ ShaderResult translate_vertex_program(const uint32_t* program, uint32_t start, c
             case V_ARL: vres = b.ext(v.v4, spv::Floor, {s0()}); break;
             default: {
                 char e[64];
-                std::snprintf(e, sizeof(e), "VP: operação vetorial 0x%X sem tradução (instrução %u)", vop, i - start);
+                std::snprintf(e, sizeof(e), "VP: vector operation 0x%X has no translation (instruction %u)", vop, i - start);
                 r.error = e;
                 return false;
             }
@@ -315,7 +315,7 @@ ShaderResult translate_vertex_program(const uint32_t* program, uint32_t start, c
             }
             default: {
                 char e[64];
-                std::snprintf(e, sizeof(e), "VP: operação escalar 0x%X sem tradução (instrução %u)", sop, i - start);
+                std::snprintf(e, sizeof(e), "VP: scalar operation 0x%X has no translation (instruction %u)", sop, i - start);
                 r.error = e;
                 return false;
             }

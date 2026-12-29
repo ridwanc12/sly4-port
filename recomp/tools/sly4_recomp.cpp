@@ -48,21 +48,21 @@ namespace {
 
 int usage() {
     std::fprintf(stderr,
-                 "uso: sly4_recomp disasm  --eboot <EBOOT.elf> [--start 0x10230] [--end 0xABD560] [--out arquivo]\n"
-                 "     sly4_recomp analyze --eboot <EBOOT.elf> --out-dir <pasta> [--nid-names arquivo]\n"
-                 "     sly4_recomp emit    --eboot <EBOOT.elf> --out-dir <pasta> [--sample N --seed S] [--per-file 300]\n"
-                 "     sly4_recomp oracle-gen / oracle-check (ver docs/RECOMP.md)\n"
-                 "     sly4_recomp spu-disasm --elf <programa SPU .elf> [--out arquivo]\n"
-                 "     sly4_recomp spu-oracle --spu-elf <tarefa EDGE zlib .elf> --psarc <Sly4.psarc> [--blocks 200]\n"
-                 "     sly4_recomp spu-emit [--cache work\\spu_cache.bin] [--search arquivo ...] [--elf programa.elf ...] --out-dir generated\\spu\n"
-                 "     sly4_recomp psarc-hash --psarc <Sly4.psarc> --out arquivo.txt\n");
+                 "usage: sly4_recomp disasm  --eboot <EBOOT.elf> [--start 0x10230] [--end 0xABD560] [--out file]\n"
+                 "       sly4_recomp analyze --eboot <EBOOT.elf> --out-dir <folder> [--nid-names file]\n"
+                 "       sly4_recomp emit    --eboot <EBOOT.elf> --out-dir <folder> [--sample N --seed S] [--per-file 300]\n"
+                 "       sly4_recomp oracle-gen / oracle-check (see docs/RECOMP.md)\n"
+                 "       sly4_recomp spu-disasm --elf <SPU program .elf> [--out file]\n"
+                 "       sly4_recomp spu-oracle --spu-elf <EDGE zlib task .elf> --psarc <Sly4.psarc> [--blocks 200]\n"
+                 "       sly4_recomp spu-emit [--cache work\\spu_cache.bin] [--search file ...] [--elf program.elf ...] --out-dir generated\\spu\n"
+                 "       sly4_recomp psarc-hash --psarc <Sly4.psarc> --out file.txt\n");
     return 2;
 }
 
 bool load(const std::string& eboot, sly4::GuestMemory& mem, sly4::LoadedImage& img) {
     std::string error;
     if (!mem.reserve() || !sly4::load_elf(eboot, mem, img, error)) {
-        SLY4_ERROR("falha ao carregar %s: %s", eboot.c_str(), error.c_str());
+        SLY4_ERROR("cannot load %s: %s", eboot.c_str(), error.c_str());
         return false;
     }
     return true;
@@ -86,21 +86,21 @@ struct ImageArgs {
         if (!eboot.empty()) return ::load(eboot, mem, img);
         std::string error;
         if (!mem.reserve() || !sly4::load_prx(prx, mem, base, img, error)) {
-            SLY4_ERROR("falha ao carregar %s: %s", prx.c_str(), error.c_str());
+            SLY4_ERROR("cannot load %s: %s", prx.c_str(), error.c_str());
             return false;
         }
-        SLY4_INFO("%s: módulo %s em 0x%08X, TOC 0x%08X, %zu bibliotecas exportadas, %zu importadas, %zu funções conhecidas",
+        SLY4_INFO("%s: module %s at 0x%08X, TOC 0x%08X, %zu exported libraries, %zu imported, %zu known functions",
                   prx.c_str(), img.module_name.c_str(), base, img.toc, img.exports.size(), img.imports.size(),
                   img.function_entries.size());
-        for (const auto& lib : img.exports) SLY4_INFO("  exporta %s: %zu funções", lib.name.c_str(), lib.functions.size());
-        for (const auto& m : img.imports) SLY4_INFO("  importa %s: %zu funções", m.name.c_str(), m.functions.size());
+        for (const auto& lib : img.exports) SLY4_INFO("  exports %s: %zu functions", lib.name.c_str(), lib.functions.size());
+        for (const auto& m : img.imports) SLY4_INFO("  imports %s: %zu functions", m.name.c_str(), m.functions.size());
         return true;
     }
 };
 
 FILE* open_out(const std::filesystem::path& p) {
     FILE* f = std::fopen(p.string().c_str(), "w");
-    if (!f) SLY4_ERROR("não foi possível criar %s", p.string().c_str());
+    if (!f) SLY4_ERROR("cannot create %s", p.string().c_str());
     return f;
 }
 
@@ -139,20 +139,20 @@ int cmd_analyze(int argc, char** argv) {
         indirect += f.indirect_calls;
         for (const auto& b : f.blocks) ++terms[b.term];
     }
-    SLY4_INFO("análise em %.2f s, %u passadas", secs, st.passes);
-    SLY4_INFO("funções: %zu de código (%zu pelo .opd, %zu só por chamada) + %zu stubs de importação", code_funcs,
+    SLY4_INFO("analysis in %.2f s, %u passes", secs, st.passes);
+    SLY4_INFO("functions: %zu of code (%zu from .opd, %zu only from calls) + %zu import stubs", code_funcs,
               opd, code_funcs - opd, stubs);
-    SLY4_INFO("blocos: %zu; chamadas diretas: %zu; tail calls: %zu; chamadas indiretas: %zu", blocks, calls, tails,
+    SLY4_INFO("blocks: %zu; direct calls: %zu; tail calls: %zu; indirect calls: %zu", blocks, calls, tails,
               indirect);
     std::string tl;
     for (auto [t, n] : terms) tl += std::string(" ") + sly4::recomp::term_name(t) + "=" + std::to_string(n);
-    SLY4_INFO("fim de bloco:%s", tl.c_str());
-    SLY4_INFO("tabelas de salto: %u (%u com limite pelo cmpli; base da TOC diferente de bctr+4: %u)", st.jump_tables,
+    SLY4_INFO("block ends:%s", tl.c_str());
+    SLY4_INFO("jump tables: %u (%u with a limit from cmpli; TOC base other than bctr+4: %u)", st.jump_tables,
               st.bounded_tables, st.toc_base_mismatch);
-    SLY4_INFO("palavras executáveis: %u; não nulas: %u; código: %u (%.2f%% das não nulas); tabelas: %u",
+    SLY4_INFO("executable words: %u; not zero: %u; code: %u (%.2f%% of those not zero); tables: %u",
               st.exec_words, st.nonzero_words, st.code_words, 100.0 * st.code_words / std::max(1u, st.nonzero_words),
               st.table_words);
-    SLY4_INFO("instruções em mais de uma função: %u; chamadas sem retorno: %u; inválidas alcançadas: %u",
+    SLY4_INFO("instructions in more than one function: %u; calls that do not return: %u; invalid ones reached: %u",
               st.overlapping_instructions, st.noreturn_calls, st.invalid_reached);
 
     std::filesystem::create_directories(out_dir);
@@ -214,7 +214,7 @@ int cmd_analyze(int argc, char** argv) {
         for (auto [a, fn] : prog.invalid_sites) std::fprintf(f, "0x%08X,0x%08X\n", a, fn);
         std::fclose(f);
     }
-    SLY4_INFO("CSVs gravados em %s", out_dir.c_str());
+    SLY4_INFO("CSV files written to %s", out_dir.c_str());
     return st.invalid_reached ? 1 : 0;
 }
 
@@ -261,7 +261,7 @@ int cmd_emit(int argc, char** argv) {
         return 3;
     }
     const double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
-    SLY4_INFO("%zu funções, %zu blocos, %zu instruções em %zu arquivos (%s) em %.1f s", st.functions, st.blocks,
+    SLY4_INFO("%zu functions, %zu blocks, %zu instructions in %zu files (%s) in %.1f s", st.functions, st.blocks,
               st.instructions, st.files, out_dir.c_str(), secs);
     return 0;
 }
@@ -283,13 +283,13 @@ int cmd_disasm(int argc, char** argv) {
     sly4::LoadedImage img;
     if (!load(eboot, mem, img)) return 3;
     if (!mem.is_committed(start, end - start)) {
-        SLY4_ERROR("faixa 0x%X-0x%X fora da imagem", start, end);
+        SLY4_ERROR("range 0x%X-0x%X is outside the image", start, end);
         return 3;
     }
 
     FILE* f = out.empty() ? stdout : std::fopen(out.c_str(), "w");
     if (!f) {
-        SLY4_ERROR("não foi possível criar %s", out.c_str());
+        SLY4_ERROR("cannot create %s", out.c_str());
         return 3;
     }
     std::setvbuf(f, nullptr, _IOFBF, 1 << 20);
@@ -304,7 +304,7 @@ int cmd_disasm(int argc, char** argv) {
     }
     if (f != stdout) std::fclose(f);
     const double s = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
-    SLY4_INFO("%zu palavras decodificadas em %.2f s (%zu sem instrução válida)", count, s, invalid);
+    SLY4_INFO("%zu words decoded in %.2f s (%zu without a valid instruction)", count, s, invalid);
     return 0;
 }
 
@@ -320,7 +320,7 @@ int cmd_spu_disasm(int argc, char** argv) {
     if (elf.empty()) return usage();
     FILE* in = std::fopen(elf.c_str(), "rb");
     if (!in) {
-        SLY4_ERROR("não foi possível abrir %s", elf.c_str());
+        SLY4_ERROR("cannot open %s", elf.c_str());
         return 3;
     }
     std::vector<uint8_t> data;
@@ -334,7 +334,7 @@ int cmd_spu_disasm(int argc, char** argv) {
     }
     FILE* f = out.empty() ? stdout : std::fopen(out.c_str(), "w");
     if (!f) {
-        SLY4_ERROR("não foi possível criar %s", out.c_str());
+        SLY4_ERROR("cannot create %s", out.c_str());
         return 3;
     }
     size_t count = 0, invalid = 0;
@@ -349,7 +349,7 @@ int cmd_spu_disasm(int argc, char** argv) {
         }
     }
     if (f != stdout) std::fclose(f);
-    SLY4_INFO("%s: %zu palavras (%zu sem instrução válida)", elf.c_str(), count, invalid);
+    SLY4_INFO("%s: %zu words (%zu without a valid instruction)", elf.c_str(), count, invalid);
     return 0;
 }
 
@@ -361,7 +361,7 @@ int cmd_spu_emit(int argc, char** argv) {
     const auto read_file = [](const std::string& path, std::vector<uint8_t>& data) {
         std::ifstream in(path, std::ios::binary);
         if (!in) {
-            SLY4_ERROR("não foi possível abrir %s", path.c_str());
+            SLY4_ERROR("cannot open %s", path.c_str());
             return false;
         }
         data.assign(std::istreambuf_iterator<char>(in), {});
@@ -379,14 +379,14 @@ int cmd_spu_emit(int argc, char** argv) {
     std::vector<sly4::SpuCachedBlock> recorded, blocks;
     if (!cache.empty()) {
         if (!sly4::spu_cache_read(cache, recorded)) return 3;
-        SLY4_INFO("%s: %zu blocos", cache.c_str(), recorded.size());
+        SLY4_INFO("%s: %zu blocks", cache.c_str(), recorded.size());
     }
     for (const std::string& path : searched) {
         std::vector<uint8_t> file;
         if (!read_file(path, file)) return 3;
         const size_t before = blocks.size();
         sly4::recomp::spu_blocks_in_file(file, recorded, blocks);
-        SLY4_INFO("%s: %zu blocos achados nos programas já vistos", path.c_str(), blocks.size() - before);
+        SLY4_INFO("%s: %zu blocks found in the programs seen so far", path.c_str(), blocks.size() - before);
     }
     auto ls = std::make_unique<sly4::SpuLocalStore>();
     for (const std::string& path : elfs) {
@@ -405,7 +405,7 @@ int cmd_spu_emit(int argc, char** argv) {
             if (s.executable()) code.emplace_back(s.vaddr, s.vaddr + s.file_size);
         const size_t before = blocks.size();
         sly4::recomp::spu_static_blocks(ls->data, code, img.entry, blocks);
-        SLY4_INFO("%s: %zu blocos achados no código", path.c_str(), blocks.size() - before);
+        SLY4_INFO("%s: %zu blocks found in the code", path.c_str(), blocks.size() - before);
     }
     blocks.insert(blocks.end(), recorded.begin(), recorded.end());
     sly4::recomp::SpuEmitStats stats;
@@ -414,7 +414,7 @@ int cmd_spu_emit(int argc, char** argv) {
         SLY4_ERROR("%s", error.c_str());
         return 3;
     }
-    SLY4_INFO("%zu blocos (%zu instruções) em %zu arquivos em %s", stats.blocks, stats.instructions, stats.files,
+    SLY4_INFO("%zu blocks (%zu instructions) in %zu files in %s", stats.blocks, stats.instructions, stats.files,
               out_dir.c_str());
     return 0;
 }

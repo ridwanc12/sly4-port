@@ -207,7 +207,7 @@ bool emit_spu_blocks(const std::vector<SpuCachedBlock>& in_blocks, const std::st
     std::error_code ec;
     fs::create_directories(out_dir, ec);
     if (ec) {
-        error = "não foi possível criar " + out_dir;
+        error = "cannot create " + out_dir;
         return false;
     }
     // Each code once, in the order given.

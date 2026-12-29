@@ -293,7 +293,7 @@ bool parse_args(int argc, char** argv, Args& out) {
             ok = false;
         }
         if (!ok) {
-            SLY4_ERROR("opção desconhecida ou sem valor: %s", argv[i]);
+            SLY4_ERROR("unknown option, or its value is missing: %s", argv[i]);
             return false;
         }
     }
@@ -307,7 +307,7 @@ const char* present_mode_name(VkPresentModeKHR m) {
         case VK_PRESENT_MODE_FIFO_KHR: return "FIFO (vsync)";
         case VK_PRESENT_MODE_MAILBOX_KHR: return "MAILBOX";
         case VK_PRESENT_MODE_IMMEDIATE_KHR: return "IMMEDIATE";
-        default: return "outro";
+        default: return "other";
     }
 }
 
@@ -318,25 +318,25 @@ bool load_executable(const Args& args, sly4::GuestMemory& mem, sly4::LoadedImage
 
     const std::string nid_file = args.nid_names.empty() ? kDefaultNidNames : args.nid_names;
     if (names.load_file(nid_file))
-        SLY4_INFO("%zu nomes de NID carregados de %s", names.size(), nid_file.c_str());
+        SLY4_INFO("%zu NID names loaded from %s", names.size(), nid_file.c_str());
     else if (!args.nid_names.empty())
-        SLY4_WARN("lista de NIDs não encontrada: %s", nid_file.c_str());
+        SLY4_WARN("NID list not found: %s", nid_file.c_str());
 
     std::string error;
     const auto t0 = std::chrono::steady_clock::now();
     if (!sly4::load_elf(args.eboot, mem, img, error)) {
-        SLY4_ERROR("falha ao carregar %s: %s", args.eboot.c_str(), error.c_str());
+        SLY4_ERROR("cannot load %s: %s", args.eboot.c_str(), error.c_str());
         return false;
     }
     const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
-    SLY4_INFO("%s carregado em %.1f ms; %.1f MiB confirmados na memória do PS3", args.eboot.c_str(), ms,
+    SLY4_INFO("%s loaded in %.1f ms; %.1f MiB committed in PS3 memory", args.eboot.c_str(), ms,
               mem.committed_bytes() / 1048576.0);
     sly4::log_image_summary(img, names);
     if (!args.dump_imports.empty()) {
         if (sly4::write_imports_csv(img, names, args.dump_imports))
-            SLY4_INFO("importações gravadas em %s", args.dump_imports.c_str());
+            SLY4_INFO("imports written to %s", args.dump_imports.c_str());
         else
-            SLY4_ERROR("não foi possível gravar %s", args.dump_imports.c_str());
+            SLY4_ERROR("cannot write %s", args.dump_imports.c_str());
     }
     return true;
 }
@@ -371,7 +371,7 @@ void dump_range(const std::string& spec) {
         std::fwrite(g_mem->is_committed(uint32_t(at), uint32_t(n)) ? g_mem->host(uint32_t(at)) : zeros, 1, n, f);
     }
     std::fclose(f);
-    SLY4_INFO("memória 0x%08lX (+0x%lX) gravada em %s", addr, size, end + 1);
+    SLY4_INFO("memory 0x%08lX (+0x%lX) written to %s", addr, size, end + 1);
 }
 
 // --watch: a host thread compares the line with its last copy every ~250 us.
@@ -389,7 +389,7 @@ void start_watch(sly4::GuestMemory& mem, const std::string& spec) {
             for (int i = 0; i < 32; ++i)
                 if (now[i] != last[i]) {
                     const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
-                    SLY4_INFO("watch %9.3f ms: 0x%08X = %08X (era %08X)", ms, line + 4 * i, __builtin_bswap32(now[i]),
+                    SLY4_INFO("watch %9.3f ms: 0x%08X = %08X (was %08X)", ms, line + 4 * i, __builtin_bswap32(now[i]),
                               __builtin_bswap32(last[i]));
                 }
             std::memcpy(last, now, 128);
@@ -407,8 +407,8 @@ void on_watched_write(uint32_t at, const void* host_pc) {
     const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
     const sly4::PpuThread* t = sly4::current_thread();
     HMODULE exe = GetModuleHandleW(nullptr);
-    SLY4_INFO("watch-write %9.3f ms: 0x%08X por %s, LR 0x%08llX, host RVA 0x%llX", ms, at,
-              t ? t->name.c_str() : "(thread do host)", t ? static_cast<unsigned long long>(t->ctx.lr) : 0ull,
+    SLY4_INFO("watch-write %9.3f ms: 0x%08X by %s, LR 0x%08llX, host RVA 0x%llX", ms, at,
+              t ? t->name.c_str() : "(host thread)", t ? static_cast<unsigned long long>(t->ctx.lr) : 0ull,
               static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(host_pc) - reinterpret_cast<uintptr_t>(exe)));
 }
 
@@ -419,7 +419,7 @@ void start_watch_write(sly4::GuestMemory& mem, const std::string& spec) {
     std::thread([&mem, addr, size] {
         while (!game_over() && !mem.is_committed(addr, 1)) sly4::host_sleep_us(1000);
         if (!game_over() && sly4::watch_writes(addr, size, on_watched_write))
-            SLY4_INFO("watch-write: 0x%08X +0x%X armado", addr, size);
+            SLY4_INFO("watch-write: 0x%08X +0x%X is set", addr, size);
     }).detach();
 }
 
@@ -461,7 +461,7 @@ bool start_presses(const std::string& spec) {
         for (const Button& k : kButtons)
             if (at != std::string::npos && item.compare(0, at, k.name) == 0 && std::strlen(k.name) == at) b = &k;
         if (!b) {
-            SLY4_ERROR("--press: botão inválido em '%s' (use nome@segundos ou nome@segundos:duração)", item.c_str());
+            SLY4_ERROR("--press: invalid button in '%s' (use name@seconds or name@seconds:length)", item.c_str());
             return false;
         }
         char* rest = nullptr;
@@ -485,7 +485,7 @@ bool start_presses(const std::string& spec) {
                 if (d == down[i]) continue;
                 down[i] = d;
                 changed = true;
-                if (d && !presses[i].at_place) SLY4_INFO("controle: %s (%.1f s)", presses[i].button->name, presses[i].at);
+                if (d && !presses[i].at_place) SLY4_INFO("controller: %s (%.1f s)", presses[i].button->name, presses[i].at);
             }
             if (changed) {
                 sly4::PadState s;
@@ -524,14 +524,14 @@ bool start_presses(const std::string& spec) {
 
 #ifdef SLY4_HAS_GEN
 void on_guest_fault(sly4::PPUContext& c, sly4::GuestMemory&, const char* what) {
-    SLY4_ERROR("PPU: %s em 0x%08X (LR 0x%08llX)", what, c.cia, static_cast<unsigned long long>(c.lr));
+    SLY4_ERROR("PPU: %s at 0x%08X (LR 0x%08llX)", what, c.cia, static_cast<unsigned long long>(c.lr));
     stop_with_summary(4);
 }
 
 LONG WINAPI on_unhandled(EXCEPTION_POINTERS* e) {
     const sly4::PpuThread* t = sly4::current_thread();
-    SLY4_ERROR("exceção 0x%08lX no host%s; LR do convidado 0x%08llX", e->ExceptionRecord->ExceptionCode,
-               t ? (" na thread " + t->name).c_str() : "", t ? static_cast<unsigned long long>(t->ctx.lr) : 0ull);
+    SLY4_ERROR("exception 0x%08lX on the host%s; guest LR 0x%08llX", e->ExceptionRecord->ExceptionCode,
+               t ? (" in thread " + t->name).c_str() : "", t ? static_cast<unsigned long long>(t->ctx.lr) : 0ull);
     for (int i = 0; t && i < 32; i += 8) {
         char line[160];
         for (int k = 0, at = 0; k < 8; ++k) at += std::snprintf(line + at, sizeof(line) - at, " %08X", uint32_t(t->ctx.gpr[i + k]));
@@ -602,7 +602,7 @@ bool start_game(const Args& args, sly4::GuestMemory& mem, const sly4::LoadedImag
     CloseHandle(h);
     return true;
 #else
-    SLY4_WARN("este build não tem o código do jogo: gere com \"sly4_recomp emit\" e compile de novo");
+    SLY4_WARN("this build does not have the game's code: make it with \"sly4_recomp emit\" and build again");
     return false;
 #endif
 }
@@ -628,7 +628,7 @@ int main(int argc, char** argv) {
 #endif
     Args args;
     if (!parse_args(argc, argv, args)) return 2;
-    SLY4_INFO("sly4 %s - port nativo, fase 7 (primeira fase jogável)", "0.0.7");
+    SLY4_INFO("sly4 %s, native port", "0.0.7");
 
     sly4::GuestMemory mem;
     sly4::LoadedImage image;
@@ -640,7 +640,7 @@ int main(int argc, char** argv) {
     bool gpu_ok = false;
     // Sound goes out through SDL (WASAPI on Windows); the game's cellAudio opens the device.
     if (args.audio && !SDL_InitSubSystem(SDL_INIT_AUDIO)) {
-        SLY4_WARN("áudio: SDL_Init: %s (sem som)", SDL_GetError());
+        SLY4_WARN("audio: SDL_Init: %s (no sound)", SDL_GetError());
         args.audio = false;
     }
     const std::string settings_file = data_dir_of(args) + "/settings.ini";
@@ -727,12 +727,12 @@ int main(int argc, char** argv) {
             g_kernel->set_dump_spu_ls(args.freeze_dir);
             stop_with_summary(3);
         }
-        if (!game_over()) SLY4_INFO("tempo esgotado (%ld s): o jogo continua rodando; parando", args.seconds);
+        if (!game_over()) SLY4_INFO("time is up (%ld s): the game still runs; stopping", args.seconds);
         stop_with_summary(game_over() ? game_status() : 0);
     }
 
     VkExtent2D ext = gpu.swapchain_extent();
-    SLY4_INFO("swapchain %ux%u, formato %d, %s", ext.width, ext.height, static_cast<int>(gpu.swapchain_format()),
+    SLY4_INFO("swapchain %ux%u, format %d, %s", ext.width, ext.height, static_cast<int>(gpu.swapchain_format()),
               present_mode_name(gpu.present_mode()));
 
     // Sly's blue, until the game shows something.
@@ -801,7 +801,7 @@ int main(int argc, char** argv) {
             SDL_SetWindowTitle(window, title);
             const double t = std::chrono::duration<double>(now - start).count();
             if (t - fps_logged >= 10.0) {
-                SLY4_INFO("quadros/s: %.1f de média nos últimos %.0f s (%.0f s, %" PRIu64 " flips)",
+                SLY4_INFO("fps: %.1f on average in the last %.0f s (%.0f s, %" PRIu64 " flips)",
                           double(flips - log_flips) / (t - fps_logged), t - fps_logged, t, flips);
                 fps_logged = t;
                 log_flips = flips;
@@ -814,7 +814,7 @@ int main(int argc, char** argv) {
     }
 
     const double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
-    SLY4_INFO("%ld quadros em %.2f s (%.1f fps) em %s", presented, secs, secs > 0 ? presented / secs : 0.0,
+    SLY4_INFO("%ld pictures in %.2f s (%.1f fps) on %s", presented, secs, secs > 0 ? presented / secs : 0.0,
               gpu.device_name().c_str());
 
     // Guest threads (and the RSX thread drawing with the device) cannot be interrupted:

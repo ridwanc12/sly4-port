@@ -22,7 +22,7 @@ using namespace sly4;
 TEST(guest_alloc_first_fit_and_merge) {
     GuestMemory mem;
     CHECK(mem.reserve());
-    GuestAllocator a(mem, 0x20000000, 0x100000, "teste");
+    GuestAllocator a(mem, 0x20000000, 0x100000, "test");
     const GuestAddr x = a.alloc(0x100, 0x100);
     const GuestAddr y = a.alloc(0x1000, 0x1000);
     const GuestAddr z = a.alloc(0x10);
