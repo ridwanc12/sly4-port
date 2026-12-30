@@ -177,7 +177,7 @@
     ],
     [
      "Setup from the disc copy",
-     false
+     true
     ]
    ]
   },
@@ -231,6 +231,14 @@
   }
  ],
  "log": [
+  [
+   "2026-12-30",
+   "The setup was tested like a new user would do it: a fresh download, the two program files and the disc copy. One command built the whole game."
+  ],
+  [
+   "2026-12-30",
+   "The trophies of the game work. A new one shows a short note in the window, and the list is stored next to the saves."
+  ],
   [
    "2026-12-30",
    "New settings menu in the game: F1, the PS or guide button, or Start while Select is held. The game pauses by itself while it is open. Every entry was tested with the keyboard, not yet with a controller."
