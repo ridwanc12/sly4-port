@@ -177,6 +177,9 @@ HleModule hle_cell_gcm_sys();           // kernel/hle_cell_gcm.cpp
 HleModule hle_cell_audio();             // kernel/hle_cell_audio.cpp
 HleModule hle_sys_io();                 // kernel/hle_cell_pad.cpp
 HleModule hle_cell_savedata();          // kernel/hle_cell_savedata.cpp
+HleModule hle_np_trophy();
+
+constexpr int kSystemLanguage = 1;  // English (US)
 
 // Controller on port 0 as cellPadGetData reports it: digital buttons (CELL_PAD_CTRL_*
 // bits of words 2 and 3), sticks (0x00-0xFF, 0x80 centred) and button pressures.

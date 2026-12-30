@@ -54,6 +54,8 @@ add_library(sly4_kernel STATIC
     kernel/hle_cell_savedata.cpp
     kernel/hle_cell_gcm.cpp
     kernel/hle_cell_spurs.cpp
+    kernel/hle_np_trophy.cpp
+    kernel/trophies.cpp
     kernel/hle_libc.cpp
     kernel/hle_sys_prx_for_user.cpp
     kernel/hle_system.cpp

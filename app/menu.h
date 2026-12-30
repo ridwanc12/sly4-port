@@ -2,6 +2,7 @@
 // it gets the same event as from the menu of the console.
 #pragma once
 
+#include <deque>
 #include <string>
 
 #include <SDL3/SDL.h>
@@ -23,12 +24,22 @@ public:
     struct Change {
         std::string key;     // of the setting that has a new value, or empty
         bool store = false;  // false while a slider still moves
-        bool quit = false;
+        bool closed = false, quit = false;
     };
-    Change update(Settings& s);  // one picture of the menu, which the next draw_frame shows
+    Change update(Settings& s);  // one picture of the menu and the notes, which the next draw_frame shows
+    // Shows a note at the top of the screen for a few seconds.
+    void tell(const std::string& title, const std::string& text);
+    bool is_visible() const { return open_ || !notes_.empty(); }
 
 private:
     void fit(float height);
+    void draw_menu(Settings& s, Change& change);
+    void draw_note();
+    struct Note {
+        std::string title, text;
+        uint64_t since = 0;  // ms, 0 = waits for the one before
+    };
+    std::deque<Note> notes_;
     SDL_Window* window_ = nullptr;
     VulkanContext* gpu_ = nullptr;
     bool open_ = false, appears_ = false;

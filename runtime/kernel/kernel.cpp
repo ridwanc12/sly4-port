@@ -85,7 +85,7 @@ bool Kernel::init(const NidNames& names, const KernelOptions& opt) {
     for (const HleModule& mod : {hle_sys_prx_for_user(), hle_sys_fs(), hle_cell_game(), hle_cell_sysutil(),
                                  hle_cell_sysutil_avconf_ext(), hle_cell_sysmodule(), hle_cell_rtc(), hle_cell_net_ctl(),
                                  hle_sys_net(), hle_cell_spurs(), hle_sys_prx_for_user_spu(), hle_sys_prx_for_user_libc(),
-                                 hle_cell_gcm_sys(), hle_cell_audio(), hle_sys_io(), hle_cell_savedata()})
+                                 hle_cell_gcm_sys(), hle_cell_audio(), hle_sys_io(), hle_cell_savedata(), hle_np_trophy()})
         table.add(mod);
 
     // Firmware modules that run as they are (their recompiled code is linked in).

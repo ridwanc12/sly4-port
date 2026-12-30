@@ -81,6 +81,7 @@
 #include "kernel/hle.h"
 #include "kernel/kernel.h"
 #include "kernel/spu_thread.h"
+#include "kernel/trophies.h"
 #include "kernel/vfs.h"
 #include "loader/elf_loader.h"
 #include "loader/image_report.h"
@@ -821,16 +822,18 @@ int run(int argc, char** argv) {
             shown_flips = flips;
             shown_at = now;
         }
-        if (menu.is_open()) {
-            const sly4::Menu::Change change = menu.update(settings);
-            if (change.key == "fullscreen") set_fullscreen(settings.fullscreen);
-            if (change.key == "vsync") gpu.set_vsync(settings.vsync);
-            if (change.key == "vibration") pad.set_vibration(settings.vibration);
-            if (change.key == "volume") sly4::audio_set_volume(float(settings.volume) / 100);
-            if (change.store) sly4::store_setting(settings_file, change.key, sly4::setting_value(settings, change.key));
-            if (change.quit) break;
-            if (!menu.is_open()) show_menu(false);
+        for (const sly4::Trophy& t : sly4::new_trophies()) {
+            constexpr const char* kTitles[] = {"Trophy", "Platinum trophy", "Gold trophy", "Silver trophy", "Bronze trophy"};
+            menu.tell(kTitles[int(t.grade)], t.name);
         }
+        const sly4::Menu::Change change = menu.update(settings);
+        if (change.key == "fullscreen") set_fullscreen(settings.fullscreen);
+        if (change.key == "vsync") gpu.set_vsync(settings.vsync);
+        if (change.key == "vibration") pad.set_vibration(settings.vibration);
+        if (change.key == "volume") sly4::audio_set_volume(float(settings.volume) / 100);
+        if (change.store) sly4::store_setting(settings_file, change.key, sly4::setting_value(settings, change.key));
+        if (change.closed) show_menu(false);
+        if (change.quit) break;
         if (!gpu.draw_frame(clear, g_renderer ? g_renderer->front() : sly4::VulkanContext::Source{})) {
             ok = false;
             break;

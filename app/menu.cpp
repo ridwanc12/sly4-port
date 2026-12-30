@@ -104,9 +104,10 @@ void Menu::open() {
     ImGui::GetIO().ClearInputKeys();
 }
 
-void Menu::close() {
-    open_ = busy_ = false;
-    if (gpu_) gpu_->overlay = nullptr;
+void Menu::close() { open_ = busy_ = false; }
+
+void Menu::tell(const std::string& title, const std::string& text) {
+    if (window_) notes_.push_back({title, text});
 }
 
 void Menu::handle(const SDL_Event& ev) {
@@ -125,11 +126,38 @@ void Menu::fit(float height) {
 
 Menu::Change Menu::update(Settings& s) {
     Change change;
-    if (!open_) return change;
+    if (gpu_) gpu_->overlay = nullptr;
+    if (!is_visible()) return change;
     ImGui_ImplVulkan_NewFrame();
     ImGui_ImplSDL3_NewFrame();
     fit(ImGui::GetIO().DisplaySize.y);
     ImGui::NewFrame();
+    if (open_) draw_menu(s, change);
+    if (!notes_.empty()) draw_note();
+    ImGui::Render();
+    gpu_->overlay = [](VkCommandBuffer cmd) { ImGui_ImplVulkan_RenderDrawData(ImGui::GetDrawData(), cmd); };
+    return change;
+}
+
+void Menu::draw_note() {
+    constexpr uint64_t kShown = 6000, kFades = 400;  // ms
+    Note& note = notes_.front();
+    const uint64_t now = SDL_GetTicks();
+    if (!note.since) note.since = now;
+    const uint64_t age = now - note.since;
+    const float alpha = std::clamp(float(std::min(age, kShown - std::min(age, kShown))) / kFades, 0.0f, 1.0f);
+    ImGui::SetNextWindowPos({ImGui::GetIO().DisplaySize.x / 2, 40 * ImGui::GetStyle().FontScaleMain}, ImGuiCond_Always, {0.5f, 0});
+    ImGui::PushStyleVar(ImGuiStyleVar_Alpha, alpha);
+    ImGui::Begin("note", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_AlwaysAutoResize |
+                                      ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav);
+    ImGui::TextColored(ImGui::GetStyleColorVec4(ImGuiCol_CheckMark), "%s", note.title.c_str());
+    ImGui::TextUnformatted(note.text.c_str());
+    ImGui::End();
+    ImGui::PopStyleVar();
+    if (age >= kShown) notes_.pop_front();
+}
+
+void Menu::draw_menu(Settings& s, Change& change) {
     const ImVec2 screen = ImGui::GetIO().DisplaySize;
     const float unit = ImGui::GetStyle().FontScaleMain;
     ImGui::GetBackgroundDrawList()->AddRectFilled({0, 0}, screen, IM_COL32(0, 0, 0, 130));
@@ -208,10 +236,7 @@ Menu::Change Menu::update(Settings& s) {
     busy_ = ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel) || ImGui::IsAnyItemActive();
     appears_ = false;
     ImGui::End();
-    ImGui::Render();
-    gpu_->overlay = [](VkCommandBuffer cmd) { ImGui_ImplVulkan_RenderDrawData(ImGui::GetDrawData(), cmd); };
-    if (leave) close();
-    return change;
+    change.closed = leave;
 }
 
 }  // namespace sly4

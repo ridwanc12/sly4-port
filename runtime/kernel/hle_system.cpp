@@ -81,7 +81,7 @@ void cellSysutilCheckCallback(PPUContext& c, GuestMemory& m) {
 void cellSysutilGetSystemParamInt(PPUContext& c, GuestMemory& m) {
     int32_t v;
     switch (a32(c, 3)) {
-        case 0x111: v = 1; break;    // LANG: English (US)
+        case 0x111: v = kSystemLanguage; break;
         case 0x112: v = 1; break;    // ENTER_BUTTON_ASSIGN: cross
         case 0x114: v = 1; break;    // DATE_FORMAT: DD/MM/YYYY
         case 0x115: v = 1; break;    // TIME_FORMAT: 24 h
