@@ -22,5 +22,6 @@ double scale_for_screen(int width, int height);
 // Makes the file when it is not there.
 Settings load_settings(const std::string& path);
 void store_setting(const std::string& path, const std::string& key, const std::string& value);
+std::string setting_value(const Settings& s, const std::string& key);  // like it stands in the file
 
 }  // namespace sly4

@@ -7,7 +7,7 @@ FROM debian:trixie-slim
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
         g++-mingw-w64-x86-64-posix gcc-mingw-w64-x86-64-posix mingw-w64-tools \
-        cmake ninja-build make ca-certificates wget libvulkan-dev \
+        cmake ninja-build make ca-certificates git wget libvulkan-dev \
     && rm -rf /var/lib/apt/lists/*
 
 COPY cmake/mingw-w64-x86_64.cmake /opt/cmake/mingw-w64-x86_64.cmake
@@ -29,5 +29,7 @@ RUN wget -q -O sdl.tar.gz https://github.com/libsdl-org/SDL/archive/refs/tags/re
     && cmake --build sdl-build \
     && cmake --install sdl-build \
     && cd / && rm -rf /build
+
+RUN git clone -q --depth 1 --branch v1.93.1 https://github.com/ocornut/imgui.git /opt/mingw-sysroot/include/imgui
 
 WORKDIR /src

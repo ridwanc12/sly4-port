@@ -77,6 +77,19 @@ void PadInput::handle(const SDL_Event& ev) {
     }
 }
 
+bool PadInput::wants_menu(const SDL_Event& ev) const {
+    if (ev.type == SDL_EVENT_KEY_DOWN) return ev.key.key == SDLK_F1 && !ev.key.repeat;
+    if (ev.type != SDL_EVENT_GAMEPAD_BUTTON_DOWN || !gamepad_ || ev.gbutton.which != id_) return false;
+    if (ev.gbutton.button == SDL_GAMEPAD_BUTTON_GUIDE) return true;
+    return ev.gbutton.button == SDL_GAMEPAD_BUTTON_START && SDL_GetGamepadButton(gamepad_, SDL_GAMEPAD_BUTTON_BACK);
+}
+
+void PadInput::set_menu(bool open) {
+    menu_ = open;
+    held_back_ = true;
+    if (open && gamepad_) SDL_RumbleGamepad(gamepad_, 0, 0, 0);
+}
+
 void PadInput::update(bool focused) {
     PadState s;
     if (gamepad_) {
@@ -108,7 +121,7 @@ void PadInput::update(bool focused) {
         const PadRumble r = pad_rumble();
         if (r.serial != rumble_serial_) {
             rumble_serial_ = r.serial;
-            if (vibration_) SDL_RumbleGamepad(gamepad_, uint16_t(r.large * 257), r.small ? 0xFFFF : 0, r.small || r.large ? 2000 : 0);
+            if (vibration_ && !menu_) SDL_RumbleGamepad(gamepad_, uint16_t(r.large * 257), r.small ? 0xFFFF : 0, r.small || r.large ? 2000 : 0);
         }
     }
     if (focused && !(SDL_GetModState() & SDL_KMOD_ALT)) {  // Alt+Enter and Alt+F4 are for the window
@@ -135,7 +148,8 @@ void PadInput::update(bool focused) {
         keys_axis(SDL_SCANCODE_J, SDL_SCANCODE_L, s.right_x);
         keys_axis(SDL_SCANCODE_I, SDL_SCANCODE_K, s.right_y);
     }
-    set_pad_state(s, PadSource::Device);
+    if (!menu_ && !s.digital1 && !s.digital2) held_back_ = false;
+    set_pad_state(held_back_ ? PadState{} : s, PadSource::Device);
 }
 
 }  // namespace sly4

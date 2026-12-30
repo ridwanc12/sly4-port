@@ -86,6 +86,7 @@
 #include "loader/image_report.h"
 #include "loader/nid.h"
 #include "pad_input.h"
+#include "menu.h"
 #include "settings.h"
 #include "memory/guest_memory.h"
 #include "rsx/rsx.h"
@@ -644,7 +645,7 @@ int main(int argc, char** argv) {
         args.audio = false;
     }
     const std::string settings_file = data_dir_of(args) + "/settings.ini";
-    const sly4::Settings settings = args.window ? sly4::load_settings(settings_file) : sly4::Settings{};
+    sly4::Settings settings = args.window ? sly4::load_settings(settings_file) : sly4::Settings{};
     bool fullscreen = args.fullscreen < 0 ? settings.fullscreen : args.fullscreen;
     if (args.window && !settings.vsync) args.vulkan.vsync = false;
     if (args.scale == 0) args.scale = args.window ? settings.scale : 1;
@@ -742,6 +743,19 @@ int main(int argc, char** argv) {
     bool running = true, ok = true;
     sly4::PadInput pad;
     pad.set_vibration(settings.vibration);
+    settings.fullscreen = fullscreen;
+    sly4::Menu menu;
+    menu.init(window, gpu);
+    const auto show_menu = [&](bool open) {
+        open ? menu.open() : menu.close();
+        pad.set_menu(open);
+        sly4::send_system_event(open ? sly4::SystemEvent::MenuOpen : sly4::SystemEvent::MenuClose);
+        open || !settings.fullscreen ? SDL_ShowCursor() : SDL_HideCursor();
+    };
+    const auto set_fullscreen = [&](bool on) {
+        settings.fullscreen = SDL_SetWindowFullscreen(window, on) ? on : !on;
+        settings.fullscreen && !menu.is_open() ? SDL_HideCursor() : SDL_ShowCursor();
+    };
     // The game's frame rate (its flips, not the window's presents) in the title, every
     // half second, and in the log every 10 s.
     auto fps_at = start;
@@ -755,15 +769,15 @@ int main(int argc, char** argv) {
         SDL_Event ev;
         while (SDL_PollEvent(&ev)) {
             pad.handle(ev);
+            menu.handle(ev);
+            if (pad.wants_menu(ev)) show_menu(!menu.is_open());
             switch (ev.type) {
                 case SDL_EVENT_QUIT:
                 case SDL_EVENT_WINDOW_CLOSE_REQUESTED: running = false; break;
                 case SDL_EVENT_KEY_DOWN:
                     if (ev.key.repeat || !(ev.key.key == SDLK_F11 || (ev.key.key == SDLK_RETURN && (ev.key.mod & SDL_KMOD_ALT)))) break;
-                    if (!SDL_SetWindowFullscreen(window, !fullscreen)) break;
-                    fullscreen = !fullscreen;
-                    fullscreen ? SDL_HideCursor() : SDL_ShowCursor();
-                    sly4::store_setting(settings_file, "fullscreen", fullscreen ? "on" : "off");
+                    set_fullscreen(!settings.fullscreen);
+                    sly4::store_setting(settings_file, "fullscreen", sly4::setting_value(settings, "fullscreen"));
                     break;
                 case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED: gpu.notify_resized(); break;
                 default: break;
@@ -780,12 +794,22 @@ int main(int argc, char** argv) {
         if (game) {
             const uint64_t flips = sly4::rsx::flip_count();
             const auto now = std::chrono::steady_clock::now();
-            if (flips == shown_flips && now - shown_at < std::chrono::milliseconds(100)) {
+            if (flips == shown_flips && now - shown_at < std::chrono::milliseconds(menu.is_open() ? 16 : 100)) {
                 sly4::host_sleep_us(1000);
                 continue;
             }
             shown_flips = flips;
             shown_at = now;
+        }
+        if (menu.is_open()) {
+            const sly4::Menu::Change change = menu.update(settings);
+            if (change.key == "fullscreen") set_fullscreen(settings.fullscreen);
+            if (change.key == "vsync") gpu.set_vsync(settings.vsync);
+            if (change.key == "vibration") pad.set_vibration(settings.vibration);
+            if (change.key == "volume") sly4::audio_set_volume(float(settings.volume) / 100);
+            if (change.store) sly4::store_setting(settings_file, change.key, sly4::setting_value(settings, change.key));
+            if (change.quit) break;
+            if (!menu.is_open()) show_menu(false);
         }
         if (!gpu.draw_frame(clear, g_renderer ? g_renderer->front() : sly4::VulkanContext::Source{})) {
             ok = false;
@@ -820,6 +844,7 @@ int main(int argc, char** argv) {
     // Guest threads (and the RSX thread drawing with the device) cannot be interrupted:
     // leave without waiting for them.
     if (game) stop_with_summary(ok ? game_status() : 1);
+    menu.shutdown();
     gpu.shutdown();
     SDL_DestroyWindow(window);
     SDL_Quit();

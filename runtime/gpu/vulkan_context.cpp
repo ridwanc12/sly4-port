@@ -450,12 +450,41 @@ bool VulkanContext::draw_frame(const std::array<float, 4>& rgba, const Source& s
                        VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &blit, VK_FILTER_LINEAR);
     }
 
+    if (overlay) {
+        VkImageMemoryBarrier2 to_draw = barriers[0];
+        to_draw.srcStageMask = VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT;
+        to_draw.srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
+        to_draw.dstStageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
+        to_draw.dstAccessMask = VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT;
+        to_draw.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+        to_draw.newLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+        dep.imageMemoryBarrierCount = 1;
+        dep.pImageMemoryBarriers = &to_draw;
+        vkCmdPipelineBarrier2(f.cmd, &dep);
+        VkRenderingAttachmentInfo to{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
+        to.imageView = views_[image];
+        to.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+        to.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+        to.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+        VkRenderingInfo pass{VK_STRUCTURE_TYPE_RENDERING_INFO};
+        pass.renderArea = {{0, 0}, extent_};
+        pass.layerCount = 1;
+        pass.colorAttachmentCount = 1;
+        pass.pColorAttachments = &to;
+        vkCmdBeginRendering(f.cmd, &pass);
+        {
+            std::lock_guard<std::mutex> lk(queue_lock_);  // the overlay may send a new font picture to the queue
+            overlay(f.cmd);
+        }
+        vkCmdEndRendering(f.cmd);
+    }
+
     VkImageMemoryBarrier2 to_present = barriers[0];
-    to_present.srcStageMask = VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT;
-    to_present.srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
+    to_present.srcStageMask = overlay ? VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT : VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT;
+    to_present.srcAccessMask = overlay ? VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT : VK_ACCESS_2_TRANSFER_WRITE_BIT;
     to_present.dstStageMask = VK_PIPELINE_STAGE_2_NONE;
     to_present.dstAccessMask = 0;
-    to_present.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+    to_present.oldLayout = overlay ? VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL : VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
     to_present.newLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
     dep.imageMemoryBarrierCount = 1;
     dep.pImageMemoryBarriers = &to_present;

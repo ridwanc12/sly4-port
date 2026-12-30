@@ -51,6 +51,8 @@ bool load_device(VkDevice device, const char** missing) {
     return true;
 }
 
+PFN_vkVoidFunction instance_function(VkInstance instance, const char* name) { return g_get_instance_proc_addr(instance, name); }
+
 const char* result_name(VkResult r) {
     switch (r) {
 #define SLY4_CASE(x) \

@@ -1,10 +1,12 @@
 // System utilities: cellSysutil (callbacks, system parameters, video/audio output,
 // cache, dialogs), cellSysutilAvconfExt, cellSysmodule, cellRtc, and the network/NP
 // libraries in their "offline" state.
+#include <algorithm>
 #include <chrono>
 #include <ctime>
 #include <mutex>
 #include <set>
+#include <vector>
 
 #include "kernel/boss_trace.h"
 #include "kernel/goal_trace.h"
@@ -30,6 +32,7 @@ struct Callback {
 };
 std::mutex g_cb_lock;
 Callback g_callbacks[4];
+std::vector<SystemEvent> g_events;  // not told yet
 
 void cellSysutilRegisterCallback(PPUContext& c, GuestMemory&) {
     const uint32_t slot = a32(c, 3);
@@ -51,8 +54,23 @@ void cellSysutilUnregisterCallback(PPUContext& c, GuestMemory&) {
     g_callbacks[slot] = {};
     c.gpr[3] = CELL_OK;
 }
-// No system events yet (XMB, exit request...): nothing to deliver.
+void tell_events(PPUContext& c, GuestMemory& m) {
+    std::vector<SystemEvent> events;
+    Callback callbacks[4];
+    {
+        std::lock_guard<std::mutex> g(g_cb_lock);
+        events.swap(g_events);
+        std::copy(std::begin(g_callbacks), std::end(g_callbacks), callbacks);
+    }
+    for (const SystemEvent e : events)
+        for (const Callback& to : callbacks) {
+            if (!to.func) continue;
+            c.gpr[3] = uint32_t(e), c.gpr[4] = 0, c.gpr[5] = to.userdata;
+            call_guest(c, m, to.func);
+        }
+}
 void cellSysutilCheckCallback(PPUContext& c, GuestMemory& m) {
+    tell_events(c, m);
     dev_tick(c, m);
     boss_trace_tick(c, m);
     goal_trace_tick(c, m);
@@ -224,6 +242,11 @@ void sys_net_errno_loc(PPUContext& c, GuestMemory&) {
 }
 
 }  // namespace
+
+void send_system_event(SystemEvent e) {
+    std::lock_guard<std::mutex> g(g_cb_lock);
+    g_events.push_back(e);
+}
 
 HleModule hle_cell_sysutil() {
     return {"cellSysutil",

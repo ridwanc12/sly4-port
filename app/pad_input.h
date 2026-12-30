@@ -20,6 +20,10 @@ public:
     void update(bool focused);         // reads the devices into the pad state; vibration
     const char* gamepad_name() const;
     void set_vibration(bool on) { vibration_ = on; }
+    // The game sees no button while the menu is open, and after it not before all are up again.
+    void set_menu(bool open);
+    // F1, the PS or guide button, or Start while Select is held.
+    bool wants_menu(const SDL_Event& ev) const;
 
 private:
     void open(SDL_JoystickID id);
@@ -27,6 +31,7 @@ private:
     SDL_JoystickID id_ = 0;
     uint32_t rumble_serial_ = 0;
     bool vibration_ = true;
+    bool menu_ = false, held_back_ = false;
 };
 
 }  // namespace sly4

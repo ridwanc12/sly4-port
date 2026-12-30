@@ -205,6 +205,10 @@ struct AudioOptions {
     float volume = 1;  // of the output only, not of the WAV
 };
 void audio_configure(const AudioOptions& o);
+void audio_set_volume(float volume);
+// What the console tells the game: it should end, or the menu of the console opens (the game pauses) or closes.
+enum class SystemEvent : uint32_t { ExitGame = 0x101, MenuOpen = 0x131, MenuClose = 0x132 };
+void send_system_event(SystemEvent e);
 // Frequency of the display the game sees, set before the game starts (59.94 Hz without it).
 void set_vblank_hz(double hz);
 double vblank_hz();

@@ -1,6 +1,6 @@
 #!/bin/bash
 # setup.sh ["PATH TO YOUR PS3_GAME FOLDER"]: builds the game from your own disc copy. Run it in Git Bash.
-# It downloads only the compiler, SDL3 and the Vulkan headers. You can run it again, it skips what is done.
+# It downloads only the compiler, SDL3, the Vulkan headers and Dear ImGui. You can run it again, it skips what is done.
 cd "$(dirname "$0")/.." || exit 1
 stop() { echo; echo "Stopped: $1"; shift; for l; do echo "  $l"; done; exit 1; }
 sum() { sha256sum "$1" | cut -d' ' -f1; }
@@ -36,6 +36,10 @@ fetch() {  # URL SHA256 FILE
   echo "downloading $3"; curl -fL --progress-bar -o "deps/$3" "$1" || stop "the download of $3 failed."
   [ "$(sum "deps/$3")" = "$2" ] || stop "deps/$3 is damaged or has changed. Delete it and try again."
 }
+source_code() {  # FOLDER URL TAG COMMIT
+  [ -d "deps/$1" ] || git clone -q --depth 1 --branch "$3" "$2" "deps/$1" 2> /dev/null
+  [ "$(git -C "deps/$1" rev-parse HEAD)" = "$4" ] || stop "deps/$1 is not the expected version. Delete the folder and try again."
+}
 step "Compiler and libraries"
 mkdir -p deps
 if [ -z "$SLY4_LLVM_MINGW" ] || [ ! -d "$SLY4_LLVM_MINGW" ]; then
@@ -58,11 +62,10 @@ if [ ! -f deps/sysroot/lib/libSDL3.a ]; then
     cmake --build deps/sdl-build && cmake --install deps/sdl-build; } > deps/sdl.log 2>&1 || stop "SDL3 did not build, see deps/sdl.log"
 fi
 if [ ! -f deps/sysroot/include/vulkan/vulkan.h ]; then
-  c=2cd90f9d20df57eac214c148f3aed885372ddcfe
-  [ -d deps/Vulkan-Headers ] || git clone -q --depth 1 --branch v1.4.321 https://github.com/KhronosGroup/Vulkan-Headers.git deps/Vulkan-Headers 2> /dev/null
-  [ "$(git -C deps/Vulkan-Headers rev-parse HEAD)" = $c ] || stop "deps/Vulkan-Headers is not the expected version. Delete the folder and try again."
+  source_code Vulkan-Headers https://github.com/KhronosGroup/Vulkan-Headers.git v1.4.321 2cd90f9d20df57eac214c148f3aed885372ddcfe
   cp -r deps/Vulkan-Headers/include/vulkan deps/Vulkan-Headers/include/vk_video deps/sysroot/include/
 fi
+source_code imgui https://github.com/ocornut/imgui.git v1.93.1 1ddd7ee13d12cf2663ca175141e38398fab39711
 echo "ok"
 
 step "Translator"

@@ -66,6 +66,7 @@ GuestAddr port_buffer(uint32_t n) { return g.buffers + kPortBytes * n; }
 
 // Where the mixed sound goes.
 struct Output {
+    std::mutex volume_lock;  // options.volume, and stream while it opens
     AudioOptions options;
     SDL_AudioStream* stream = nullptr;
     FILE* wav = nullptr;
@@ -92,6 +93,7 @@ void wav_header(FILE* f, uint64_t frames) {
 
 void open_output() {
     if (g_out.options.output) {
+        const std::lock_guard<std::mutex> lock(g_out.volume_lock);
         const SDL_AudioSpec spec{SDL_AUDIO_F32, 2, int(kRate)};
         g_out.stream = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, nullptr, nullptr);
         if (!g_out.stream) {
@@ -399,6 +401,11 @@ HleModule hle_cell_audio() {
 }
 
 void audio_configure(const AudioOptions& o) { g_out.options = o; }
+void audio_set_volume(float volume) {
+    const std::lock_guard<std::mutex> lock(g_out.volume_lock);
+    g_out.options.volume = volume;
+    if (g_out.stream) SDL_SetAudioStreamGain(g_out.stream, volume);
+}
 
 void audio_summary() {
     if (!g.buffers) return;

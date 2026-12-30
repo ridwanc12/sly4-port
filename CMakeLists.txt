@@ -20,6 +20,7 @@ endif()
 # SDL3 (static) and the Vulkan headers come from the toolchain sysroot.
 find_package(SDL3 REQUIRED CONFIG COMPONENTS SDL3-static)
 find_path(VULKAN_HEADERS_DIR vulkan/vulkan.h REQUIRED)
+find_path(IMGUI_DIR imgui.h PATHS ${CMAKE_SOURCE_DIR}/deps/imgui ${SLY4_SYSROOT}/include/imgui NO_CMAKE_FIND_ROOT_PATH REQUIRED)
 
 # Vulkan structs are written as `VkFoo info{VK_STRUCTURE_TYPE_FOO}`: the remaining
 # members are value-initialised on purpose, so the missing-initializer warning is noise.

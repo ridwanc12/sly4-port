@@ -13,6 +13,16 @@ TEST(settings_default_text_gives_the_defaults) {
     CHECK_EQ(a.volume, b.volume);
 }
 
+TEST(settings_values_come_back_from_their_text) {
+    Settings s;
+    s.fullscreen = s.vsync = s.vibration = false, s.scale = 1.5, s.volume = 35;
+    std::string text = default_settings_text();
+    for (const char* key : {"fullscreen", "scale", "vsync", "vibration", "volume"}) text = with_setting(text, key, setting_value(s, key));
+    const Settings back = parse_settings(text);
+    CHECK(!back.fullscreen && !back.vsync && !back.vibration && back.scale == 1.5 && back.volume == 35);
+    CHECK_EQ(setting_value(Settings(), "scale"), std::string("auto"));
+}
+
 TEST(settings_read_values_and_keep_defaults_for_bad_ones) {
     const Settings s = parse_settings("  fullscreen=off\r\nscale = 2\n# vsync = off\nvibration = maybe\nvolume = 250\nother = 1\nvolume = 40");
     CHECK_EQ(s.fullscreen, false);

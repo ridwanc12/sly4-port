@@ -72,16 +72,16 @@ Any controller that SDL knows should work, including PlayStation and Xbox ones. 
 | F, G | L3, R3 |
 | Arrows | D-pad |
 | Enter or Esc, Space | Start, Select |
+| F1 | Settings |
 | Alt+Enter or F11 | Full screen or window |
 | Alt+F4 | Quit |
 
-The game starts in full screen, and the picture size fits your screen. You can change that, the volume, the vibration and vsync in `data/settings.ini`, which appears after the first start. Only 1080p has been tested properly.
+F1 opens the settings and pauses the game. On a controller it's the PS or guide button, or Start while you hold Select. You can change the picture size, full screen, vsync, the volume and the vibration there. The same settings are in `data/settings.ini`. Only 1080p has been tested properly.
 
 ## Known problems
 
 - The game froze once in episode 2 during a test. It hasn't happened again, and the cause isn't certain.
 - A new visual effect can cause a very short pause the first time it shows up. After that it's stored.
-- The settings are only in a file, there is no menu yet.
 
 If you find something else, open an issue with your PC's specs, where in the game it happened and the text from the window. Please don't attach files from the game.
 
@@ -103,7 +103,7 @@ The setup installs a commit check that rejects game files, and GitHub runs the s
 
 - Based on [sly4-port](https://github.com/mvieira-hub/sly4-port) by Matheus Vieira.
 - [SMAA](https://github.com/iryoku/smaa) by Jorge Jimenez, Jose I. Echevarria, Belen Masia, Fernando Navarro and Diego Gutierrez smooths the edges.
-- [SDL](https://libsdl.org) handles the window, sound and controllers, and [LLVM MinGW](https://github.com/mstorsjo/llvm-mingw) by Martin Storsjö compiles everything.
+- [SDL](https://libsdl.org) handles the window, sound and controllers, [Dear ImGui](https://github.com/ocornut/imgui) by Omar Cornut draws the settings menu, and [LLVM MinGW](https://github.com/mstorsjo/llvm-mingw) by Martin Storsjö compiles everything.
 - The [RPCS3](https://rpcs3.net) team, for documenting how the PS3 works.
 
 The code is under the [MIT license](LICENSE), and SMAA has [its own](runtime/gpu/smaa/LICENSE.txt).

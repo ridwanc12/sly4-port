@@ -5,6 +5,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <sstream>
 
 #include "core/log.h"
 
@@ -67,7 +68,7 @@ Settings parse_settings(const std::string& text) {
 }
 
 std::string default_settings_text() {
-    return "# Settings of Sly 4. Changes work from the next start.\r\n"
+    return "# Settings of Sly 4. Changes in this file work from the next start. F1 opens the same settings in the game.\r\n"
            "\r\n"
            "# on = the whole screen, off = a window. Alt+Enter changes it in the game.\r\n"
            "fullscreen = on\r\n"
@@ -104,6 +105,16 @@ Settings load_settings(const std::string& path) {
     if (!std::filesystem::exists(std::filesystem::path(path), ec) && !write_file(path, default_settings_text()))
         SLY4_WARN("settings: cannot write %s", path.c_str());
     return parse_settings(read_file(path));
+}
+
+std::string setting_value(const Settings& s, const std::string& key) {
+    if (key == "volume") return std::to_string(s.volume);
+    if (key == "scale") {
+        std::ostringstream text;
+        text << s.scale;
+        return s.scale > 0 ? text.str() : "auto";
+    }
+    return (key == "fullscreen" ? s.fullscreen : key == "vsync" ? s.vsync : s.vibration) ? "on" : "off";
 }
 
 void store_setting(const std::string& path, const std::string& key, const std::string& value) {

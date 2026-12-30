@@ -4,6 +4,7 @@
 
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <mutex>
 #include <string>
 #include <vector>
@@ -36,8 +37,12 @@ public:
     // error (device lost...).
     bool draw_frame(const std::array<float, 4>& rgba, const Source& source);
     bool draw_frame(const std::array<float, 4>& rgba) { return draw_frame(rgba, Source()); }
+    // Draws on top of the picture, in a rendering pass of its own.
+    std::function<void(VkCommandBuffer)> overlay;
+    void set_vsync(bool on) { options_.vsync = on, resize_pending_ = true; }
 
     // For the renderer: the device and the queue, which is shared (submit under queue_lock).
+    VkInstance instance() const { return instance_; }
     VkDevice device() const { return device_; }
     VkPhysicalDevice physical_device() const { return physical_; }
     VkQueue queue() const { return queue_; }
@@ -51,9 +56,9 @@ public:
     VkFormat swapchain_format() const { return format_.format; }
     VkExtent2D swapchain_extent() const { return extent_; }
     VkPresentModeKHR present_mode() const { return present_mode_; }
+    static constexpr uint32_t kFramesInFlight = 2;
 
 private:
-    static constexpr uint32_t kFramesInFlight = 2;
 
     struct Frame {
         VkCommandPool pool = VK_NULL_HANDLE;

@@ -122,6 +122,7 @@ SLY4_VK_DEVICE_FUNCS(SLY4_VK_DECLARE)
 bool load_global(PFN_vkGetInstanceProcAddr get_instance_proc_addr, const char** missing);
 bool load_instance(VkInstance instance, const char** missing);
 bool load_device(VkDevice device, const char** missing);
+PFN_vkVoidFunction instance_function(VkInstance instance, const char* name);
 
 const char* result_name(VkResult r);
 
