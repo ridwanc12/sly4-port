@@ -37,10 +37,12 @@ namespace {
 
 constexpr GuestAddr kEpisodeManager = 0xF64C20, kGame = 0xF65CA0, kFrameTime = 0x11DE098, kRefreshesPerFrame = 0x10F0E68;
 constexpr uint32_t kUpdate = 0x10, kSetState = 0x68, kSetUpdate = 0x326A58, kEachFrame = 6;
+constexpr GuestAddr kMarkerStartsJob = 0x2E1E98;  // (manager, marker, job, goal, hub, hideout)
 constexpr GuestAddr kSendEvent = 0x482D34, kScoreTypes = 0xF65BF8;  // (game, player, event); 32 hashes
 constexpr GuestAddr kTimers = 0x1164AA0;
 constexpr uint32_t kScoreTable = 0xB1F168;
 constexpr size_t kSlots = 64;
+constexpr uint32_t kJobSize = 536;
 
 std::string g_path;
 FILE* g_file = nullptr;
@@ -191,6 +193,8 @@ struct Walk {
     double since = 0, begun = 0, queued = 0;  // queued: since when the cutscene queue has not changed
     std::map<int, int> failures;
     uint32_t before = 0;  // the job that was there when the next one was started
+    bool story = false;
+    uint32_t wanted = 0;  // the job that a marker starts now
 };
 Walk g_walk;
 int g_queue_since = 0;  // the frame of the last change of the cutscene queue
@@ -220,8 +224,19 @@ void end_cutscenes(GuestMemory& m, uint32_t game) {
     }
 }
 
+// The jobs of the story in the save that is in use, one digit for each: 1 = open, 2 = done. Empty without a save.
+std::string jobs_of_save(GuestMemory& m, uint32_t game, uint32_t jobs) {
+    constexpr uint32_t kSlot = 0x1070, kSlotSize = 0xFD8, kJobStates = 0x220, kStoryJobs = 42, kNoSlot = 0xFF;
+    const uint32_t slot = rb(m, game + kSlot), at = game + slot * kSlotSize + kJobStates;
+    std::string states;
+    for (uint32_t i = 0; slot != kNoSlot && i < kStoryJobs; ++i) states += char('0' + std::min<int>(rb(m, at + rb(m, jobs + i * kJobSize + 0x1F6)), 9));
+    static std::string told;
+    if (states != told) SLY4_INFO("story: %d jobs done, %s", int(std::count(states.begin(), states.end(), '2')), states.c_str());
+    return told = states;
+}
+
 void walk(PPUContext& c, GuestMemory& m, uint32_t game) {
-    constexpr double kStuck = 12, kLoading = 60, kAfterJob = 8;
+    constexpr double kStuck = 12, kLoading = 60, kAfterJob = 8, kJobEnds = 90;
     // A level load is one long frame. It counts little, or the walk would jump into a level that is not ready.
     constexpr double kLongestFrame = 0.1;
     static const double start = seconds();
@@ -230,25 +245,50 @@ void walk(PPUContext& c, GuestMemory& m, uint32_t game) {
     t += std::min(real - std::exchange(last, real), kLongestFrame);
     if (g_walk.job < 0) return;
     if (g_walk.started && g_queue && g_frame - g_queue_since > (g_walk.scenes ? kSceneFrames : kCutsceneFrames)) end_cutscenes(m, game);
+    const uint32_t manager = rd(m, kEpisodeManager), jobs = rd(m, manager + 28);
+    const auto start_job = [&](bool first) {
+        if (!g_walk.story) return dev_start_job(c, m, g_walk.job);
+        if (first) return true;
+        g_walk.wanted = jobs + uint32_t(g_walk.job) * kJobSize;
+        dev_call(c, m, kMarkerStartsJob, {manager, 0, g_walk.wanted, 0, 0, 0});
+        return true;
+    };
+    const std::string saved = g_walk.story ? jobs_of_save(m, game, jobs) : "";
     const auto next_job = [&](bool first) {
-        if (!dev_can_jump(m)) return;
+        if (g_walk.story ? !first && g_queue != 0 : !dev_can_jump(m)) return;
         dev_place("", 0);
         g_walk.started = true;
         if (!first) ++g_walk.job;
-        if (g_walk.job > g_walk.last || !dev_start_job(c, m, g_walk.job)) {
+        if (g_walk.job > g_walk.last || !start_job(first)) {
             g_walk.job = -1;
             SLY4_INFO("walk: over");
             return kernel().request_exit(0);
         }
         SLY4_INFO("walk: %.1f s job %d", t - start, g_walk.job);
-        g_walk.before = g_job;
+        g_walk.before = g_walk.story ? 0 : g_job;
         g_walk.failures.clear();
         g_walk.queued = t;
         g_walk.active = g_walk.reached = -1, g_walk.busy = g_walk.completed = 0, g_walk.since = g_walk.begun = t;
     };
     if (!g_walk.started) {
-        if (dev_title_seen()) next_job(true);
+        if (!g_walk.story) {
+            if (dev_title_seen()) next_job(true);
+        } else if (g_job) {
+            g_walk.job = int((g_job - jobs) / kJobSize);
+            next_job(true);
+        } else if (static double loaded = -1; saved.find_first_of("12") != std::string::npos) {  // a loaded game stands in the hideout or in the free world
+            constexpr double kSettles = 25;
+            if (loaded < 0 || g_queue) loaded = t;
+            if (t - loaded < kSettles) return;
+            g_walk.job = int(std::min({saved.find('1'), saved.find('0'), saved.size()})) - 1;
+            next_job(false);
+        }
         return;
+    }
+    if (g_walk.wanted) {
+        if (g_job != g_walk.wanted && t - g_walk.begun < kLoading) return;
+        if (g_job != g_walk.wanted) SLY4_ERROR("story: %.1f s the marker of job %d does nothing", t - start, g_walk.job);
+        g_walk.wanted = 0, g_walk.since = t;
     }
     if (g_walk.before && g_job == g_walk.before && t - g_walk.begun < 20) return;
     g_walk.before = 0;
@@ -310,7 +350,11 @@ void walk(PPUContext& c, GuestMemory& m, uint32_t game) {
         wait = 60;
     }
     const int updates = g_walk.failures[active] >= 2 ? 5 : g_walk.updates;
-    if (n && complete == int(n) && t - g_walk.since > 1) return next_job(false);
+    if (n && complete == int(n)) {
+        if (t - g_walk.since < (g_walk.story ? kJobEnds : 1)) return;
+        if (g_walk.story) SLY4_ERROR("story: %.1f s job %d does not end by itself", t - start, g_walk.job);
+        return next_job(false);
+    }
     if (active >= 0 && g_walk.busy >= updates && !g_walk.completed && !g_queue) {
         const uint32_t goal = rd(m, list + uint32_t(active) * 4);
         std::fprintf(line('X'), "%d\n", active);
@@ -395,7 +439,10 @@ bool goal_walk(const std::string& spec) {
     const size_t comma = spec.find(',');
     if (comma == std::string::npos) return false;
     std::sscanf(spec.c_str(), "%d:%d", &g_walk.job, &g_walk.first_goal);
-    return std::sscanf(spec.c_str() + comma + 1, "%d,%d,%d", &g_walk.last, &g_walk.updates, &g_walk.scenes) >= 1;
+    int story = 0;
+    const bool ok = std::sscanf(spec.c_str() + comma + 1, "%d,%d,%d,%d", &g_walk.last, &g_walk.updates, &g_walk.scenes, &story) >= 1;
+    g_walk.story = story;
+    return ok;
 }
 
 void goal_trace(const std::string& file) { g_path = file; }
