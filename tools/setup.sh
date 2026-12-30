@@ -89,6 +89,6 @@ tools/build.sh conf || stop "the build failed, see out/build.txt"
 build/rel/sly4_tests.exe > out/tests.txt 2>&1 || stop "a test failed, see out/tests.txt"
 python tools/effects.py setup --psarc "$game/USRDIR/Sly4.psarc" --eboot work/EBOOT.elf > out/effects.txt || stop "the picture effects could not be prepared"
 w=$(cygpath -w "$PWD"); W=$(cygpath -w "$game")
-printf '@echo off\r\ncd /d "%s"\r\nbuild\\rel\\sly4.exe --game "%s" --eboot work\\EBOOT.elf --firmware work\\firmware --data data %%*\r\nif errorlevel 1 pause\r\n' "$w" "$W" > "Play Sly 4.cmd"
+printf '@echo off\r\ncd /d "%s"\r\nstart "" build\\rel\\sly4.exe --game "%s" --eboot work\\EBOOT.elf --firmware work\\firmware --data data %%*\r\n' "$w" "$W" > "Play Sly 4.cmd"
 [ -d .git/hooks ] && [ ! -f .git/hooks/pre-commit ] && cp tools/hooks/pre-commit .git/hooks/
 echo; echo "Done. Start the game with \"Play Sly 4.cmd\"."

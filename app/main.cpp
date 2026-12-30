@@ -510,6 +510,28 @@ bool start_presses(const std::string& spec) {
     return true;
 }
 
+std::string g_log_file;  // empty when the output goes to a console or another program
+
+// Started with a double click the program has no output, so the log goes into the data folder. The one of the run before stays too.
+void log_to_file(const std::string& folder) {
+#ifdef _WIN32
+    if (GetFileType(GetStdHandle(STD_ERROR_HANDLE)) != FILE_TYPE_UNKNOWN) return;
+    const std::filesystem::path file = std::filesystem::path(folder) / "log.txt";
+    std::error_code ec;
+    std::filesystem::create_directories(folder, ec);
+    std::filesystem::rename(file, std::filesystem::path(folder) / "log_before.txt", ec);
+    if (std::freopen(file.string().c_str(), "w", stderr)) g_log_file = file.string();
+#endif
+}
+
+void tell_failure() {
+#ifdef _WIN32
+    if (g_log_file.empty()) return;
+    const std::string text = "The game stopped because of an error. The report is in\n\n" + g_log_file + "\n\nPlease add this file when you open an issue.";
+    MessageBoxA(nullptr, text.c_str(), kTitle, MB_ICONERROR | MB_SETFOREGROUND | MB_TOPMOST);
+#endif
+}
+
 [[noreturn]] void stop_with_summary(int code) {
     if (g_kernel) g_kernel->print_summary();
     sly4::spu_native_summary();
@@ -520,6 +542,7 @@ bool start_presses(const std::string& spec) {
             dump_range(g_dump_mem.substr(at, end - at));
         }
     std::fflush(stderr);
+    if (code) tell_failure();
     std::_Exit(code);
 }
 
@@ -622,13 +645,10 @@ void ask_for_the_processor() {
 }
 #endif
 
-int main(int argc, char** argv) {
-#ifdef _WIN32
-    SetConsoleOutputCP(CP_UTF8);  // log messages are UTF-8 (Portuguese accents)
-    ask_for_the_processor();
-#endif
+int run(int argc, char** argv) {
     Args args;
     if (!parse_args(argc, argv, args)) return 2;
+    if (args.window) log_to_file(data_dir_of(args));
     SLY4_INFO("sly4 %s, native port", "0.0.7");
 
     sly4::GuestMemory mem;
@@ -849,4 +869,14 @@ int main(int argc, char** argv) {
     SDL_DestroyWindow(window);
     SDL_Quit();
     return ok ? 0 : 1;
+}
+
+int main(int argc, char** argv) {
+#ifdef _WIN32
+    SetConsoleOutputCP(CP_UTF8);
+    ask_for_the_processor();
+#endif
+    const int code = run(argc, argv);
+    if (code) tell_failure();
+    return code;
 }

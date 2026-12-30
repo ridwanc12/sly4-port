@@ -21,6 +21,6 @@ endif()
 # Every thread of the game gets this stack. Translated functions need more of it than the
 # console does, and only the part in use takes memory.
 target_link_options(sly4 PRIVATE -static -static-libgcc -static-libstdc++ -Wl,--stack,16777216)
-# Console subsystem while the port is in development: logs go to the terminal.
-target_link_options(sly4 PRIVATE -mconsole)
+# No console window. The log goes to the program that reads the output, or into the data folder.
+target_link_options(sly4 PRIVATE -mwindows)
 set_target_properties(sly4 PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})

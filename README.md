@@ -83,7 +83,7 @@ F1 opens the settings and pauses the game. On a controller it's the PS or guide 
 - The game froze once in episode 2 during a test. It hasn't happened again, and the cause isn't certain.
 - A new visual effect can cause a very short pause the first time it shows up. After that it's stored.
 
-If you find something else, open an issue with your PC's specs, where in the game it happened and the text from the window. Please don't attach files from the game.
+If you find something else, open an issue with your PC's specs, where in the game it happened and the file `data/log.txt`. Please don't attach files from the game.
 
 ## Questions
 
