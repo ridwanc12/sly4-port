@@ -39,6 +39,10 @@ using namespace sly4::vk;
 using namespace nv4097;
 
 constexpr VkDeviceSize kRingSize = 128ull << 20;
+// The PS3 holds less than this at a time. Cards may allow only 4096 allocations.
+constexpr size_t kMostTextures = 2400;
+constexpr VkDeviceSize kMostTextureBytes = 1ull << 30;
+constexpr uint64_t kTextureRest = 600;  // flips a texture must be unused before it can go
 constexpr uint32_t kMaxSets = 4096;
 constexpr uint32_t kDrawsPerSubmission = 64;  // the least worth handing to the GPU before the frame ends
 constexpr VkDeviceSize kFsConstantsRange = 32768;  // all a program of the largest size can hold, and the alpha reference
@@ -66,6 +70,8 @@ struct Image {
     uint64_t hash = 0;          // textures: hash of the guest bytes uploaded
     uint64_t watched = 0;  // textures: WriteWatch stamp of the last check
     uint64_t hashed_flip = ~0ull;  // textures: the frame the bytes were last hashed in
+    uint64_t used_flip = 0;        // textures: the frame of the last use
+    VkDeviceSize bytes = 0;        // on the card
     GuestAddr src = 0;
     uint32_t src_size = 0;      // textures: the guest bytes they come from
     // Surfaces: where the up-to-date copy is. gpu_dirty: drawn since guest memory was last
@@ -289,6 +295,7 @@ public:
     bool scaled_copy(GuestMemory& mem, const ScaledCopy& c) override;
     bool scaled_depth_copy(const ScaledCopy& c);
     bool ready_depth_pass();
+    void limit_textures();
     bool draw_depth(Image& from, const DepthPass::Rect& src, Image& to, const DepthPass::Rect& dst);
     Image* surface_holding(GuestAddr ea, uint32_t pitch, uint32_t& x, uint32_t& y, GuestAddr& base, bool depth = false);
     void invalidate(GuestAddr ea, uint32_t size) override;
@@ -391,6 +398,9 @@ private:
     };
     Unit units_[kTextureUnits];
     uint64_t texture_epoch_ = 1;
+    uint64_t textures_dropped_ = 0;
+    size_t most_textures_ = 0;
+    VkDeviceSize most_texture_bytes_ = 0;
     bool from_memory_ = false;  // texture() returned an image of plain memory
 
     struct Rules {
@@ -615,6 +625,7 @@ std::unique_ptr<Image> Renderer::make_image(uint32_t w, uint32_t h, VkFormat f, 
     ai.memoryTypeIndex = memory_type(req.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
     if (ai.memoryTypeIndex == UINT32_MAX) ai.memoryTypeIndex = memory_type(req.memoryTypeBits, 0);
     if (!ok(vkAllocateMemory(dev_, &ai, nullptr, &img->memory), "vkAllocateMemory")) return nullptr;
+    img->bytes = req.size;
     vkBindImageMemory(dev_, img->image, img->memory, 0);
     VkImageViewCreateInfo vi{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
     vi.image = img->image;
@@ -2318,6 +2329,7 @@ void Renderer::draw(GuestMemory& mem, const State& s, const DrawCommand& d) {
                           : fk.texture_dims[t] == 3 ? dummy3d_.get()
                                                     : dummy2d_.get();
             }
+            img->used_flip = flips_;
             unit.regs = tex;
             unit.image_id = img->id;
             unit.info = {sampler(tex), img->view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
@@ -2507,8 +2519,33 @@ void Renderer::present_from(Image* src, GuestMemory& mem, const DisplayBuffer& d
     front_source_ = {front->image, front->real_width, front->real_height};
 }
 
+// A new level brings other textures at other places, and the old ones would stay for ever.
+void Renderer::limit_textures() {
+    VkDeviceSize bytes = 0;
+    std::vector<std::pair<uint64_t, const TextureKey*>> old;
+    for (const auto& [key, img] : textures_) {
+        if (!img) continue;
+        bytes += img->bytes;
+        if (img->used_flip + kTextureRest < flips_) old.push_back({img->used_flip, &key});
+    }
+    most_textures_ = std::max(most_textures_, textures_.size());
+    most_texture_bytes_ = std::max(most_texture_bytes_, bytes);
+    if (textures_.size() <= kMostTextures && bytes <= kMostTextureBytes) return;
+    std::sort(old.begin(), old.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+    for (const auto& [used, key] : old) {
+        if (textures_.size() <= kMostTextures * 3 / 4 && bytes <= kMostTextureBytes * 3 / 4) break;
+        const auto it = textures_.find(*key);
+        bytes -= it->second->bytes;
+        retired_.push_back(std::move(it->second));
+        textures_.erase(it);
+        ++textures_dropped_;
+    }
+    ++texture_epoch_;
+}
+
 void Renderer::flip(GuestMemory& mem, const State&, uint32_t buffer) {
     ++flips_;
+    if (flips_ % 60 == 0) limit_textures();
     ++texture_epoch_;  // the bytes of every texture are checked again
     end_rendering();
     const DisplayBuffer db = display_buffer(buffer);
@@ -2549,6 +2586,8 @@ void Renderer::summary() {
               " surfaces overwritten by the CPU; %.1f GiB of textures checked, %.1f GiB of vertices copied",
               draws_, skipped_, pipelines_.size(), modules_.size(), texture_uploads_, surfaces_.size(), flushes_, gpu_copies_,
               cpu_overwrites_, double(hashed_bytes_) / double(1u << 30), double(vertex_bytes_) / double(1u << 30));
+    SLY4_INFO("RSX/Vulkan: at most %zu textures and %.0f MiB of them on the card at a time, %" PRIu64 " old ones removed", most_textures_,
+              double(most_texture_bytes_) / double(1u << 20), textures_dropped_);
     SLY4_INFO("RSX/Vulkan: %s", store_->summary().c_str());
     if (smoothed_) SLY4_INFO("RSX/Vulkan: edges smoothed in %" PRIu64 " pictures", smoothed_);
     store_->save_driver_cache();
