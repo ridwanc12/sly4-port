@@ -233,6 +233,18 @@
  "log": [
   [
    "2026-12-30",
+   "The brightness slider of the game works, and messages of the console appear and can be answered."
+  ],
+  [
+   "2026-12-30",
+   "Damaged saves are found. The game then shows its own message instead of starting a new story without a word."
+  ],
+  [
+   "2026-12-30",
+   "Random play in episodes 1 to 4 in more than 140 places ends without a crash. The last fight of episode 3 has up to 77 late pictures in 40 seconds and is now being looked at."
+  ],
+  [
+   "2026-12-30",
    "Random play jumped to 73 places in the jobs of episodes 1 and 2 and pressed buttons there for 20 seconds each. No crash, and the speed stayed at the 60 or 30 fps that the game asks for."
   ],
   [
