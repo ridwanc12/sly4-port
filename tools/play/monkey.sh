@@ -1,5 +1,5 @@
 #!/bin/bash
-# monkey.sh NAME SEED SECONDS PLACE... : random play in each place ("14:hub", "14:hideout", "14", "14:5"), the same buttons for the same SEED.
+# monkey.sh NAME SEED SECONDS PLACE... : random play in each place ("14:hub", "14:hideout", "14", and ":5" for a goal of the job before it), the same buttons for the same SEED.
 # MENU=1 also opens the menus of the game. Use at most 400 SECONDS, the list of buttons has to fit into one command. Pictures, one each 10 s: out/pic_NAME
 . "$(dirname "$0")/../env.sh"; n=$1; s=$2; t=$3; shift 3; w=
 for j; do [ -z "$w" ] && w="$j@title" || w="$w,$j@+$t"; done
@@ -32,5 +32,5 @@ PY
 )
 rm -rf "out/pic_$n"; mkdir -p "out/pic_$n"
 tools/play/run.sh "$n" $((60 + $# * (t + 45))) --goal-log --warp "$w,end@+$t" --press "start@8,start@10,$p" --dump-frames "out/pic_$n,${EVERY:-600}" ${OPTS---scale 1.5} > /dev/null; rc=$?
-l=out/$n/log.txt; echo "$n rc $rc, $(grep -ac 'start job\|loads' "$l") job starts, $(grep -ac 'goal .* done\|completed' "$l") goals"
+l=out/$n/log.txt; echo "$n rc $rc, $(grep -ac 's start ' "$l") starts, $(grep -ac 'teleport to goal .* called' "$l") goals"
 grep -aE "place |FIFO at|exception|invalid access|frozen|fix:|Potential" "$l" | sort | uniq -c | sort -k3 -V | sed "s/\[info\] //; s/, [0-9]* pictures//" | cut -c1-230 | head -40
