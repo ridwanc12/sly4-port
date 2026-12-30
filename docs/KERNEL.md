@@ -60,7 +60,7 @@ There is no network. The functions of the network say so, and the game then show
 
 ## Faults of the game
 
-A PC is faster than the console and the threads meet at other moments. This brings out a few faults that the game always had. `game_fixes.cpp` corrects them, one short function for each, with the reason next to it. The log line "fix:" says when one was used.
+A PC is faster than the console and the threads meet at other moments. This brings out a few faults that the game always had. Others need an unusual order of play. `game_fixes.cpp` corrects them, one short function for each, with the reason next to it. The log line "fix:" says when one was used.
 
 ## Tools for tests
 

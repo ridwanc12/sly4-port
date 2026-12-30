@@ -27,9 +27,11 @@ constexpr uint32_t kChildren = 0x154;          // a list of kChildSize bytes for
 constexpr uint32_t kChildSize = 0xF0, kChildObject = 0xC0;
 constexpr uint32_t kPictureMatrix = 0x50BA00;  // (animation), returns a matrix in memory that all threads share
 constexpr uint32_t kSafeUpdate = 0x1E79A8;     // (safe), seconds in f1
+constexpr uint32_t kDeleteTimer = 0x3403F0;    // (timer)
+constexpr uint32_t kScreenManager = 0xF64C20, kRunningTimer = 0x50;
 constexpr uint32_t kSafeValues = 0xD8, kDialEasing = 0x180, kDialSpeed = 0x1DC;
 rt::GenFn g_strike_effect = nullptr, g_voice_start = nullptr, g_voice_update = nullptr, g_delete_character = nullptr, g_picture_matrix = nullptr,
-          g_safe_update = nullptr;
+          g_safe_update = nullptr, g_delete_timer = nullptr;
 
 struct Speaker {
     uint32_t object, type;
@@ -130,6 +132,16 @@ void safe_update(PPUContext& c, GuestMemory& m) {
     m.write<float>(values + kDialSpeed, speed);
 }
 
+// The game keeps the address of the running timer when a level ends before the timer does, and adds the next bonus time to freed memory.
+void delete_timer(PPUContext& c, GuestMemory& m) {
+    const uint32_t timer = uint32_t(c.gpr[3]), running = rd(m, kScreenManager) + kRunningTimer;
+    if (timer && rd(m, running) == timer) {
+        SLY4_INFO("fix: the timer 0x%08X still ran when it was freed", timer);
+        m.write<uint32_t>(running, 0);
+    }
+    g_delete_timer(c, m);
+}
+
 rt::GenFn replace(uint32_t function, rt::GenFn with) {
     const rt::GenFn original = rt::replace_function(function, with);
     if (!original) SLY4_ERROR("fix: 0x%x is not in the function table", function);
@@ -144,6 +156,7 @@ void install_game_fixes() {
     g_voice_update = replace(kVoiceUpdate, voice_update);
     g_delete_character = replace(kDeleteCharacter, delete_character);
     g_safe_update = replace(kSafeUpdate, safe_update);
+    g_delete_timer = replace(kDeleteTimer, delete_timer);
     if (!rt::has_direct_call(kPictureMatrix)) SLY4_WARN("fix: the game code was translated by an older version, run tools/setup.sh again");
     g_picture_matrix = replace(kPictureMatrix, picture_matrix);
 }
