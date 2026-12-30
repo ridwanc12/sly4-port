@@ -27,7 +27,7 @@ On the PS3 the graphics chip and the processors share memory. Here a picture is 
 
 - After drawing, the card has the new one. It is copied back only if somebody reads that memory.
 - The pages of such a picture are write protected. If the game writes there, the picture is loaded again.
-- A copy from picture to picture stays on the card.
+- A copy from picture to picture stays on the card, for colour and for depth. The summary at the end of the log counts the "reads from the GPU". More than a few in a run mean that a copy takes the slow way.
 - Depth that is read as a colour is converted on the card.
 - A texture is decoded again only if Windows says that its pages were written and its checksum changed (`memory/write_watch.h`).
 

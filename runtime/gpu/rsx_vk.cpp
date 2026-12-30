@@ -282,7 +282,8 @@ public:
     void sync(GuestMemory&) override { submit_and_wait(); }
     void flush(GuestMemory& mem, GuestAddr ea, uint32_t size) override;
     bool scaled_copy(GuestMemory& mem, const ScaledCopy& c) override;
-    Image* surface_holding(GuestAddr ea, uint32_t pitch, uint32_t& x, uint32_t& y, GuestAddr& base);
+    bool scaled_depth_copy(const ScaledCopy& c);
+    Image* surface_holding(GuestAddr ea, uint32_t pitch, uint32_t& x, uint32_t& y, GuestAddr& base, bool depth = false);
     void invalidate(GuestAddr ea, uint32_t size) override;
     VulkanContext::Source front() override {
         std::lock_guard<std::mutex> lk(front_lock_);
@@ -296,6 +297,7 @@ private:
     VkDevice dev_;
     VkPhysicalDeviceMemoryProperties memprops_{};
     VkFormat depth_format_ = VK_FORMAT_D24_UNORM_S8_UINT;
+    bool depth_blit_ = false;  // the card can copy depth_format_ in another size
 
     VkCommandPool pool_ = VK_NULL_HANDLE;
     VkCommandBuffer cmd_ = VK_NULL_HANDLE;  // the one being recorded
@@ -645,7 +647,9 @@ bool Renderer::init() {
     for (VkFormat f : {depth_format_, VK_FORMAT_D16_UNORM, VK_FORMAT_R8G8B8A8_UNORM}) {
         constexpr VkFormatFeatureFlags kBlit = VK_FORMAT_FEATURE_BLIT_SRC_BIT | VK_FORMAT_FEATURE_BLIT_DST_BIT;
         vkGetPhysicalDeviceFormatProperties(ctx_.physical_device(), f, &fp);
-        if (scale_ == 1 || (fp.optimalTilingFeatures & kBlit) == kBlit) continue;
+        const bool blit = (fp.optimalTilingFeatures & kBlit) == kBlit;
+        if (f == depth_format_) depth_blit_ = blit;
+        if (scale_ == 1 || blit) continue;
         SLY4_WARN("RSX: this card cannot resize format %d: the picture keeps the size of the PS3", int(f));
         scale_ = 1;
     }
@@ -1299,10 +1303,10 @@ void Renderer::flush_depth(GuestMemory& mem, GuestAddr addr, Image& img) {
     }
 }
 
-// The color surface holding ea, laid out with this pitch; x, y: where ea falls in it.
-Image* Renderer::surface_holding(GuestAddr ea, uint32_t pitch, uint32_t& x, uint32_t& y, GuestAddr& base) {
+// The color (or depth) surface holding ea, laid out with this pitch; x, y: where ea falls in it.
+Image* Renderer::surface_holding(GuestAddr ea, uint32_t pitch, uint32_t& x, uint32_t& y, GuestAddr& base, bool depth) {
     for (auto& [addr, img] : surfaces_) {
-        if ((img->aspect & VK_IMAGE_ASPECT_DEPTH_BIT) || img->pitch != pitch || ea < addr || ea >= addr + surface_bytes(*img))
+        if (bool(img->aspect & VK_IMAGE_ASPECT_DEPTH_BIT) != depth || img->pitch != pitch || ea < addr || ea >= addr + surface_bytes(*img))
             continue;
         const uint32_t off = ea - addr;
         if (off % 4) continue;
@@ -1312,6 +1316,34 @@ Image* Renderer::surface_holding(GuestAddr ea, uint32_t pitch, uint32_t& x, uint
         return img.get();
     }
     return nullptr;
+}
+
+// NV3089 between depth surfaces: the game makes the depth of the scene smaller, for smoke that it draws small.
+bool Renderer::scaled_depth_copy(const ScaledCopy& c) {
+    if (!depth_blit_) return false;
+    uint32_t sx, sy, dx, dy;
+    GuestAddr sbase, dbase;
+    Image* const s = surface_holding(c.src, c.src_pitch, sx, sy, sbase, true);
+    Image* const d = surface_holding(c.dst, c.dst_pitch, dx, dy, dbase, true);
+    if (!s || !d || s == d || s->format != depth_format_ || d->format != depth_format_) return false;
+    if (sx + c.src_w > s->width || sy + c.src_h > s->height || dx + c.dst_x + c.dst_w > d->width || dy + c.dst_y + c.dst_h > d->height)
+        return false;
+    end_rendering();
+    transition(*s, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+    transition(*d, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+    const auto at = [&](uint32_t x, uint32_t y, int32_t z) { return VkOffset3D{int32_t(px(x)), int32_t(px(y)), z}; };
+    VkImageBlit blit{};
+    blit.srcSubresource = {s->aspect, 0, 0, 1};
+    blit.srcOffsets[0] = at(sx, sy, 0);
+    blit.srcOffsets[1] = at(sx + c.src_w, sy + c.src_h, 1);
+    blit.dstSubresource = {d->aspect, 0, 0, 1};
+    blit.dstOffsets[0] = at(dx + c.dst_x, dy + c.dst_y, 0);
+    blit.dstOffsets[1] = at(dx + c.dst_x + c.dst_w, dy + c.dst_y + c.dst_h, 1);
+    vkCmdBlitImage(cmd(), s->image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, d->image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &blit,
+                   VK_FILTER_NEAREST);
+    drawn(*d);
+    ++gpu_copies_;
+    return true;
 }
 
 // NV3089 between color surfaces of the same format: a blit, without leaving the GPU. A
@@ -1332,7 +1364,8 @@ bool Renderer::scaled_copy(GuestMemory& mem, const ScaledCopy& c) {
         }
     }
     Image* s = surface_holding(c.src, c.src_pitch, sx, sy, sbase);
-    if (!s || s->format != VK_FORMAT_R8G8B8A8_UNORM || sx + c.src_w > s->width || sy + c.src_h > s->height) return false;
+    if (!s) return scaled_depth_copy(c);
+    if (s->format != VK_FORMAT_R8G8B8A8_UNORM || sx + c.src_w > s->width || sy + c.src_h > s->height) return false;
     Image* d = surface_holding(c.dst, c.dst_pitch, dx, dy, dbase);
     const bool local = c.dst >= kLocalBase && c.dst < kLocalBase + kLocalSize;
     // The game copies small parts of a frame into a second one, each frame elsewhere: such a
