@@ -233,6 +233,14 @@
  "log": [
   [
    "2026-12-30",
+   "Graphics cards of other makers can also show 1080p now. This way was tested here with a special option, not yet on such a card"
+  ],
+  [
+   "2026-12-30",
+   "Shadows and outlines now follow the rules of the PS3: a doubled shadow is gone, and characters have a clear dark outline"
+  ],
+  [
+   "2026-12-30",
    "The same slow copy also caused late pictures in jobs 8 and 38. Job 38 went from about 50 late pictures in 40 seconds to at most 1."
   ],
   [
