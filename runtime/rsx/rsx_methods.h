@@ -34,7 +34,7 @@ constexpr uint32_t SetObject = 0x0000, NoOperation = 0x0100, Notify = 0x0104, Wa
     SetBackStencilOpZpass = 0x0364, SetShadeMode = 0x0368, SetBlendEnableMrt = 0x036C, SetColorMaskMrt = 0x0370,
     SetLogicOpEnable = 0x0374, SetLogicOp = 0x0378, SetBlendColor2 = 0x037C, SetDepthBoundsTestEnable = 0x0380,
     SetDepthBoundsMin = 0x0384, SetDepthBoundsMax = 0x0388, SetClipMin = 0x0394, SetClipMax = 0x0398,
-    SetControl0 = 0x03B8, SetLineWidth = 0x03BC, SetLineSmoothEnable = 0x03C0,
+    SetLineWidth = 0x03B8, SetLineSmoothEnable = 0x03BC, SetAnisoSpread = 0x03C0,
     SetScissorHorizontal = 0x08C0, SetScissorVertical = 0x08C4, SetFogMode = 0x08CC, SetFogParams = 0x08D0,
     SetShaderProgram = 0x08E4, SetVertexTextureOffset = 0x0900, SetViewportHorizontal = 0x0A00,
     SetViewportVertical = 0x0A04, SetViewportOffset = 0x0A20, SetViewportScale = 0x0A30,

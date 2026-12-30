@@ -44,6 +44,7 @@ public:
     // For the renderer: the device and the queue, which is shared (submit under queue_lock).
     VkInstance instance() const { return instance_; }
     VkDevice device() const { return device_; }
+    const VkPhysicalDeviceFeatures& features() const { return features_; }  // the ones that are switched on
     VkPhysicalDevice physical_device() const { return physical_; }
     VkQueue queue() const { return queue_; }
     uint32_t queue_family() const { return queue_family_; }
@@ -87,6 +88,7 @@ private:
     VkQueue queue_ = VK_NULL_HANDLE;
     uint32_t queue_family_ = 0;
     std::string device_name_;
+    VkPhysicalDeviceFeatures features_{};
     uint32_t api_version_ = 0;
 
     VkSwapchainKHR swapchain_ = VK_NULL_HANDLE;

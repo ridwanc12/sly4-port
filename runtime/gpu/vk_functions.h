@@ -112,6 +112,11 @@ namespace sly4::vk {
     X(vkCmdClearDepthStencilImage)   \
     X(vkCmdClearAttachments)         \
     X(vkCmdSetBlendConstants)        \
+    X(vkCmdSetDepthBias)             \
+    X(vkCmdSetDepthBiasEnable)       \
+    X(vkCmdSetDepthBounds)           \
+    X(vkCmdSetDepthBoundsTestEnable) \
+    X(vkCmdSetLineWidth)             \
     X(vkCmdSetStencilReference)
 
 #define SLY4_VK_DECLARE(name) extern PFN_##name name;

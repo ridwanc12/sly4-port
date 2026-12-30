@@ -31,6 +31,8 @@ On the PS3 the graphics chip and the processors share memory. Here a picture is 
 - A copy from picture to picture stays on the card, for colour and for depth. The summary at the end of the log counts the "reads from the GPU". More than a few in a run mean that a copy takes the slow way.
 - Depth that is read as a colour is converted on the card.
 - Many cards have no 24-bit depth or cannot copy depth in another size. There a small draw or compute shader does the same work. `--basic-depth` uses this way on every card, for tests.
+- Shadows need two more rules of the PS3. A depth offset keeps a surface from shadowing itself, and depth bounds keep the near and the far shadows apart. The slope of the offset and the width of lines grow with the scale of the picture.
+- A clear only touches the scissor area.
 - A texture is decoded again only if Windows says that its pages were written and its checksum changed (`memory/write_watch.h`).
 
 Vertices are decoded on the card. The data is copied for each frame.

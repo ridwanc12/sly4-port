@@ -393,6 +393,19 @@ private:
     uint64_t texture_epoch_ = 1;
     bool from_memory_ = false;  // texture() returned an image of plain memory
 
+    struct Rules {
+        bool offset = false;  // moves the depth of triangles, against shadows of a surface on itself
+        float offset_units = 0, offset_slope = 0;
+        bool bounds = false;  // draws only where the depth is between these two
+        float nearest = 0, farthest = 1;
+        float line_width = 1;
+        bool operator==(const Rules&) const = default;
+    };
+    Rules rules_of(const State& s, uint32_t topology) const;
+    void set_rules(const Rules& r);
+    VkRect2D scissor_of(const State& s) const;
+    float widest_line_ = 1;
+
     // What the command buffer has bound already.
     struct Bound {
         bool any = false;
@@ -402,6 +415,7 @@ private:
         uint32_t width = 0, height = 0;
         VkRect2D scissor{};
         uint32_t blend = 0, stencil = 0;
+        Rules rules;
     } bound_;
 
     // Current render targets.
@@ -477,7 +491,7 @@ private:
     static uint32_t surface_bytes(const Image& img) { return (img.pitch ? img.pitch : img.width * 4) * img.height; }
     void begin_rendering();
     void end_rendering();
-    void clear_channels(uint32_t mask, const float color[4]);
+    void clear_channels(const State& s, uint32_t mask, const float color[4]);
 
     // The vertices, indices and constants of a draw, in the ring.
     struct Geometry {
@@ -698,6 +712,7 @@ bool Renderer::init() {
     VkPhysicalDeviceProperties props;
     vkGetPhysicalDeviceProperties(ctx_.physical_device(), &props);
     tick_ns_ = double(props.limits.timestampPeriod);
+    if (ctx_.features().wideLines) widest_line_ = props.limits.lineWidthRange[1];
 
     // The slack lets a uniform block that starts near the end be bound with its full range.
     if (!make_buffer(kRingSize + kFsConstantsRange,
@@ -1114,7 +1129,7 @@ void Renderer::clear(GuestMemory& mem, const State& s, uint32_t mask) {
         std::memcpy(a.clearValue.color.float32, color, sizeof(color));
         att[n++] = a;
     } else if (color_ && (mask & 0xF0)) {
-        clear_channels(mask & 0xF0, color);
+        clear_channels(s, mask & 0xF0, color);
     }
     if (depth_ && (mask & 3)) {
         const uint32_t v = s.reg(SetZstencilClearValue);
@@ -1135,7 +1150,7 @@ void Renderer::clear(GuestMemory& mem, const State& s, uint32_t mask) {
         ++depth_->writes;
     }
     VkClearRect rect{};
-    rect.rect = {{0, 0}, {px(target_w_), px(target_h_)}};
+    rect.rect = scissor_of(s);
     rect.layerCount = 1;
     vkCmdClearAttachments(cmd(), n, att, 1, &rect);
 }
@@ -1144,7 +1159,7 @@ void Renderer::clear(GuestMemory& mem, const State& s, uint32_t mask) {
 // a mask there (how much of the searchlight is seen); clearing every channel turned the
 // frame black. vkCmdClearAttachments has no write mask, so a triangle over the target
 // writes the clear color (the blend constants) through one.
-void Renderer::clear_channels(uint32_t mask, const float color[4]) {
+void Renderer::clear_channels(const State& s, uint32_t mask, const float color[4]) {
     static const std::vector<uint32_t> vs_code = full_target_vs(), fs_code = ones_fs();
     const VkShaderModule vs = module(kClearVsKey, vs_code), fs = module(kClearFsKey, fs_code);
     if (!vs || !fs) return;
@@ -1169,9 +1184,10 @@ void Renderer::clear_channels(uint32_t mask, const float color[4]) {
     vkCmdBindPipeline(c, VK_PIPELINE_BIND_POINT_GRAPHICS, p);
     const VkViewport viewport{0, 0, float(px(target_w_)), float(px(target_h_)), 0.0f, 1.0f};
     vkCmdSetViewport(c, 0, 1, &viewport);
-    const VkRect2D scissor{{0, 0}, {px(target_w_), px(target_h_)}};
+    const VkRect2D scissor = scissor_of(s);
     vkCmdSetScissor(c, 0, 1, &scissor);
     vkCmdSetBlendConstants(c, color);
+    set_rules({});
     vkCmdSetStencilReference(c, VK_STENCIL_FACE_FRONT_AND_BACK, 0);
     vkCmdDraw(c, 3, 1, 0, 0);
     bound_ = Bound{};
@@ -1886,9 +1902,11 @@ VkPipeline Renderer::build_pipeline(VkPipelineCache cache, const PipelineKey& k)
     cbs.attachmentCount = k.color != VK_FORMAT_UNDEFINED ? 1 : 0;
     cbs.pAttachments = &cb;
     const VkDynamicState dyn[] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR, VK_DYNAMIC_STATE_BLEND_CONSTANTS,
-                                  VK_DYNAMIC_STATE_STENCIL_REFERENCE};
+                                  VK_DYNAMIC_STATE_STENCIL_REFERENCE, VK_DYNAMIC_STATE_DEPTH_BIAS_ENABLE,
+                                  VK_DYNAMIC_STATE_DEPTH_BIAS, VK_DYNAMIC_STATE_DEPTH_BOUNDS_TEST_ENABLE,
+                                  VK_DYNAMIC_STATE_DEPTH_BOUNDS, VK_DYNAMIC_STATE_LINE_WIDTH};
     VkPipelineDynamicStateCreateInfo dy{VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO};
-    dy.dynamicStateCount = 4;
+    dy.dynamicStateCount = uint32_t(std::size(dyn));
     dy.pDynamicStates = dyn;
     VkPipelineRenderingCreateInfo pr{VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO};
     pr.colorAttachmentCount = k.color != VK_FORMAT_UNDEFINED ? 1 : 0;
@@ -1916,6 +1934,42 @@ VkPipeline Renderer::build_pipeline(VkPipelineCache cache, const PipelineKey& k)
 }
 
 // ---------------------------------------------------------------- draw
+VkRect2D Renderer::scissor_of(const State& s) const {
+    const uint32_t h = s.reg(SetScissorHorizontal), v = s.reg(SetScissorVertical);
+    if (!(h >> 16) || !(v >> 16)) return {{0, 0}, {px(target_w_), px(target_h_)}};
+    const uint32_t left = std::min(h & 0xFFFF, target_w_), top = std::min(v & 0xFFFF, target_h_);
+    const uint32_t right = std::min(left + (h >> 16), target_w_), bottom = std::min(top + (v >> 16), target_h_);
+    return {{int32_t(px(left)), int32_t(px(top))}, {px(right) - px(left), px(bottom) - px(top)}};
+}
+
+Renderer::Rules Renderer::rules_of(const State& s, uint32_t topology) const {
+    Rules r;
+    if (topology >= VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST) {
+        if (depth_ && (r.offset = s.reg(SetPolyOffsetFillEnable) & 1)) {
+            r.offset_units = s.regf(SetPolygonOffsetBias);
+            r.offset_slope = s.regf(SetPolygonOffsetScaleFactor) * float(scale_);  // a pixel is smaller here
+        }
+    } else if (const uint32_t eighths = s.reg(SetLineWidth)) {
+        r.line_width = std::clamp(float(eighths) / 8 * float(scale_), 1.0f, widest_line_);
+    }
+    if (depth_ && ctx_.features().depthBounds && (r.bounds = s.reg(SetDepthBoundsTestEnable) & 1)) {
+        r.nearest = std::clamp(s.regf(SetDepthBoundsMin), 0.0f, 1.0f);
+        r.farthest = std::clamp(s.regf(SetDepthBoundsMax), 0.0f, 1.0f);
+    }
+    return r;
+}
+
+void Renderer::set_rules(const Rules& r) {
+    if (bound_.any && bound_.rules == r) return;
+    VkCommandBuffer c = cmd();
+    vkCmdSetDepthBiasEnable(c, r.offset);
+    vkCmdSetDepthBias(c, r.offset_units, 0, r.offset_slope);
+    vkCmdSetDepthBoundsTestEnable(c, r.bounds);
+    vkCmdSetDepthBounds(c, r.nearest, r.farthest);
+    vkCmdSetLineWidth(c, r.line_width);
+    bound_.rules = r;
+}
+
 const Renderer::FragmentCode& Renderer::fragment_code(GuestAddr ea, const uint8_t* bytes) {
     FragmentCode& f = fragment_code_[ea];
     bool same = !f.bytes.empty();
@@ -2160,7 +2214,6 @@ bool Renderer::gather(GuestMemory& mem, const State& s, const DrawCommand& d, co
     draw[9] = float(target_h_);
     const uint32_t branch_bits = s.reg(SetTransformBranchBits);  // read as bits by BRB/CLB
     std::memcpy(&draw[10], &branch_bits, 4);
-    draw[11] = 0.0f;
     g.draw_at = ring_alloc(shader_if::kDrawBlockSize, 256);
     std::memcpy(ring_map_ + g.draw_at, draw, sizeof(draw));
     std::memcpy(ring_map_ + g.draw_at + sizeof(draw), attr, sizeof(attr));
@@ -2365,18 +2418,7 @@ void Renderer::draw(GuestMemory& mem, const State& s, const DrawCommand& d) {
         bound_.width = target_w_;
         bound_.height = target_h_;
     }
-    const uint32_t sh = s.reg(SetScissorHorizontal), sv = s.reg(SetScissorVertical);
-    int32_t sx = int32_t(sh & 0xFFFF), sy = int32_t(sv & 0xFFFF);
-    uint32_t sw = sh >> 16, shh = sv >> 16;
-    if (!sw || !shh) {
-        sx = sy = 0;
-        sw = target_w_;
-        shh = target_h_;
-    }
-    sw = std::min(sw, target_w_ > uint32_t(sx) ? target_w_ - uint32_t(sx) : 0);
-    shh = std::min(shh, target_h_ > uint32_t(sy) ? target_h_ - uint32_t(sy) : 0);
-    const uint32_t left = px(uint32_t(sx)), top = px(uint32_t(sy));
-    const VkRect2D scissor{{int32_t(left), int32_t(top)}, {px(uint32_t(sx) + sw) - left, px(uint32_t(sy) + shh) - top}};
+    const VkRect2D scissor = scissor_of(s);
     if (!bound_.any || std::memcmp(&bound_.scissor, &scissor, sizeof(scissor)) != 0) {
         vkCmdSetScissor(c, 0, 1, &scissor);
         bound_.scissor = scissor;
@@ -2391,6 +2433,7 @@ void Renderer::draw(GuestMemory& mem, const State& s, const DrawCommand& d) {
     const uint32_t stencil = s.reg(SetStencilFuncRef) & 0xFF;
     if (!bound_.any || bound_.stencil != stencil)
         vkCmdSetStencilReference(c, VK_STENCIL_FACE_FRONT_AND_BACK, bound_.stencil = stencil);
+    set_rules(rules_of(s, k.topology));
     bound_.any = true;
     const uint32_t offsets[3] = {uint32_t(g.constants_at), uint32_t(fs_at), uint32_t(g.draw_at)};
     vkCmdBindDescriptorSets(c, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline_layout_, 0, 1, &buffer_set_, 3, offsets);
