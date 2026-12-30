@@ -74,6 +74,7 @@
 #include "cpu/ppu_rt.h"
 #include "cpu/spu_blocks.h"
 #include "cpu/spu_native.h"
+#include "gpu/button_pictures.h"
 #include "gpu/rsx_vk.h"
 #include "gpu/vulkan_context.h"
 #include "kernel/boss_trace.h"
@@ -810,6 +811,7 @@ int run(int argc, char** argv) {
         }
         if (!running) break;
         pad.update((SDL_GetWindowFlags(window) & SDL_WINDOW_INPUT_FOCUS) != 0);
+        sly4::rsx::set_xbox_buttons(settings.buttons == sly4::ButtonNames::Auto ? pad.has_xbox_names() : settings.buttons == sly4::ButtonNames::Xbox);
         if (SDL_GetWindowFlags(window) & SDL_WINDOW_MINIMIZED) {
             SDL_Delay(16);
             continue;

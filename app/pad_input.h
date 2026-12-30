@@ -19,6 +19,7 @@ public:
     void handle(const SDL_Event& ev);  // gamepads plugged in and out
     void update(bool focused);         // reads the devices into the pad state; vibration
     const char* gamepad_name() const;
+    bool has_xbox_names() const;  // A B X Y on the buttons
     void set_vibration(bool on) { vibration_ = on; }
     // The game sees no button while the menu is open, and after it not before all are up again.
     void set_menu(bool open);

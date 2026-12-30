@@ -11,15 +11,16 @@ TEST(settings_default_text_gives_the_defaults) {
     CHECK_EQ(a.vsync, b.vsync);
     CHECK_EQ(a.vibration, b.vibration);
     CHECK_EQ(a.volume, b.volume);
+    CHECK(a.buttons == b.buttons);
 }
 
 TEST(settings_values_come_back_from_their_text) {
     Settings s;
-    s.fullscreen = s.vsync = s.vibration = false, s.scale = 1.5, s.volume = 35;
+    s.fullscreen = s.vsync = s.vibration = false, s.scale = 1.5, s.volume = 35, s.buttons = ButtonNames::Xbox;
     std::string text = default_settings_text();
-    for (const char* key : {"fullscreen", "scale", "vsync", "vibration", "volume"}) text = with_setting(text, key, setting_value(s, key));
+    for (const char* key : {"fullscreen", "scale", "vsync", "vibration", "volume", "buttons"}) text = with_setting(text, key, setting_value(s, key));
     const Settings back = parse_settings(text);
-    CHECK(!back.fullscreen && !back.vsync && !back.vibration && back.scale == 1.5 && back.volume == 35);
+    CHECK(!back.fullscreen && !back.vsync && !back.vibration && back.scale == 1.5 && back.volume == 35 && back.buttons == ButtonNames::Xbox);
     CHECK_EQ(setting_value(Settings(), "scale"), std::string("auto"));
 }
 

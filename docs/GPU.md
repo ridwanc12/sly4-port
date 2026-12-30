@@ -41,6 +41,10 @@ Vertices are decoded on the card. The data is copied for each frame.
 
 The game smooths edges on the SPUs, which needs two copies through main memory for each frame. `kernel/edge_smoothing.cpp` leaves that work out, and the card does it with SMAA (`gpu/smaa.cpp`) at the same moment of the frame. `--smoothing spu` uses the original way.
 
+## Button pictures
+
+The game draws the buttons from three textures. `gpu/button_pictures.cpp` recognises them and draws the names of an Xbox controller on them, if one is connected. The new letters are lines in the code, so there is no picture of the game in this repository.
+
 ## Finding a fault
 
 | Option | Use |

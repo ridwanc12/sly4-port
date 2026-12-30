@@ -61,7 +61,7 @@ Everything made from your copy stays in folders that git ignores. Don't upload t
 
 Start `Play Sly 4.cmd`, which the setup puts in the main folder.
 
-Any controller that SDL knows should work, including PlayStation and Xbox ones. The keyboard works too:
+Any controller that SDL knows should work, including PlayStation and Xbox ones. With an Xbox controller, the game shows A, B, X and Y instead of the PlayStation buttons. The keyboard works too:
 
 | Keys | PS3 |
 |---|---|
@@ -76,7 +76,9 @@ Any controller that SDL knows should work, including PlayStation and Xbox ones. 
 | Alt+Enter or F11 | Full screen or window |
 | Alt+F4 | Quit |
 
-F1 opens the settings and pauses the game. On a controller it's the PS or guide button, or Start while you hold Select. You can change the picture size, full screen, vsync, the volume and the vibration there. The same settings are in `data/settings.ini`. Only 1080p has been tested properly.
+F1 opens the settings and pauses the game. On a controller it's the PS or guide button, or Start while you hold Select. You can change the picture size, full screen, vsync, the volume, the vibration and the button pictures there. The same settings are in `data/settings.ini`. Only 1080p has been tested properly.
+
+Saves and trophies stay on your PC, in the `data` folder.
 
 ## Known problems
 

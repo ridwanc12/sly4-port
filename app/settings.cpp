@@ -61,6 +61,9 @@ Settings parse_settings(const std::string& text) {
         else if (key == "vibration") flag(s.vibration);
         else if (key == "scale" && value == "auto") s.scale = 0;
         else if (key == "scale" && is_number && number >= 0.5 && number <= 4) s.scale = number;
+        else if (key == "buttons" && value == "auto") s.buttons = ButtonNames::Auto;
+        else if (key == "buttons" && value == "playstation") s.buttons = ButtonNames::PlayStation;
+        else if (key == "buttons" && value == "xbox") s.buttons = ButtonNames::Xbox;
         else if (key == "volume" && is_number && number >= 0 && number <= 100) s.volume = int(number);
         else SLY4_WARN("settings: %s = %s is not known", key.c_str(), value.c_str());
     });
@@ -80,6 +83,9 @@ std::string default_settings_text() {
            "vsync = on\r\n"
            "\r\n"
            "vibration = on\r\n"
+           "\r\n"
+           "# The button pictures in the game: auto (like your controller), playstation or xbox.\r\n"
+           "buttons = auto\r\n"
            "\r\n"
            "# 0 to 100\r\n"
            "volume = 100\r\n";
@@ -109,6 +115,7 @@ Settings load_settings(const std::string& path) {
 
 std::string setting_value(const Settings& s, const std::string& key) {
     if (key == "volume") return std::to_string(s.volume);
+    if (key == "buttons") return s.buttons == ButtonNames::Auto ? "auto" : s.buttons == ButtonNames::Xbox ? "xbox" : "playstation";
     if (key == "scale") {
         std::ostringstream text;
         text << s.scale;

@@ -66,6 +66,11 @@ const char* PadInput::gamepad_name() const {
     return n ? n : "gamepad";
 }
 
+bool PadInput::has_xbox_names() const {
+    const SDL_GamepadType type = gamepad_ ? SDL_GetGamepadType(gamepad_) : SDL_GAMEPAD_TYPE_UNKNOWN;
+    return type == SDL_GAMEPAD_TYPE_XBOX360 || type == SDL_GAMEPAD_TYPE_XBOXONE || type == SDL_GAMEPAD_TYPE_STANDARD;
+}
+
 void PadInput::handle(const SDL_Event& ev) {
     if (ev.type == SDL_EVENT_GAMEPAD_ADDED) {
         open(ev.gdevice.which);

@@ -76,6 +76,7 @@ add_library(sly4_kernel STATIC
     kernel/vfs.cpp
     gpu/rsx_vk.cpp
     gpu/shader_store.cpp
+    gpu/button_pictures.cpp
     gpu/smaa.cpp
     rsx/rsx_core.cpp
     rsx/rsx_methods.cpp

@@ -12,6 +12,7 @@ add_executable(sly4_tests
     test_spu_thread.cpp
     test_rsx.cpp
     test_pad_input.cpp
+    test_button_pictures.cpp
     test_settings.cpp
     test_trophies.cpp
     ../app/pad_input.cpp

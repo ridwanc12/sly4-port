@@ -209,6 +209,16 @@ void Menu::draw_menu(Settings& s, Change& change) {
         if (ImGui::SliderInt("##volume", &steps, 0, 100 / kStep, text, ImGuiSliderFlags_NoInput)) s.volume = steps * kStep, change = {"volume", false};
         if (ImGui::IsItemDeactivatedAfterEdit()) change = {"volume", true};
         check("Vibration", "vibration", s.vibration);
+        row("Button pictures");
+        constexpr const char* kNames[] = {"Like the controller", "PlayStation", "Xbox"};
+        if (ImGui::BeginCombo("##buttons", kNames[int(s.buttons)])) {
+            for (int i = 0; i < 3; ++i) {
+                const bool now = i == int(s.buttons);
+                if (ImGui::Selectable(kNames[i], now) && !now) s.buttons = ButtonNames(i), change = {"buttons", true};
+                if (now) ImGui::SetItemDefaultFocus();
+            }
+            ImGui::EndCombo();
+        }
         ImGui::EndTable();
     }
     ImGui::TextDisabled("A new picture size works from the next start.");

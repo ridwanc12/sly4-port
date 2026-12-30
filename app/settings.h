@@ -5,12 +5,15 @@
 namespace sly4 {
 
 // settings.ini in the data folder. Only a run with a window uses it, options of the command line go before it.
+enum class ButtonNames { Auto, PlayStation, Xbox };
+
 struct Settings {
     bool fullscreen = true;
     double scale = 0;  // size of the picture in PS3 pictures (1280x720), 0 = fits the screen
     bool vsync = true;
     bool vibration = true;
     int volume = 100;
+    ButtonNames buttons = ButtonNames::Auto;  // on the button pictures of the game; auto = like the controller
 };
 
 Settings parse_settings(const std::string& text);
