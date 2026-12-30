@@ -233,6 +233,14 @@
  "log": [
   [
    "2026-12-30",
+   "Random play jumped to 73 places in the jobs of episodes 1 and 2 and pressed buttons there for 20 seconds each. No crash, and the speed stayed at the 60 or 30 fps that the game asks for."
+  ],
+  [
+   "2026-12-30",
+   "The shake motion works in the game: a flick of the right stick from side to side does it, so the one scene that asks for it can be played without a motion sensor."
+  ],
+  [
+   "2026-12-30",
    "The buttons on the screen show Xbox names when an Xbox controller is connected."
   ],
   [
