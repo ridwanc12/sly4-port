@@ -1,5 +1,5 @@
 // sly4_spudiff: differential test of the recompiled SPU blocks (sly4_recomp spu-emit)
-// against the SPU interpreter (docs/SPU.md, 4e).
+// against the SPU interpreter (docs/SPU.md).
 //
 //   sly4_spudiff [--cases 16] [--seed 1]
 //       Every compiled block runs from random states (all 128 registers and the local

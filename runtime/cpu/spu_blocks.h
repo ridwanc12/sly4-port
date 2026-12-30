@@ -1,4 +1,4 @@
-// Recompiled SPU code (docs/SPU.md, 4e).
+// Recompiled SPU code (docs/SPU.md).
 //
 // SPU programs are not fixed: the SPURS kernel, its tasks and jobs are copied into local
 // store by DMA at run time, often at the same addresses. So compiled code is kept per

@@ -1,4 +1,4 @@
-// SPU -> C++ (docs/SPU.md, 4e): each block of the SPU cache becomes a function that runs
+// SPU -> C++ (docs/SPU.md): each block of the SPU cache becomes a function that runs
 // its instructions straight through the shared semantics (spusem::op<Op::X>), with the
 // fields of each instruction known at compile time.
 #pragma once

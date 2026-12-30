@@ -1,4 +1,4 @@
-// RSX state tracker (docs/GPU.md, 5b): every register the FIFO writes, plus the memories
+// RSX state tracker (docs/GPU.md): every register the FIFO writes, plus the memories
 // that are loaded through registers (vertex program, vertex constants), with decoders for
 // what the backend needs.
 #pragma once

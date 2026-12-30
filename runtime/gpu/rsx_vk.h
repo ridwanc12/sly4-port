@@ -1,4 +1,4 @@
-// The RSX renderer on Vulkan (docs/GPU.md, 5c-5e): RSX surfaces become Vulkan images,
+// The RSX renderer on Vulkan (docs/GPU.md): RSX surfaces become Vulkan images,
 // programs are translated to SPIR-V, vertex data and textures are converted from guest
 // memory, and at each flip the display buffer is copied to a "front" image that the
 // window shows (or that is written to a PNG file).

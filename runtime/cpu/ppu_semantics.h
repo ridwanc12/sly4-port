@@ -5,7 +5,7 @@
 // Shared by the interpreter (which dispatches on the decoded op) and by the recompiled
 // C++ (which calls the right op<> with a constant instruction word, so the compiler
 // specialises and folds the operand extraction). Validated against QEMU by
-// "sly4_recomp oracle-check" (docs/RECOMP.md, 2c).
+// "sly4_recomp oracle-check" (docs/RECOMP.md).
 //
 // SLY4_PPU_TRANSLATED (set by the generated functions.h) selects the float forms that need a
 // thread in fp::HostFloatMode. Both sets have the same results, each in a namespace of its own.

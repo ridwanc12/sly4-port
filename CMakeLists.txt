@@ -64,7 +64,7 @@ if(EXISTS "${SLY4_GEN_DIR}/sources.cmake")
     endif()
 endif()
 
-# Firmware modules run as they are (docs/SPU.md, 4c): generated/fw_<name> from
+# Firmware modules run as they are (docs/SPU.md): generated/fw_<name> from
 # "sly4_recomp emit --prx ... --name <name>". Each becomes sly4_gen_<name>, and
 # gen_firmware.cpp registers all of them (an empty function when there are none).
 file(GLOB SLY4_FW_GEN_DIRS LIST_DIRECTORIES true "${CMAKE_SOURCE_DIR}/generated/fw_*")
@@ -81,7 +81,7 @@ foreach(dir ${SLY4_FW_GEN_DIRS})
         list(APPEND SLY4_FW_MODULES ${mod})
     endif()
 endforeach()
-# Recompiled SPU blocks (docs/SPU.md, 4e): generated/spu from "sly4_recomp spu-emit".
+# Recompiled SPU blocks (docs/SPU.md): generated/spu from "sly4_recomp spu-emit".
 # sly4_spudiff compares them with the interpreter.
 set(_spu_decl "")
 set(_spu_call "")

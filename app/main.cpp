@@ -1,7 +1,6 @@
 ﻿// sly4.exe: native PC port of Sly Cooper: Thieves in Time (BCES01284).
 // Loads the decrypted EBOOT into the PS3 address space and, when the build includes the
-// recompiled game code (generated/ppu), starts the game's main thread on the phase 3
-// kernel; the Vulkan window of phase 0 runs alongside.
+// recompiled game code (generated/ppu), starts the game's main thread beside the window.
 //
 //   sly4.exe --game <PS3_GAME>       loads <PS3_GAME>\USRDIR\EBOOT.elf
 //   sly4.exe --eboot <EBOOT.elf>     loads that file
@@ -35,7 +34,7 @@
 //   sly4.exe ... --dump-audio f.wav  also writes the mixed sound (48 kHz stereo float) to a WAV
 //
 // In the window the controller is the first gamepad plugged in, and the keyboard (see
-// app/pad_input.h); Esc closes the window.
+// app/pad_input.h); F1 opens the settings.
 //   sly4.exe ... --watch 0xADDR       logs every change of the 128-byte guest line at ADDR (debugging)
 //   sly4.exe ... --watch-line 0xADDR[,0xADDR...]  logs every atomic/DMA write to those lines, with who and what (debugging)
 //   sly4.exe ... --watch-write 0xADDR[,size]  logs every write (plain stores too) to those bytes: thread, LR, host code (debugging)
@@ -49,6 +48,11 @@
 //   sly4.exe ... --scale 1.5         draws at 1920x1080 (0.5 to 4 times the size of the PS3)
 //   sly4.exe ... --fullscreen, --windowed   instead of the choice in settings.ini (settings.h)
 //   sly4.exe --no-vsync              MAILBOX/IMMEDIATE present mode when available
+//   sly4.exe ... --vblank HZ         display frequency that the game sees (the speed limit, normally 60)
+//   sly4.exe ... --warp PLACES       jumps to jobs and goals (kernel/dev_tools.h), --bench AFTER,SECONDS measures there
+//   sly4.exe ... --timeline AFTER,SECONDS,FILE   what each thread does (core/timeline.h, tools/play/timeline.py)
+//   sly4.exe ... --goal-walk FIRST[:GOAL],LAST[,UPDATES[,SCENES[,STORY]]] with --goal-trace FILE   goes through the goals of jobs (kernel/goal_trace.h)
+//   sly4.exe ... --goal-log, --goal-events, --player-trace, --player-calls, --boss-trace   records for the tests in tools/play
 #ifdef _WIN32
 #undef _WIN32_WINNT
 #define _WIN32_WINNT 0x0A00  // SetProcessInformation

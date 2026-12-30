@@ -1,5 +1,5 @@
 # Runs the game in RPCS3 (window, no GUI) and presses keys at given seconds, to capture
-# reference frames for the comparison with sly4 (docs/GPU.md, 5e). F12 is RPCS3's
+# reference frames for the comparison with sly4 (docs/GPU.md). F12 is RPCS3's
 # screenshot key (screenshots\BCES01284 in the RPCS3 folder); the others reach the game's
 # controller when player 1 is the keyboard (config\input_configs\global\Default.yml:
 # Return = Start, X = Cross, C = Circle, arrows = D-pad).

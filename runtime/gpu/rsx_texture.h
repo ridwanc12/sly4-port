@@ -1,4 +1,4 @@
-// RSX textures in guest memory -> data a Vulkan image can take (docs/GPU.md, 5c).
+// RSX textures in guest memory -> data a Vulkan image can take (docs/GPU.md).
 #pragma once
 
 #include <cstdint>

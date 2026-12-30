@@ -1,4 +1,4 @@
-// Loops of the game's SPU programs written for the host (docs/SPU.md, 4g).
+// Loops of the game's SPU programs written for the host (docs/SPU.md).
 //
 // Each one stands in for a region of a program: it is entered at the region's first instruction,
 // leaves local store and the registers that are still needed as the region does, and goes on where

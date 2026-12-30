@@ -87,7 +87,7 @@ struct KernelOptions {
     std::string thread_timeline;  // --thread-timeline: that thread's calls with absolute times
     std::string ppu_profile;   // name of a PPU thread whose host code is sampled for the summary
     bool verify_zlib = false;  // checks the SPU's EDGE zlib output against the native inflate
-    std::string spu_cache;     // records the SPU blocks run in the interpreter (docs/SPU.md, 4e)
+    std::string spu_cache;     // records the SPU blocks run in the interpreter (docs/SPU.md)
     std::string dump_spu_ls;   // folder for each running SPU's local store and registers at the end
 };
 

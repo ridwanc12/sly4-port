@@ -1,4 +1,4 @@
-// RSX vertex and fragment programs -> SPIR-V (docs/GPU.md, 5d).
+// RSX vertex and fragment programs -> SPIR-V (docs/GPU.md).
 //
 // Vertex programs (NV40 VP) are 128-bit instructions in the transform program memory;
 // fragment programs (NV40 FP) are 128-bit instructions in guest memory, each 32-bit word

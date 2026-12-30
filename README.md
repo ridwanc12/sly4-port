@@ -53,7 +53,7 @@ mkdir -p work/firmware      # put the two files from step 2 in here
 tools/setup.sh "D:/path/to/your/PS3_GAME"
 ```
 
-It checks your files, downloads the compiler and two free libraries, translates the game and builds it. If something is missing it tells you what, and you can just run it again. On a Ryzen 5 3600 the whole thing takes less than 10 minutes.
+It checks your files, downloads the compiler and a few free libraries, translates the game and builds it. If something is missing it tells you what, and you can just run it again. On a Ryzen 5 3600 the whole thing takes less than 10 minutes.
 
 Everything made from your copy stays in folders that git ignores. Don't upload those folders or the finished program, because they contain the game's code.
 
@@ -95,7 +95,7 @@ If you find something else, open an issue with your PC's specs, where in the gam
 
 ## Working on it
 
-`tools/build.sh` builds, and `tools/check.sh` runs the tests and compares the translated CPU code against slower reference versions. The other scripts are listed in [PLAN.md](PLAN.md#tools). The [docs](docs) folder explains how the parts work, mostly in Portuguese.
+`tools/build.sh` builds, and `tools/check.sh` runs the tests and compares the translated CPU code against slower reference versions. The other scripts are listed in [PLAN.md](PLAN.md#tools). The [docs](docs) folder explains how the parts work.
 
 The setup installs a commit check that rejects game files, and GitHub runs the same check. This project is MIT licensed, so please don't copy code from RPCS3, which is GPL.
 

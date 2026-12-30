@@ -137,7 +137,7 @@ docker build -t sly4-ppc:1 tools\ppc
 docker run --rm -v "${PWD}\PS3_GAME:/game:ro" -v "${PWD}\tools\ppc:/s:ro" sly4-ppc:1 sh /s/opcode_stats.sh
 ```
 
-O `opcode_stats.sh` gera o histograma de mnemônicos do código PPU: 2,8 milhões de instruções, 315 mnemônicos, 103 cobrem 99%. Esses números dimensionam o recompilador ([docs/ROADMAP.md](../docs/ROADMAP.md)).
+O `opcode_stats.sh` gera o histograma de mnemônicos do código PPU: 2,8 milhões de instruções, 315 mnemônicos, 103 cobrem 99%. O recompilador está em [docs/RECOMP.md](../docs/RECOMP.md).
 
 ## 5. Shaders: `cgbin_info.py`
 

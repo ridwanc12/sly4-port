@@ -1,4 +1,4 @@
-// LV2 SPU thread groups (sys_spu_thread_group_* / sys_spu_thread_*, docs/SPU.md 4d).
+// LV2 SPU thread groups (sys_spu_thread_group_* / sys_spu_thread_*, docs/SPU.md).
 // Each SPU thread runs on its own host thread with the SPU interpreter; the SPU talks to
 // the PPU through mailboxes, signal notification, event ports and "stop" signals, as
 // RPCS3's SPUThread.cpp / sys_spu.cpp do.

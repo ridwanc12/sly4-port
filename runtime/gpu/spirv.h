@@ -1,4 +1,4 @@
-// A small SPIR-V module builder (docs/GPU.md, 5d): the RSX vertex and fragment programs
+// A small SPIR-V module builder (docs/GPU.md): the RSX vertex and fragment programs
 // are translated straight into SPIR-V, without a GLSL compiler in between. Types and
 // constants are deduplicated; instructions go into the current function block.
 #pragma once

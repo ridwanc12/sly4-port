@@ -1,4 +1,4 @@
-// cellGcmSys, the PS3's graphics library (docs/GPU.md, 5a).
+// cellGcmSys, the PS3's graphics library (docs/GPU.md).
 //
 // The game builds RSX command buffers itself (the inline part of libgcm is compiled
 // into the EBOOT) in a FIFO in main memory mapped into the RSX's IO space, and moves the

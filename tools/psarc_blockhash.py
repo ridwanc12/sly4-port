@@ -1,7 +1,7 @@
 """CRC32 of every compressed block of a PSARC, decompressed with Python's zlib.
 
 Compared with "sly4_recomp psarc-hash" (the port's own inflate) to show that both
-decompress the archive to the same bytes (docs/SPU.md, 4f).
+decompress the archive to the same bytes (docs/SPU.md).
 
     .\tools\run.ps1 psarc_blockhash.py --out /work/psarc_blocks_py.txt
 """

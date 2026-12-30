@@ -1,4 +1,4 @@
-// RSX: state decoding, shader translation and texture decoding (docs/GPU.md, phase 5).
+// RSX: state decoding, shader translation and texture decoding (docs/GPU.md).
 #include "check.h"
 
 #include <cstdio>

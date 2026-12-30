@@ -1,5 +1,5 @@
 // "sly4_recomp spu-oracle": the game's EDGE zlib SPU code, run on the SPU interpreter,
-// against the native inflate on real Sly4.psarc blocks (docs/SPU.md, 4b).
+// against the native inflate on real Sly4.psarc blocks (docs/SPU.md).
 #pragma once
 
 namespace sly4::spu_oracle {

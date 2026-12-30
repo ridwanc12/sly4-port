@@ -1,5 +1,5 @@
 // RSX vertex programs (NV40 VP) -> SPIR-V. Field layout as in RPCS3's RSXVertexProgram.h
-// (checked against the game's own programs: see docs/GPU.md, 5d).
+// (checked against the game's own programs: see docs/GPU.md).
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
