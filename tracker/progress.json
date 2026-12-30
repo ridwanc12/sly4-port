@@ -1,5 +1,5 @@
 {
- "now": "Automatic play through all goals of episode 4, and one rare crash in job 10.",
+ "now": "The whole story in order on one save, played automatically.",
  "speed": {
   "fps": 89,
   "where": "First job of episode 2, 1920x1080, player at rest",
@@ -169,7 +169,7 @@
     ],
     [
      "Settings in a menu",
-     false
+     true
     ],
     [
      "Controller with vibration",
@@ -231,6 +231,22 @@
   }
  ],
  "log": [
+  [
+   "2026-12-30",
+   "New settings menu in the game: F1, the PS or guide button, or Start while Select is held. The game pauses by itself while it is open. Every entry was tested with the keyboard, not yet with a controller."
+  ],
+  [
+   "2026-12-30",
+   "The rare crash in job 10 is fixed. Two threads used one shared place in memory, and one read the value of the other. In a test that makes this more likely, 6 of 8 runs crashed without the fix and none of 8 with it."
+  ],
+  [
+   "2026-12-30",
+   "The game now runs its story on one save: New Game, then the prologue and the first two jobs, each ended by the game itself. A second start loaded this save and went on with the next job."
+  ],
+  [
+   "2026-12-30",
+   "All goals of jobs 27 to 30 were reached, 43 in total, with no crash."
+  ],
   [
    "2026-12-30",
    "The game starts in full screen and reads a settings file. Full screen, window, keys, sound volume and closing were tested in a real window."
