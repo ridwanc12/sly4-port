@@ -81,6 +81,7 @@ add_library(sly4_kernel STATIC
     gpu/shader_store.cpp
     gpu/button_pictures.cpp
     gpu/smaa.cpp
+    gpu/brightness.cpp
     rsx/rsx_core.cpp
     rsx/rsx_methods.cpp
     rsx/rsx_state.cpp

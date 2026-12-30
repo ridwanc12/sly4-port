@@ -55,6 +55,9 @@ void capture_note(const std::string& line);
 void summary();
 // Frames the game has shown so far (flips), for the frame rate in the window title.
 uint64_t flip_count();
+// The brightness setting of the game (gpu/brightness.h): the exponent for every color channel. A smaller one makes the picture brighter.
+void set_gamma(float gamma);
+float gamma();
 // Called on the RSX thread for each flip command, before the commands that follow it.
 void set_flip_hook(void (*hook)());
 // Time the graphics card has worked so far, as the backend measures it.

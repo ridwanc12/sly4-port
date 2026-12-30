@@ -18,6 +18,7 @@
 #include "core/endian.h"
 #include "core/log.h"
 #include "core/png.h"
+#include "gpu/brightness.h"
 #include "gpu/rsx_shader_util.h"
 #include "gpu/rsx_shaders.h"
 #include "gpu/rsx_texture.h"
@@ -435,6 +436,7 @@ private:
     void resample(Image& from, Image& to);
     void smooth(Image& img);
     std::unique_ptr<Smaa> smaa_;
+    std::unique_ptr<Brightness> brightness_;
     bool smooth_due_ = false;  // the game copied a picture out to be smoothed
     uint64_t smoothed_ = 0;
 
@@ -499,6 +501,7 @@ Renderer::~Renderer() {
     vkDeviceWaitIdle(dev_);
     store_.reset();
     smaa_.reset();
+    brightness_.reset();
     for (auto& [k, s] : samplers_) vkDestroySampler(dev_, s, nullptr);
     for (auto& [k, img] : surfaces_) destroy(*img);
     for (auto& [k, img] : textures_) destroy(*img);
@@ -2306,7 +2309,7 @@ void Renderer::present_from(Image* src, GuestMemory& mem, const DisplayBuffer& d
     Image* front = fronts_.empty() ? nullptr : fronts_.back().get();
     if (!front || front->width != w || front->height != h) {
         auto img = make_surface(w, h, VK_FORMAT_R8G8B8A8_UNORM,
-                              VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
+                              VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_STORAGE_BIT,
                               VK_IMAGE_ASPECT_COLOR_BIT);
         if (!img) return;
         front = img.get();
@@ -2345,6 +2348,11 @@ void Renderer::present_from(Image* src, GuestMemory& mem, const DisplayBuffer& d
         copy.imageExtent = {w, h, 1};
         vkCmdCopyBufferToImage(cmd(), ring_, small->image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copy);
         resample(*small, *front);
+    }
+    if (const float exponent = gamma(); exponent != 1 && (brightness_ || (brightness_ = Brightness::create(dev_)))) {
+        if (!brightness_->fits(front->view)) submit_and_wait();
+        transition(*front, VK_IMAGE_LAYOUT_GENERAL);
+        brightness_->record(cmd(), front->view, front->real_width, front->real_height, exponent);
     }
     transition(*front, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
     submit();  // under the lock: the window only gets an image the queue has already

@@ -17,6 +17,7 @@
 #include "kernel/kernel.h"
 #include "kernel/message_dialog.h"
 #include "kernel/vfs.h"
+#include "rsx/rsx.h"
 
 namespace sly4 {
 
@@ -155,6 +156,10 @@ void cellVideoOutConfigure(PPUContext& c, GuestMemory& m) {
               m.read<uint8_t>(a32(c, 4) + 1), m.read<uint32_t>(a32(c, 4) + 12));
     c.gpr[3] = CELL_OK;
 }
+void cellVideoOutSetGamma(PPUContext& c, GuestMemory&) {
+    rsx::set_gamma(std::clamp(float(c.f(1)), 0.8f, 1.2f));
+    c.gpr[3] = CELL_OK;
+}
 // cellVideoOutGetScreenSize(videoOut, float* inches): an ordinary TV.
 void cellVideoOutGetScreenSize(PPUContext& c, GuestMemory& m) {
     m.write<float>(a32(c, 4), 40.0f);
@@ -267,7 +272,7 @@ HleModule hle_cell_sysutil_avconf_ext() {
     return {"cellSysutilAvconfExt",
             {
                 {"cellVideoOutGetScreenSize", cellVideoOutGetScreenSize},
-                {"cellVideoOutSetGamma", ok},
+                {"cellVideoOutSetGamma", cellVideoOutSetGamma},
             }};
 }
 

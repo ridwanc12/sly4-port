@@ -41,6 +41,10 @@ Vertices are decoded on the card. The data is copied for each frame.
 
 The game smooths edges on the SPUs, which needs two copies through main memory for each frame. `kernel/edge_smoothing.cpp` leaves that work out, and the card does it with SMAA (`gpu/smaa.cpp`) at the same moment of the frame. `--smoothing spu` uses the original way.
 
+## Brightness
+
+The brightness setting of the game goes to the video output of the PS3. `gpu/brightness.cpp` does the same on the card with the finished picture, and only when the setting is not in the middle. `tools/shaders.sh` compiles its shader.
+
 ## Button pictures
 
 The game draws the buttons from a few textures. `gpu/button_pictures.cpp` recognises them by a checksum and changes them to fit the controller: the names of an Xbox controller, and the right stick in place of a tilted PS3 controller. The new letters and sticks are drawn by the code, so there is no picture of the game in this repository.

@@ -81,6 +81,7 @@ namespace sly4::vk {
     X(vkCreatePipelineLayout)        \
     X(vkDestroyPipelineLayout)       \
     X(vkCreateGraphicsPipelines)     \
+    X(vkCreateComputePipelines)      \
     X(vkCreatePipelineCache)         \
     X(vkDestroyPipelineCache)        \
     X(vkGetPipelineCacheData)        \
@@ -100,6 +101,7 @@ namespace sly4::vk {
     X(vkCmdPushConstants)                           \
     X(vkCmdDraw)                     \
     X(vkCmdDrawIndexed)              \
+    X(vkCmdDispatch)                 \
     X(vkCmdSetViewport)              \
     X(vkCmdSetScissor)               \
     X(vkCmdCopyBufferToImage)        \

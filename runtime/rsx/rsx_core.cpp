@@ -718,6 +718,10 @@ void add_gpu_time(uint64_t ns) { g_gpu_ns.fetch_add(ns, std::memory_order_relaxe
 uint64_t gpu_time_ns() { return g_gpu_ns.load(std::memory_order_relaxed); }
 
 void set_flip_hook(void (*hook)()) { g_flip_hook = hook; }
+std::atomic<float> g_gamma{1.0f};
+void set_gamma(float gamma) { g_gamma.store(gamma, std::memory_order_relaxed); }
+float gamma() { return g_gamma.load(std::memory_order_relaxed); }
+
 uint64_t flip_count() { return g_count.flips.load(std::memory_order_relaxed); }
 
 void summary() {
