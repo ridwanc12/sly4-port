@@ -20,6 +20,7 @@ public:
     void update(bool focused);         // reads the devices into the pad state; vibration
     const char* gamepad_name() const;
     bool has_xbox_names() const;  // A B X Y on the buttons
+    bool has_motion() const { return motion_; }
     void set_vibration(bool on) { vibration_ = on; }
     // The game sees no button while the menu is open, and after it not before all are up again.
     void set_menu(bool open);
@@ -34,6 +35,7 @@ private:
     uint32_t rumble_ = 0;  // what the motors do now
     uint64_t rumble_at_ = 0;
     bool vibration_ = true;
+    bool motion_ = false;  // the gamepad has a motion sensor
     bool menu_ = false, held_back_ = false;
 };
 

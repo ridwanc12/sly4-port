@@ -1,4 +1,5 @@
-// Xbox names on the button pictures of the game: A B X Y, LB RB, LT RT, LS RS.
+// The button pictures of the game, changed to fit the controller of the player: Xbox names (A B X Y, LB RB, LT RT, LS RS), and the
+// right stick in place of a tilted controller.
 #pragma once
 
 #include <cstdint>
@@ -6,16 +7,16 @@
 
 namespace sly4::rsx {
 
-enum class ButtonSheet { None, Flat, Moving, MovingTrigger };
+enum class ButtonSheet { None, Flat, Moving, MovingTrigger, Tilt };
 
-void set_xbox_buttons(bool on);  // any thread; the pictures change with the next frame
-bool xbox_buttons();
-
-constexpr uint32_t kButtonSheetSize = 512;  // width and height
+// Any thread. The pictures change with the next frame. stick_tilts: the controller has no motion sensor (kernel/pad_motion.h).
+void set_button_pictures(bool xbox_names, bool stick_tilts);
+// Whether this sheet needs changes for the controller.
+bool changes_buttons(ButtonSheet sheet);
 
 // Which sheet of button pictures these DXT5 blocks are.
 ButtonSheet button_sheet(const std::vector<uint8_t>& blocks);
-// The sheet with the names on it, as RGBA pixels of 8 bits each.
-std::vector<uint8_t> with_xbox_buttons(ButtonSheet sheet, const std::vector<uint8_t>& blocks);
+// The changed sheet, as RGBA pixels of 8 bits each.
+std::vector<uint8_t> changed_buttons(ButtonSheet sheet, const std::vector<uint8_t>& blocks);
 
 }  // namespace sly4::rsx

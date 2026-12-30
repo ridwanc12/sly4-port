@@ -2,12 +2,14 @@
 // gamepad and keyboard (app/main.cpp) and from --press, merged: buttons pressed in either,
 // the strongest pressure, the stick that moved.
 #include <algorithm>
+#include <chrono>
 #include <cstring>
 #include <mutex>
 
 #include "core/log.h"
 #include "kernel/hle.h"
 #include "kernel/kernel.h"
+#include "kernel/pad_motion.h"
 
 namespace sly4 {
 
@@ -29,6 +31,7 @@ struct Pads {
     uint32_t setting[kPorts] = {};
     bool reported = false;  // the connection was announced (ASSIGN_CHANGES once)
     PadState device, script;
+    PadMotion motion;
     PadRumble rumble;
 };
 Pads g;
@@ -43,6 +46,8 @@ PadState merged() {
     s.left_x = stick(g.script.left_x, g.device.left_x);
     s.left_y = stick(g.script.left_y, g.device.left_y);
     for (int i = 0; i < 12; ++i) s.pressure[i] = std::max(g.device.pressure[i], g.script.pressure[i]);
+    s.has_motion = g.device.has_motion;
+    std::copy(std::begin(g.device.gravity), std::end(g.device.gravity), s.gravity);
     return s;
 }
 
@@ -113,10 +118,12 @@ void cellPadGetData(PPUContext& c, GuestMemory& m) {
     b(6, s.left_x);
     b(7, s.left_y);
     for (int i = 0; i < 12; ++i) b(8 + i, s.pressure[i]);
-    b(20, 512);  // sensors: x, y, z at rest (z feels gravity), gyro
-    b(21, 399);
-    b(22, 512);
-    b(23, 512);
+    const double now = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    const MotionSensor motion = g.motion.read(s.right_x, s.right_y, s.has_motion ? s.gravity : nullptr, now);
+    b(20, motion.x);
+    b(21, motion.y);
+    b(22, motion.z);
+    b(23, 512);  // gyro, which the game does not use
     c.gpr[3] = CELL_OK;
 }
 

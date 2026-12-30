@@ -58,7 +58,8 @@ void PadInput::open(SDL_JoystickID id) {
     }
     id_ = id;
     rumble_ = 0;
-    SLY4_INFO("controller: %s connected", gamepad_name());
+    motion_ = SDL_GamepadHasSensor(gamepad_, SDL_SENSOR_ACCEL) && SDL_SetGamepadSensorEnabled(gamepad_, SDL_SENSOR_ACCEL, true);
+    SLY4_INFO("controller: %s connected%s", gamepad_name(), motion_ ? ", with a motion sensor" : "");
 }
 
 const char* PadInput::gamepad_name() const {
@@ -136,6 +137,10 @@ void PadInput::update(bool focused) {
         if (rt > 64) press(s, kR2B, uint16_t(std::min(rt, 255)));
         read_stick(gamepad_, SDL_GAMEPAD_AXIS_LEFTX, SDL_GAMEPAD_AXIS_LEFTY, s.left_x, s.left_y);
         read_stick(gamepad_, SDL_GAMEPAD_AXIS_RIGHTX, SDL_GAMEPAD_AXIS_RIGHTY, s.right_x, s.right_y);
+        if (motion_ && SDL_GetGamepadSensorData(gamepad_, SDL_SENSOR_ACCEL, s.gravity, 3)) {
+            s.has_motion = true;
+            for (float& g : s.gravity) g /= SDL_STANDARD_GRAVITY;
+        }
         vibrate();
     }
     if (focused && !(SDL_GetModState() & SDL_KMOD_ALT)) {  // Alt+Enter and Alt+F4 are for the window

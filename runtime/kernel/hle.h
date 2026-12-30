@@ -187,6 +187,8 @@ struct PadState {
     uint16_t digital1 = 0, digital2 = 0;
     uint16_t right_x = 0x80, right_y = 0x80, left_x = 0x80, left_y = 0x80;
     uint16_t pressure[12] = {};
+    bool has_motion = false;  // the device has a motion sensor
+    float gravity[3] = {};    // what it measures, see kernel/pad_motion.h
 };
 // The controller's state comes from two sources, merged: the devices (the window's gamepad
 // and keyboard) and the script of --press.

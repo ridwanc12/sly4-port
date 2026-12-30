@@ -43,7 +43,7 @@ The game smooths edges on the SPUs, which needs two copies through main memory f
 
 ## Button pictures
 
-The game draws the buttons from three textures. `gpu/button_pictures.cpp` recognises them and draws the names of an Xbox controller on them, if one is connected. The new letters are lines in the code, so there is no picture of the game in this repository.
+The game draws the buttons from a few textures. `gpu/button_pictures.cpp` recognises them by a checksum and changes them to fit the controller: the names of an Xbox controller, and the right stick in place of a tilted PS3 controller. The new letters and sticks are drawn by the code, so there is no picture of the game in this repository.
 
 ## Finding a fault
 

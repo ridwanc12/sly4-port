@@ -10,7 +10,9 @@
 namespace sly4::rsx {
 namespace {
 
-std::atomic<bool> g_xbox{false};
+std::atomic<bool> g_xbox{false}, g_stick_tilts{false};
+
+constexpr size_t kSheetPixels = 512 * 512;
 
 struct Color {
     float r, g, b;
@@ -72,7 +74,7 @@ struct Box {
 
 class Sheet {
 public:
-    explicit Sheet(std::vector<uint8_t>& pixels) : pixels_(pixels) {}
+    Sheet(std::vector<uint8_t>& pixels, int width) : pixels_(pixels), width_(width), height_(int(pixels.size() / 4) / width) {}
 
     // The letters of a name side by side in the box.
     void text(const char* name, Box box, float thick, Color color, float gap = 0) {
@@ -112,14 +114,27 @@ public:
         });
     }
 
-private:
-    static constexpr int kSize = kButtonSheetSize;
+    void clear(Box box) {
+        each(box, [](Point, uint8_t* to) { std::memset(to, 0, 4); });
+    }
 
+    // A round shape of its own, not only a color on something that is there.
+    void disc(Point at, float r, Color color) {
+        each({at.x - r - 1, at.y - r - 1, at.x + r + 1, at.y + r + 1}, [&](Point p, uint8_t* to) {
+            const float amount = cover(r - std::hypot(p.x - at.x, p.y - at.y));
+            if (amount <= 0) return;
+            if (!to[3]) to[0] = uint8_t(color.r), to[1] = uint8_t(color.g), to[2] = uint8_t(color.b);
+            paint(to, color, amount);
+            to[3] = std::max(to[3], uint8_t(amount * 255 + 0.5f));
+        });
+    }
+
+private:
     static float cover(float inside) { return std::clamp(inside + 0.5f, 0.0f, 1.0f); }
 
     template <class F>
     void each(Box b, F&& draw) {
-        const int x1 = std::min(kSize, int(std::ceil(b.x1))), y1 = std::min(kSize, int(std::ceil(b.y1)));
+        const int x1 = std::min(width_, int(std::ceil(b.x1))), y1 = std::min(height_, int(std::ceil(b.y1)));
         for (int y = std::max(0, int(b.y0)); y < y1; ++y)
             for (int x = std::max(0, int(b.x0)); x < x1; ++x) draw({x + 0.5f, y + 0.5f}, at(x, y));
     }
@@ -139,9 +154,10 @@ private:
         }
     }
 
-    uint8_t* at(int x, int y) { return &pixels_[(size_t(y) * kSize + x) * 4]; }
+    uint8_t* at(int x, int y) { return &pixels_[(size_t(y) * width_ + x) * 4]; }
 
     std::vector<uint8_t>& pixels_;
+    int width_, height_;
 };
 
 void draw_flat(Sheet& s) {
@@ -185,6 +201,25 @@ void draw_moving(Sheet& s) {
     s.engraved("LT", {204, 432, 262, 458}, 5.5f);
 }
 
+// The controller lies flat, tilts to the sides, and moves up and down.
+void draw_tilt(Sheet& s) {
+    constexpr Color kRing{150, 168, 170}, kHole{34, 40, 41}, kRim{70, 78, 79}, kCap{108, 118, 119};
+    constexpr float kFar = 9;
+    constexpr struct {
+        Point at, move;
+    } kSticks[] = {{{63, 48}, {0, 0}},   {{154.5f, 50}, {-1, 0}}, {{246.5f, 50}, {1, 0}}, {{338.5f, 50}, {1, 0}},
+                   {{432.5f, 48}, {-1, 0}}, {{567, 48}, {0, 1}},     {{659, 48}, {0, -1}}};
+    s.clear({0, 0, 720, 100});
+    for (const auto& k : kSticks) {
+        const Point cap{k.at.x + k.move.x * kFar, k.at.y + k.move.y * kFar};
+        s.disc(k.at, 25, kRing);
+        s.disc(k.at, 22, kHole);
+        s.disc(cap, 18, kRim);
+        s.disc(cap, 16, kCap);
+        s.text("R", {cap.x - 5, cap.y - 7, cap.x + 5, cap.y + 7}, 3.5f, kEngraved);
+    }
+}
+
 uint64_t sum(const std::vector<uint8_t>& bytes) {
     uint64_t h = 0xCBF29CE484222325;
     for (const uint8_t b : bytes) h = (h ^ b) * 0x100000001B3;
@@ -214,24 +249,26 @@ void unpack_dxt5(const uint8_t* block, uint8_t* to, size_t pitch) {
 
 }  // namespace
 
-void set_xbox_buttons(bool on) { g_xbox = on; }
-bool xbox_buttons() { return g_xbox; }
+void set_button_pictures(bool xbox_names, bool stick_tilts) { g_xbox = xbox_names, g_stick_tilts = stick_tilts; }
+bool changes_buttons(ButtonSheet sheet) { return sheet == ButtonSheet::Tilt ? g_stick_tilts.load() : sheet != ButtonSheet::None && g_xbox; }
 
 ButtonSheet button_sheet(const std::vector<uint8_t>& blocks) {
-    if (blocks.size() != size_t(kButtonSheetSize) * kButtonSheetSize) return ButtonSheet::None;
+    if (blocks.size() != kSheetPixels) return ButtonSheet::None;
     switch (sum(blocks)) {
         case 0x5A33803E654C1E8B: return ButtonSheet::Flat;
         case 0xDD560ECAAAA26B07: return ButtonSheet::Moving;
         case 0x06E19D94C2D7F759: return ButtonSheet::MovingTrigger;
+        case 0xDE5A7F91FEEC4182: return ButtonSheet::Tilt;
         default: return ButtonSheet::None;
     }
 }
 
-std::vector<uint8_t> with_xbox_buttons(ButtonSheet sheet, const std::vector<uint8_t>& blocks) {
-    constexpr size_t kBlocks = kButtonSheetSize / 4, kPitch = kButtonSheetSize * 4;
-    std::vector<uint8_t> pixels(kPitch * kButtonSheetSize);
-    for (size_t i = 0; i < kBlocks * kBlocks; ++i) unpack_dxt5(&blocks[i * 16], &pixels[i / kBlocks * 4 * kPitch + i % kBlocks * 16], kPitch);
-    Sheet s(pixels);
+std::vector<uint8_t> changed_buttons(ButtonSheet sheet, const std::vector<uint8_t>& blocks) {
+    const size_t width = sheet == ButtonSheet::Tilt ? 1024 : 512, across = width / 4, pitch = width * 4;
+    std::vector<uint8_t> pixels(kSheetPixels * 4);
+    for (size_t i = 0; i < kSheetPixels / 16; ++i) unpack_dxt5(&blocks[i * 16], &pixels[i / across * 4 * pitch + i % across * 16], pitch);
+    Sheet s(pixels, int(width));
+    if (sheet == ButtonSheet::Tilt) draw_tilt(s);
     if (sheet == ButtonSheet::Flat) draw_flat(s);
     if (sheet == ButtonSheet::Moving) draw_moving(s);
     if (sheet == ButtonSheet::MovingTrigger) {

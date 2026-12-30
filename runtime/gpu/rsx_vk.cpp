@@ -74,7 +74,7 @@ struct Image {
     GuestAddr addr = 0;   // surfaces: where they live in guest memory
     bool tracked = false;  // surfaces: their memory is watched for writes (track_writes)
     ButtonSheet buttons = ButtonSheet::None;
-    bool xbox = false;  // a sheet of button pictures with Xbox names on it
+    bool new_buttons = false;  // the sheet was changed for the controller
 };
 
 // Byte offsets of R, G, B and A in a pixel of a 32-bit color surface in guest memory, or
@@ -1666,7 +1666,7 @@ Image* Renderer::texture(GuestMemory& mem, const Texture& t, uint32_t dims) {
     flush(mem, ea, size);  // a surface drawn at another address or size, read as plain memory
     from_memory_ = true;
     auto& slot = textures_[key];
-    const bool other_buttons = slot && slot->buttons != ButtonSheet::None && slot->xbox != xbox_buttons();
+    const bool other_buttons = slot && slot->new_buttons != changes_buttons(slot->buttons);
     // Checked once per frame, and hashed when a page of it was written: the CPU rarely rewrites a texture in the middle of one, and the
     // RSX's own writes clear hashed_flip (invalidate).
     if (slot && slot->hashed_flip == flips_) return slot.get();
@@ -1685,10 +1685,10 @@ Image* Renderer::texture(GuestMemory& mem, const Texture& t, uint32_t dims) {
         return slot.get();
     }
     TextureData data = decode_texture(mem.host(ea), t);
-    const ButtonSheet buttons = data.format == VK_FORMAT_BC3_UNORM_BLOCK && data.levels == 1 && data.width == data.height ? button_sheet(data.bytes) : ButtonSheet::None;
-    const bool xbox = buttons != ButtonSheet::None && xbox_buttons();
-    if (xbox) {
-        data.bytes = with_xbox_buttons(buttons, data.bytes);
+    const ButtonSheet buttons = data.format == VK_FORMAT_BC3_UNORM_BLOCK && data.levels == 1 ? button_sheet(data.bytes) : ButtonSheet::None;
+    const bool new_buttons = changes_buttons(buttons);
+    if (new_buttons) {
+        data.bytes = changed_buttons(buttons, data.bytes);
         data.format = VK_FORMAT_R8G8B8A8_UNORM;
     }
     if (!slot || slot->format != data.format || slot->levels != data.levels) {
@@ -1711,7 +1711,7 @@ Image* Renderer::texture(GuestMemory& mem, const Texture& t, uint32_t dims) {
     vkCmdCopyBufferToImage(cmd(), ring_, slot->image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, data.levels, copies);
     transition(*slot, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
     slot->hash = hash;
-    slot->buttons = buttons, slot->xbox = xbox;
+    slot->buttons = buttons, slot->new_buttons = new_buttons;
     slot->watched = stamp;
     slot->hashed_flip = flips_;
     slot->src = ea;

@@ -819,7 +819,7 @@ int run(int argc, char** argv) {
         }
         if (!running) break;
         pad.update((SDL_GetWindowFlags(window) & SDL_WINDOW_INPUT_FOCUS) != 0);
-        sly4::rsx::set_xbox_buttons(settings.buttons == sly4::ButtonNames::Auto ? pad.has_xbox_names() : settings.buttons == sly4::ButtonNames::Xbox);
+        sly4::rsx::set_button_pictures(settings.buttons == sly4::ButtonNames::Auto ? pad.has_xbox_names() : settings.buttons == sly4::ButtonNames::Xbox, !pad.has_motion());
         if (SDL_GetWindowFlags(window) & SDL_WINDOW_MINIMIZED) {
             SDL_Delay(16);
             continue;

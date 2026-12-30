@@ -48,6 +48,8 @@ The game mixes its sound on the SPUs in blocks of 256 samples. `hle_cell_audio.c
 
 `app/pad_input.cpp` reads the controller and the keyboard and makes a PS3 controller from them. The game has a dead zone of its own, so the one here is small and the movement starts from zero behind it.
 
+The game needs the motion sensor of the PS3 controller for safes, for some minigames and in a few jobs. `pad_motion.cpp` gives it the values of a real sensor, or makes them from the right stick.
+
 A motor of the PS3 runs until the game stops it. SDL wants a time, so the order is repeated. The vibration ends if the program hangs.
 
 ## Faults of the game

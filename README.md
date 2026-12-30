@@ -76,6 +76,8 @@ Any controller that SDL knows should work, including PlayStation and Xbox ones. 
 | Alt+Enter or F11 | Full screen or window |
 | Alt+F4 | Quit |
 
+Some places in the game want you to tilt or shake the PS3 controller. If yours has a motion sensor, like the ones for PS4, PS5 and Switch, just do that. With any other controller, tilt with the right stick, and shake by moving it quickly from one side to the other.
+
 F1 opens the settings and pauses the game. On a controller it's the PS or guide button, or Start while you hold Select. You can change the picture size, full screen, vsync, the volume, the vibration and the button pictures there. The same settings are in `data/settings.ini`. Only 1080p has been tested properly.
 
 Saves and trophies stay on your PC, in the `data` folder.
