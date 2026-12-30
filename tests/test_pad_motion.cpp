@@ -1,3 +1,5 @@
+#include <cmath>
+
 #include "check.h"
 #include "kernel/pad_motion.h"
 
@@ -39,10 +41,11 @@ TEST(pad_motion_real_sensor) {
 
 TEST(pad_motion_shake) {
     PadMotion m;
-    const auto shakes = [&](uint16_t x, double at) { return m.read(x, 128, nullptr, at).y == 0; };
+    const auto strength = [](const MotionSensor& s) { return std::hypot((s.x - 512) / 511.0, (s.y - 512) / 511.0, (s.z - 512) / 511.0); };
+    const auto shakes = [&](uint16_t x, double at) { return strength(m.read(x, 128, nullptr, at)) > 1.02; };
     CHECK(!shakes(0, 0) && !shakes(128, 0.1));
     CHECK(shakes(255, 0.2) && shakes(255, 0.25));  // from left to right in 0.2 s
     CHECK(!shakes(255, 0.31));
     CHECK(!shakes(255, 1) && !shakes(128, 1.1) && !shakes(0, 1.6));  // too slow
-    CHECK(m.read(128, 0, nullptr, 3).y != 0 && m.read(128, 255, nullptr, 3.1).y == 0);  // up and down
+    CHECK(strength(m.read(128, 0, nullptr, 3)) < 0.3 && strength(m.read(128, 255, nullptr, 3.1)) > 1.02);  // up and down
 }

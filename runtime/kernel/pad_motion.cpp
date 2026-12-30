@@ -22,15 +22,17 @@ MotionSensor PadMotion::read(uint16_t stick_x, uint16_t stick_y, const float* gr
         if (x * side_x_ + y * side_y_ < -kFarOut * kFarOut && now - side_at_ < kShakeWithin) shaken_at_ = now;
         side_x_ = x, side_y_ = y, side_at_ = now;
     }
-    MotionSensor s;
+    double to[3] = {0, -1, 0};
     if (way > kDeadZone) {
         const double angle = (way - kDeadZone) / (1 - kDeadZone) * kFullTilt, flat = std::sin(angle) / std::hypot(x, y);
-        s.x = sensor(x * flat), s.y = sensor(-std::cos(angle)), s.z = sensor(y * flat);
+        to[0] = x * flat, to[1] = -std::cos(angle), to[2] = y * flat;
     } else if (gravity) {
-        s.x = sensor(-gravity[0]), s.y = sensor(-gravity[1]), s.z = sensor(-gravity[2]);
+        for (int i = 0; i < 3; ++i) to[i] = -gravity[i];
     }
-    if (shaken_at_ >= 0 && now - shaken_at_ < kShake) s.y = 0;  // the direction stays
-    return s;
+    double strength = 1;
+    if (shaken_at_ >= 0 && now - shaken_at_ < kShake)  // up to the end of the range, in the same direction
+        strength = 512 / kGravity / std::max({std::abs(to[0]), std::abs(to[1]), std::abs(to[2]), 0.1});
+    return {sensor(to[0] * strength), sensor(to[1] * strength), sensor(to[2] * strength)};
 }
 
 }  // namespace sly4
