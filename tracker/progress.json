@@ -233,6 +233,18 @@
  "log": [
   [
    "2026-12-30",
+   "Random play now also covers episode 5, the epilogue, all 26 minigames and the hideouts. 53% of the functions of the game have run in a test."
+  ],
+  [
+   "2026-12-30",
+   "The last fight of episode 3 had up to 78 late pictures in 40 seconds and now has none. A copy for the smoke went the slow way around."
+  ],
+  [
+   "2026-12-30",
+   "A crash is fixed: after a minigame with a clock was left early, bonus time in the next one damaged the memory of the game. This is a fault of the original game."
+  ],
+  [
+   "2026-12-30",
    "The brightness slider of the game works, and messages of the console appear and can be answered."
   ],
   [
