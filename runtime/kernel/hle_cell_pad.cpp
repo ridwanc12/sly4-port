@@ -150,12 +150,7 @@ void cellPadSetActDirect(PPUContext& c, GuestMemory& m) {
         return;
     }
     if (port == 0) {
-        const uint8_t small = m.read<uint8_t>(p) ? 1 : 0, large = m.read<uint8_t>(p + 1);
-        if (small != g.rumble.small || large != g.rumble.large) {
-            g.rumble.small = small;
-            g.rumble.large = large;
-            ++g.rumble.serial;
-        }
+        g.rumble = {uint8_t(m.read<uint8_t>(p) ? 1 : 0), m.read<uint8_t>(p + 1)};
     }
     c.gpr[3] = port == 0 ? CELL_OK : CELL_PAD_ERROR_NO_DEVICE;
 }
@@ -165,6 +160,11 @@ void cellPadSetActDirect(PPUContext& c, GuestMemory& m) {
 void set_pad_state(const PadState& s, PadSource source) {
     std::lock_guard<std::mutex> lk(g.lock);
     (source == PadSource::Script ? g.script : g.device) = s;
+}
+
+PadState pad_state() {
+    std::lock_guard<std::mutex> lk(g.lock);
+    return merged();
 }
 
 PadRumble pad_rumble() {

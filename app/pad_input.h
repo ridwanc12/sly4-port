@@ -27,9 +27,11 @@ public:
 
 private:
     void open(SDL_JoystickID id);
+    void vibrate();
     SDL_Gamepad* gamepad_ = nullptr;
     SDL_JoystickID id_ = 0;
-    uint32_t rumble_serial_ = 0;
+    uint32_t rumble_ = 0;  // what the motors do now
+    uint64_t rumble_at_ = 0;
     bool vibration_ = true;
     bool menu_ = false, held_back_ = false;
 };

@@ -189,11 +189,10 @@ struct PadState {
 // and keyboard) and the script of --press.
 enum class PadSource { Device, Script };
 void set_pad_state(const PadState& s, PadSource source = PadSource::Device);
-// Vibration the game asked for (cellPadSetActDirect): the small motor on or off and the
-// large one's strength; `serial` changes on every request.
+PadState pad_state();  // both together, as the game reads it
+// Vibration the game asked for (cellPadSetActDirect): the small motor on or off and the large one's strength.
 struct PadRumble {
     uint8_t small = 0, large = 0;
-    uint32_t serial = 0;
 };
 PadRumble pad_rumble();
 void audio_summary();                   // audio counters for the end-of-run summary

@@ -1,7 +1,7 @@
 #include "pad_input.h"
 
 #include <algorithm>
-#include <cstdlib>
+#include <cmath>
 
 #include "core/log.h"
 #include "kernel/hle.h"
@@ -32,11 +32,15 @@ void press(PadState& s, const Button& b, uint16_t pressure = 255) {
     if (b.pressure >= 0) s.pressure[b.pressure] = std::max(s.pressure[b.pressure], pressure);
 }
 
-// SDL axis (-32768..32767, y down) to the PS3's 0..255 (0x80 centred, y down too), with a
-// dead zone around the centre.
-uint16_t axis(int16_t v) {
-    if (std::abs(int(v)) < 7000) return 0x80;
-    return uint16_t((int(v) + 32768) >> 8);
+// An SDL stick (-32768..32767, y down) in the 0..255 of the PS3 (0x80 centred, y down too). The dead zone is small, because
+// the game has one of 8 % too, and the movement starts from zero behind it.
+void read_stick(SDL_Gamepad* pad, SDL_GamepadAxis x, SDL_GamepadAxis y, uint16_t& to_x, uint16_t& to_y) {
+    constexpr double kDeadZone = 0.08;
+    const double dx = SDL_GetGamepadAxis(pad, x) / 32767.0, dy = SDL_GetGamepadAxis(pad, y) / 32767.0, way = std::hypot(dx, dy);
+    if (way <= kDeadZone) return;
+    const double scale = (way - kDeadZone) / (1 - kDeadZone) / way;
+    const auto byte = [&](double v) { return uint16_t(std::clamp(std::lround(128 + v * scale * 127), 0l, 255l)); };
+    to_x = byte(dx), to_y = byte(dy);
 }
 
 }  // namespace
@@ -53,6 +57,7 @@ void PadInput::open(SDL_JoystickID id) {
         return;
     }
     id_ = id;
+    rumble_ = 0;
     SLY4_INFO("controller: %s connected", gamepad_name());
 }
 
@@ -77,6 +82,18 @@ void PadInput::handle(const SDL_Event& ev) {
     }
 }
 
+// The small motor is on or off, the large one has a strength. A motor of the PS3 runs until the game stops it, one of SDL for a
+// time, so the order is repeated. If this program hangs, the vibration ends.
+void PadInput::vibrate() {
+    constexpr uint32_t kLasts = 1000, kRepeat = 400;  // ms
+    const PadRumble r = vibration_ && !menu_ ? pad_rumble() : PadRumble{};
+    const uint32_t order = r.small << 8 | r.large;
+    const uint64_t now = SDL_GetTicks();
+    if (order == rumble_ && (!order || now - rumble_at_ < kRepeat)) return;
+    SDL_RumbleGamepad(gamepad_, uint16_t(r.large * 257), r.small ? 0xFFFF : 0, order ? kLasts : 0);
+    rumble_ = order, rumble_at_ = now;
+}
+
 bool PadInput::wants_menu(const SDL_Event& ev) const {
     if (ev.type == SDL_EVENT_KEY_DOWN) return ev.key.key == SDLK_F1 && !ev.key.repeat;
     if (ev.type != SDL_EVENT_GAMEPAD_BUTTON_DOWN || !gamepad_ || ev.gbutton.which != id_) return false;
@@ -87,7 +104,6 @@ bool PadInput::wants_menu(const SDL_Event& ev) const {
 void PadInput::set_menu(bool open) {
     menu_ = open;
     held_back_ = true;
-    if (open && gamepad_) SDL_RumbleGamepad(gamepad_, 0, 0, 0);
 }
 
 void PadInput::update(bool focused) {
@@ -113,16 +129,9 @@ void PadInput::update(bool focused) {
         const int rt = SDL_GetGamepadAxis(gamepad_, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) >> 7;
         if (lt > 64) press(s, kL2B, uint16_t(std::min(lt, 255)));
         if (rt > 64) press(s, kR2B, uint16_t(std::min(rt, 255)));
-        s.left_x = axis(SDL_GetGamepadAxis(gamepad_, SDL_GAMEPAD_AXIS_LEFTX));
-        s.left_y = axis(SDL_GetGamepadAxis(gamepad_, SDL_GAMEPAD_AXIS_LEFTY));
-        s.right_x = axis(SDL_GetGamepadAxis(gamepad_, SDL_GAMEPAD_AXIS_RIGHTX));
-        s.right_y = axis(SDL_GetGamepadAxis(gamepad_, SDL_GAMEPAD_AXIS_RIGHTY));
-        // Vibration: the small motor on or off, the large one with its strength.
-        const PadRumble r = pad_rumble();
-        if (r.serial != rumble_serial_) {
-            rumble_serial_ = r.serial;
-            if (vibration_ && !menu_) SDL_RumbleGamepad(gamepad_, uint16_t(r.large * 257), r.small ? 0xFFFF : 0, r.small || r.large ? 2000 : 0);
-        }
+        read_stick(gamepad_, SDL_GAMEPAD_AXIS_LEFTX, SDL_GAMEPAD_AXIS_LEFTY, s.left_x, s.left_y);
+        read_stick(gamepad_, SDL_GAMEPAD_AXIS_RIGHTX, SDL_GAMEPAD_AXIS_RIGHTY, s.right_x, s.right_y);
+        vibrate();
     }
     if (focused && !(SDL_GetModState() & SDL_KMOD_ALT)) {  // Alt+Enter and Alt+F4 are for the window
         const bool* k = SDL_GetKeyboardState(nullptr);
