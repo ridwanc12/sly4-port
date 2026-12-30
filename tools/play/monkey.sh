@@ -9,7 +9,8 @@ seed, seconds, menu = int(sys.argv[1]), float(sys.argv[2]), sys.argv[3] == '1'
 r, out = random.Random(seed), []
 def press(button, at, held=0):
     if at + held < seconds: out.append('%s@p%.1f' % (button, at) + (':%.1f' % held if held else ''))
-t = 0.5
+press('ldown', 0.5, 5)  # away from the door of the hideout, where free worlds start
+t = 6
 while t < seconds:  # walks somewhere for a while and does something on the way
     held = r.uniform(0.6, 3)
     press(r.choices(['lup', 'lleft', 'lright', 'ldown'], [5, 3, 3, 2])[0], t, held)
@@ -19,7 +20,7 @@ while t < seconds:  # walks somewhere for a while and does something on the way
     a = t
     while a < t + held:
         a += r.uniform(0.25, 1.2)
-        press(r.choices(['cross', 'square', 'circle', 'triangle', 'r2', 'l2', 'l3', 'r3', 'up', 'down', 'left', 'right'], [30, 20, 18, 5, 4, 4, 2, 2, 1, 1, 1, 1])[0], a)
+        press(r.choices(['cross', 'square', 'circle', 'triangle', 'r2', 'l2', 'l3', 'r3', 'up', 'down', 'left', 'right'], [30, 20, 10, 5, 4, 4, 2, 2, 1, 1, 1, 1])[0], a)
     if menu and r.random() < 0.06:
         press(r.choice(['start', 'select']), t + held)
         for k in range(r.randint(2, 7)): press(r.choice(['down', 'up', 'left', 'right', 'cross', 'circle', 'l1', 'r1']), t + held + 0.8 + k * 0.5)

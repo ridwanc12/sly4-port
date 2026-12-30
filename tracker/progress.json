@@ -233,6 +233,14 @@
  "log": [
   [
    "2026-12-30",
+   "The buttons on the screen show Xbox names when an Xbox controller is connected."
+  ],
+  [
+   "2026-12-30",
+   "Tilting and shaking work: some places in the game need the motion sensor of the PS3 controller. The right stick does it on an Xbox controller, a PlayStation or Switch controller can use its own sensor."
+  ],
+  [
+   "2026-12-30",
    "The setup was tested like a new user would do it: a fresh download, the two program files and the disc copy. One command built the whole game."
   ],
   [
