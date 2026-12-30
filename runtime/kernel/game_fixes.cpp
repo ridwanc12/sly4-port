@@ -1,5 +1,7 @@
 #include "kernel/game_fixes.h"
 
+#include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <mutex>
 #include <unordered_map>
@@ -24,7 +26,10 @@ constexpr uint32_t kParent = 0x150;
 constexpr uint32_t kChildren = 0x154;          // a list of kChildSize bytes for each child
 constexpr uint32_t kChildSize = 0xF0, kChildObject = 0xC0;
 constexpr uint32_t kPictureMatrix = 0x50BA00;  // (animation), returns a matrix in memory that all threads share
-rt::GenFn g_strike_effect = nullptr, g_voice_start = nullptr, g_voice_update = nullptr, g_delete_character = nullptr, g_picture_matrix = nullptr;
+constexpr uint32_t kSafeUpdate = 0x1E79A8;     // (safe), seconds in f1
+constexpr uint32_t kSafeValues = 0xD8, kDialEasing = 0x180, kDialSpeed = 0x1DC;
+rt::GenFn g_strike_effect = nullptr, g_voice_start = nullptr, g_voice_update = nullptr, g_delete_character = nullptr, g_picture_matrix = nullptr,
+          g_safe_update = nullptr;
 
 struct Speaker {
     uint32_t object, type;
@@ -108,6 +113,23 @@ void picture_matrix(PPUContext& c, GuestMemory& m) {
     c.gpr[3] = copy;
 }
 
+// The dials of a safe turn by the same angle in each frame. Here the angle is the one of 60 frames per second at any frame rate.
+void safe_update(PPUContext& c, GuestMemory& m) {
+    const uint32_t values = rd(m, uint32_t(c.gpr[3]) + kSafeValues);
+    const double frames = std::clamp(c.f(1) * 60, 0.0, 4.0);
+    if (!values) return g_safe_update(c, m);
+    float easing[3];
+    const float speed = m.read<float>(values + kDialSpeed);
+    for (uint32_t i = 0; i < 3; ++i) {
+        easing[i] = m.read<float>(values + kDialEasing + i * 4);
+        m.write<float>(values + kDialEasing + i * 4, float(1 - std::pow(1 - std::clamp(double(easing[i]), 0.0, 1.0), frames)));
+    }
+    m.write<float>(values + kDialSpeed, float(speed * frames));
+    g_safe_update(c, m);
+    for (uint32_t i = 0; i < 3; ++i) m.write<float>(values + kDialEasing + i * 4, easing[i]);
+    m.write<float>(values + kDialSpeed, speed);
+}
+
 rt::GenFn replace(uint32_t function, rt::GenFn with) {
     const rt::GenFn original = rt::replace_function(function, with);
     if (!original) SLY4_ERROR("fix: 0x%x is not in the function table", function);
@@ -121,6 +143,7 @@ void install_game_fixes() {
     g_voice_start = replace(kVoiceStart, voice_start);
     g_voice_update = replace(kVoiceUpdate, voice_update);
     g_delete_character = replace(kDeleteCharacter, delete_character);
+    g_safe_update = replace(kSafeUpdate, safe_update);
     if (!rt::has_direct_call(kPictureMatrix)) SLY4_WARN("fix: the game code was translated by an older version, run tools/setup.sh again");
     g_picture_matrix = replace(kPictureMatrix, picture_matrix);
 }
