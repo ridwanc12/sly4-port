@@ -37,7 +37,7 @@
 // app/pad_input.h); F1 opens the settings.
 //   sly4.exe ... --watch 0xADDR       logs every change of the 128-byte guest line at ADDR (debugging)
 //   sly4.exe ... --watch-line 0xADDR[,0xADDR...]  logs every atomic/DMA write to those lines, with who and what (debugging)
-//   sly4.exe ... --watch-write 0xADDR[,size]  logs every write (plain stores too) to those bytes: thread, LR, host code (debugging)
+//   sly4.exe ... --watch-write 0xADDR[,size[,AFTER]]  logs the first 200 writes (plain stores too) to those bytes, from AFTER seconds on: thread, LR, host code (debugging)
 //   sly4.exe ... --dump-frames dir[,N[,F]]  writes every Nth displayed frame (default 60) as PNG, from flip F on
 //   sly4.exe ... --data <dir>        where /dev_hdd0 and /dev_hdd1 live (default %LOCALAPPDATA%\sly4-port)
 //   sly4.exe ... --dump-imports f.csv  writes module,nid,name,slot of every import
@@ -141,7 +141,7 @@ struct Args {
     std::string press;        // --press: scripted controller buttons
     std::string thread_timeline;  // --thread-timeline NAME
     std::string watch_line;   // guest addresses (comma-separated) of 128-byte lines whose every write is logged
-    std::string watch_write;  // --watch-write addr[,size]
+    std::string watch_write;  // --watch-write addr[,size[,after]]
     std::string spu_ls_watch;  // --spu-ls-watch lsa
     std::string dump_spu_ls;   // --dump-spu-ls dir
     std::string freeze_dir;    // --freeze-dump dir
@@ -414,11 +414,13 @@ void start_watch(sly4::GuestMemory& mem, const std::string& spec) {
 // --watch-write: arms the write watchpoint once the page exists; each write is logged with
 // the guest thread, its LR and the host instruction (resolve with nm: generated functions
 // are named after their guest address).
+std::atomic<double> g_watch_after{0};  // in ms
+
 void on_watched_write(uint32_t at, const void* host_pc) {
     static std::atomic<int> shown{0};
-    if (shown++ >= 200) return;
     static const auto t0 = std::chrono::steady_clock::now();
     const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    if (ms < g_watch_after || shown++ >= 200) return;
     const sly4::PpuThread* t = sly4::current_thread();
     HMODULE exe = GetModuleHandleW(nullptr);
     SLY4_INFO("watch-write %9.3f ms: 0x%08X by %s, LR 0x%08llX, host RVA 0x%llX", ms, at,
@@ -429,7 +431,8 @@ void on_watched_write(uint32_t at, const void* host_pc) {
 void start_watch_write(sly4::GuestMemory& mem, const std::string& spec) {
     char* end = nullptr;
     const uint32_t addr = uint32_t(std::strtoul(spec.c_str(), &end, 0));
-    const uint32_t size = *end == ',' ? uint32_t(std::strtoul(end + 1, nullptr, 0)) : 4;
+    const uint32_t size = *end == ',' ? uint32_t(std::strtoul(end + 1, &end, 0)) : 4;
+    if (*end == ',') g_watch_after = std::atof(end + 1) * 1000;
     std::thread([&mem, addr, size] {
         while (!game_over() && !mem.is_committed(addr, 1)) sly4::host_sleep_us(1000);
         if (!game_over() && sly4::watch_writes(addr, size, on_watched_write))
