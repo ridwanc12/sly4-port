@@ -164,7 +164,11 @@
    "goal": "Setup, settings, controller, saves",
    "steps": [
     [
-     "Borderless window and settings",
+     "Full screen, window and settings file",
+     true
+    ],
+    [
+     "Settings in a menu",
      false
     ],
     [
@@ -227,6 +231,10 @@
   }
  ],
  "log": [
+  [
+   "2026-12-30",
+   "The game starts in full screen and reads a settings file. Full screen, window, keys, sound volume and closing were tested in a real window."
+  ],
   [
    "2026-12-28",
    "All 120 goals of episode 3 were reached with no crash. Jobs 25 and 26 of episode 4 too."
