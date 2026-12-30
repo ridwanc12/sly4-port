@@ -17,7 +17,6 @@
 #include <fstream>
 #include <map>
 #include <mutex>
-#include <sstream>
 #include <string>
 #include <thread>
 #include <vector>
@@ -25,6 +24,7 @@
 #include "core/log.h"
 #include "kernel/hle.h"
 #include "kernel/kernel.h"
+#include "kernel/save_check.h"
 #include "kernel/vfs.h"
 
 namespace sly4 {
@@ -215,24 +215,7 @@ int64_t unix_time(const fsys::path& p) {
     return _wstat64(p.c_str(), &st) == 0 ? int64_t(st.st_mtime) : 0;
 }
 // System files, left out of the file list the game sees.
-constexpr const char* kChecksums = "CHECKSUMS";
-bool system_file(const std::string& name) { return name == "PARAM.SFO" || name == "PARAM.PFD" || name == kChecksums; }
-
-// FNV-1a, 64 bits.
-std::string checksum(const std::string& bytes) {
-    uint64_t h = 0xCBF29CE484222325;
-    for (const char b : bytes) h = (h ^ uint8_t(b)) * 0x100000001B3;
-    char text[20];
-    std::snprintf(text, sizeof(text), "%016llX", static_cast<unsigned long long>(h));
-    return text;
-}
-// The console finds a damaged save itself, the game does not look. Each line has the checksum and the name of a file.
-bool is_damaged(const fsys::path& save) {
-    std::istringstream lines(read_file(save / kChecksums));
-    for (std::string sum, name; lines >> sum >> name;)
-        if (checksum(read_file(save / name)) != sum) return true;
-    return false;
-}
+bool system_file(const std::string& name) { return name == "PARAM.SFO" || name == "PARAM.PFD" || name == kSaveChecksums; }
 
 struct Entry {
     std::string dir, list_param, subtitle;
@@ -392,7 +375,7 @@ uint32_t savedata_op(PPUContext& c, GuestMemory& m, const Args& a) {
     const fsys::path path = base / dir;
     Sfo sfo = load_sfo(path / "PARAM.SFO");
     const bool is_new = sfo.empty();
-    if ((a.op == Op::AutoLoad || a.op == Op::ListLoad || a.op == Op::FixedLoad) && is_damaged(path)) {
+    if ((a.op == Op::AutoLoad || a.op == Op::ListLoad || a.op == Op::FixedLoad) && save_is_damaged(path)) {
         SLY4_WARN("cellSaveData: %s is damaged", dir.c_str());
         return CELL_SAVEDATA_ERROR_BROKEN;
     }
@@ -568,9 +551,7 @@ uint32_t savedata_op(PPUContext& c, GuestMemory& m, const Args& a) {
         fsys::remove_all(work, ec);
         fsys::create_directories(work, ec);
         files["PARAM.SFO"] = save_sfo(sfo);
-        std::string checksums;
-        for (const auto& [name, bytes_] : files) checksums += checksum(bytes_) + " " + name + "\n";
-        files[kChecksums] = checksums;
+        files[kSaveChecksums] = save_checksums(files);
         bool ok = true;
         for (const auto& [name, bytes_] : files) ok = ok && write_file(work / name, bytes_);
         if (!ok) {

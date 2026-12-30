@@ -71,6 +71,7 @@ add_library(sly4_kernel STATIC
     kernel/spurs_tasks.cpp
     kernel/memory.cpp
     kernel/message_dialog.cpp
+    kernel/save_check.cpp
     kernel/spu_thread.cpp
     kernel/sync.cpp
     kernel/syscalls.cpp
