@@ -21,6 +21,7 @@
 #include "gpu/rsx_shader_util.h"
 #include "gpu/rsx_shaders.h"
 #include "gpu/rsx_texture.h"
+#include "gpu/effect_list.h"
 #include "gpu/shader_store.h"
 #include "gpu/smaa.h"
 #include "gpu/spirv.h"
@@ -39,6 +40,7 @@ constexpr uint32_t kMaxSets = 4096;
 constexpr uint32_t kDrawsPerSubmission = 64;  // the least worth handing to the GPU before the frame ends
 constexpr VkDeviceSize kFsConstantsRange = 32768;  // all a program of the largest size can hold, and the alpha reference
 constexpr uint32_t kTextureUnits = 16;
+constexpr uint64_t kClearVsKey = 0x5C1EA5000000000Bull, kClearFsKey = 0x5C1EA5000000000Full;  // not program hashes
 // Whether the RSX winding is mirrored in Vulkan's framebuffer coordinates (see draw()).
 constexpr bool kMirroredWinding = false;
 
@@ -479,7 +481,7 @@ private:
     VkDescriptorSet texture_set(const uint64_t (&ids)[kTextureUnits], const VkDescriptorImageInfo (&infos)[kTextureUnits],
                                 uint32_t used);
 
-    VkShaderModule module(uint64_t key, const std::vector<uint32_t>& spirv);
+    VkShaderModule module(uint64_t key, const std::vector<uint32_t>& spirv, const std::string& recipe = {});
     Image* texture(GuestMemory& mem, const Texture& t, uint32_t dims);
     Image* depth_texture(const Texture& t);
     Image* depth_as_color(const Texture& t);
@@ -687,7 +689,7 @@ bool Renderer::init() {
     pli.setLayoutCount = 2;
     pli.pSetLayouts = layouts;
     if (!ok(vkCreatePipelineLayout(dev_, &pli, nullptr, &pipeline_layout_), "vkCreatePipelineLayout")) return false;
-    if (!store_->open(dev_, opt_.store_dir,
+    if (!store_->open(dev_, opt_.store_dir, {{kClearVsKey, full_target_vs()}, {kClearFsKey, ones_fs()}},
                       [this](VkPipelineCache cache, const PipelineKey& k) { return build_pipeline(cache, k); }))
         return false;
 
@@ -1105,9 +1107,8 @@ void Renderer::clear(GuestMemory& mem, const State& s, uint32_t mask) {
 // frame black. vkCmdClearAttachments has no write mask, so a triangle over the target
 // writes the clear color (the blend constants) through one.
 void Renderer::clear_channels(uint32_t mask, const float color[4]) {
-    constexpr uint64_t kVsKey = 0x5C1EA5000000000Bull, kFsKey = 0x5C1EA5000000000Full;  // not program hashes
     static const std::vector<uint32_t> vs_code = full_target_vs(), fs_code = ones_fs();
-    const VkShaderModule vs = module(kVsKey, vs_code), fs = module(kFsKey, fs_code);
+    const VkShaderModule vs = module(kClearVsKey, vs_code), fs = module(kClearFsKey, fs_code);
     if (!vs || !fs) return;
     PipelineKey k;
     std::memset(&k, 0, sizeof(k));
@@ -1424,9 +1425,9 @@ void Renderer::upload_surface(GuestMemory& mem, GuestAddr ea, Image& img) {
 }
 
 // ---------------------------------------------------------------- programs and textures
-VkShaderModule Renderer::module(uint64_t key, const std::vector<uint32_t>& spirv) {
+VkShaderModule Renderer::module(uint64_t key, const std::vector<uint32_t>& spirv, const std::string& recipe) {
     if (auto it = modules_.find(key); it != modules_.end()) return it->second;
-    return modules_[key] = store_->module(key, spirv);
+    return modules_[key] = store_->module(key, spirv, recipe);
 }
 
 VkSampler Renderer::sampler(const Texture& t) {
@@ -2087,7 +2088,7 @@ void Renderer::draw(GuestMemory& mem, const State& s, const DrawCommand& d) {
             failed_.insert(vs_key);
             return skip();
         }
-        vs = module(vs_key, r.spirv);
+        vs = module(vs_key, r.spirv, effect_recipe(vpi.hash, formats));
     }
     if (!vs) return skip();
 
@@ -2119,7 +2120,7 @@ void Renderer::draw(GuestMemory& mem, const State& s, const DrawCommand& d) {
             failed_.insert(fs_key);
             return skip();
         }
-        fs = module(fs_key, r.spirv);
+        fs = module(fs_key, r.spirv, effect_recipe(fpi.hash, fk));
     }
     if (!fs) return skip();
 

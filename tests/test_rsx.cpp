@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "core/endian.h"
+#include "gpu/effect_list.h"
 #include "gpu/rsx_shaders.h"
 #include "gpu/rsx_texture.h"
 #include "rsx/rsx_state.h"
@@ -41,6 +42,33 @@ TEST(rsx_vertex_program_translates) {
 
 // A program with a branch becomes a loop over switch (pc): the loading-screen program with
 // a BRB after its first instruction that skips the second when branch bit 2 is set.
+// The list of effects names a program by its hash, and gives the same module as a draw of the game.
+TEST(rsx_effect_list) {
+    const std::filesystem::path dir = std::filesystem::temp_directory_path() / "sly4_effect_list";
+    std::filesystem::create_directories(dir);
+    std::vector<uint8_t> file = {'V', 0, 0, 0, uint8_t(sizeof(kLoadingVp))};
+    for (const uint32_t w : kLoadingVp)
+        for (int shift = 24; shift >= 0; shift -= 8) file.push_back(uint8_t(w >> shift));
+    std::ofstream(dir / "programs.bin", std::ios::binary).write(reinterpret_cast<const char*>(file.data()), std::streamsize(file.size()));
+    std::vector<uint32_t> program(512 * 4, 0);
+    std::copy(std::begin(kLoadingVp), std::end(kLoadingVp), program.begin());
+    VertexFormats formats;
+    formats.code[0] = VertexFormats::make(2, 3, false);
+    const std::string recipe = effect_recipe(scan_vertex_program(program.data(), 0).hash, formats);
+    std::ofstream(dir / "list.txt") << "V 00000000000000ab " << recipe.substr(2) << "\nV 00000000000000ac 0000000000000001 " << std::string(32, '0')
+                                    << "\nV 00000000000000ad " << recipe.substr(2) << "\nP 00000000000000ab 0000000000000005 4 1f\n";
+    const EffectList list = read_effect_list(dir.string(), [](uint64_t key) { return key == 0xAD; });
+    CHECK_EQ(list.modules.size(), 1u);
+    CHECK_EQ(list.missing, 1u);
+    if (!list.modules.empty()) {
+        CHECK_EQ(list.modules[0].key, 0xABu);
+        CHECK(list.modules[0].spirv == translate_vertex_program(program.data(), 0, formats).spirv);
+    }
+    CHECK_EQ(list.pipelines.size(), 1u);
+    if (!list.pipelines.empty()) CHECK(list.pipelines[0].vs == 0xAB && list.pipelines[0].fs == 5 && list.pipelines[0].state == (std::vector<uint32_t>{4, 0x1F}));
+    std::filesystem::remove_all(dir);
+}
+
 TEST(rsx_vertex_program_with_branch) {
     std::vector<uint32_t> program(512 * 4, 0);
     std::memcpy(program.data(), kLoadingVp, 4 * 4);

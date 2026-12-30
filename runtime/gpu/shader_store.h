@@ -14,6 +14,8 @@
 #include <string>
 #include <thread>
 #include <unordered_map>
+#include <unordered_set>
+#include <utility>
 #include <vector>
 
 #include "gpu/rsx_shader_util.h"
@@ -42,11 +44,12 @@ class ShaderStore {
 public:
     using Build = std::function<VkPipeline(VkPipelineCache, const PipelineKey&)>;
     ~ShaderStore();
-    // Without a directory nothing is read or written.
-    bool open(VkDevice dev, const std::string& dir, Build build);
+    // Without a directory nothing is read or written. `own`: modules that are no programs of the game.
+    bool open(VkDevice dev, const std::string& dir, std::vector<std::pair<uint64_t, std::vector<uint32_t>>> own, Build build);
     // The module of program `key`. A stored one is used only if the program still translates to
-    // the same code.
-    VkShaderModule module(uint64_t key, const std::vector<uint32_t>& spirv);
+    // the same code. `recipe` tells how to make it from the program with this hash. It has no code of the game, so effects.txt
+    // can be shared.
+    VkShaderModule module(uint64_t key, const std::vector<uint32_t>& spirv, const std::string& recipe);
     // Compiles it now if no thread has done so yet.
     VkPipeline pipeline(const PipelineKey& k);
     void save_driver_cache();
@@ -64,6 +67,8 @@ private:
     VkShaderModule create(const std::vector<uint32_t>& spirv);
     void read(const std::string& path);
     void write(uint32_t kind, const void* a, size_t a_size, const void* b = nullptr, size_t b_size = 0);
+    void add_known_effects();
+    void add(uint64_t key, std::vector<uint32_t> spirv);
     void compile_ahead();
 
     VkDevice dev_ = VK_NULL_HANDLE;
@@ -71,7 +76,9 @@ private:
     Build build_;
     VkPipelineCache cache_ = VK_NULL_HANDLE;
     std::FILE* file_ = nullptr;
+    std::FILE* recipe_file_ = nullptr;
     std::unordered_map<uint64_t, Module> modules_;
+    std::unordered_set<uint64_t> recipes_;
     std::vector<VkShaderModule> replaced_;
     std::unordered_map<VkShaderModule, uint64_t> key_of_;
     std::mutex lock_;  // pipelines_

@@ -2,13 +2,18 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cinttypes>
+#include <cstddef>
+#include <cstdlib>
 #include <filesystem>
+#include <fstream>
 
 #ifdef _WIN32
 #include <windows.h>
 #endif
 
 #include "core/log.h"
+#include "gpu/effect_list.h"
 
 namespace sly4::rsx {
 
@@ -33,7 +38,7 @@ double now_ms() {
 
 }  // namespace
 
-bool ShaderStore::open(VkDevice dev, const std::string& dir, Build build) {
+bool ShaderStore::open(VkDevice dev, const std::string& dir, std::vector<std::pair<uint64_t, std::vector<uint32_t>>> own, Build build) {
     dev_ = dev;
     dir_ = dir;
     build_ = std::move(build);
@@ -60,15 +65,60 @@ bool ShaderStore::open(VkDevice dev, const std::string& dir, Build build) {
         return true;
     }
     if (std::filesystem::file_size(path) == 0) std::fwrite(kMagic, 1, sizeof(kMagic), file_);
+    for (auto& [key, spirv] : own) add(key, std::move(spirv));
+    add_known_effects();
+    const std::string recipes = dir_ + "/effects.txt";
+    if (std::ifstream f(recipes); f)
+        for (std::string kind, key, rest; f >> kind >> key && std::getline(f, rest);) recipes_.insert(std::strtoull(key.c_str(), nullptr, 16));
+    recipe_file_ = std::fopen(recipes.c_str(), "ab");
     const size_t n = std::min<size_t>(ahead_.size(), std::max(2u, std::thread::hardware_concurrency() / 3));
     for (size_t i = 0; i < n; ++i) threads_.emplace_back([this] { compile_ahead(); });
     return true;
+}
+
+void ShaderStore::add(uint64_t key, std::vector<uint32_t> spirv) {
+    Module& m = modules_[key];
+    if (m.handle) return;
+    m.spirv = std::move(spirv);
+    if (!(m.handle = create(m.spirv))) return;
+    key_of_[m.handle] = key;
+    write(kModule, &key, 8, m.spirv.data(), m.spirv.size() * 4);
+}
+
+void ShaderStore::add_known_effects() {
+    const double t0 = now_ms();
+    EffectList list = read_effect_list(dir_, [&](uint64_t key) { return modules_.contains(key); });
+    for (EffectList::Module& m : list.modules) add(m.key, std::move(m.spirv));
+    size_t fresh = 0;
+    constexpr size_t kFirst = offsetof(PipelineKey, topology);
+    for (const EffectList::Pipeline& p : list.pipelines) {
+        const auto vs = modules_.find(p.vs), fs = modules_.find(p.fs);
+        if (vs == modules_.end() || fs == modules_.end() || !vs->second.handle || !fs->second.handle) continue;
+        if (p.state.size() * 4 != sizeof(PipelineKey) - kFirst) continue;
+        StoredPipeline s;
+        std::memset(&s, 0, sizeof(s));
+        s.vs = p.vs;
+        s.fs = p.fs;
+        std::memcpy(reinterpret_cast<char*>(&s.state) + kFirst, p.state.data(), p.state.size() * 4);
+        PipelineKey k;
+        std::memcpy(&k, &s.state, sizeof(k));
+        k.vs = vs->second.handle;
+        k.fs = fs->second.handle;
+        if (!pipelines_.try_emplace(k).second) continue;
+        ahead_.push_back(k);
+        write(kPipeline, &s, sizeof(s));
+        ++fresh;
+    }
+    if (!list.pipelines.empty())
+        SLY4_INFO("shader store: %zu effects in the list, %zu new, %zu programs translated, %zu not found, %.0f ms", list.pipelines.size(), fresh,
+                  list.modules.size(), list.missing, now_ms() - t0);
 }
 
 ShaderStore::~ShaderStore() {
     stop_ = true;
     for (std::thread& t : threads_) t.join();
     if (file_) std::fclose(file_);
+    if (recipe_file_) std::fclose(recipe_file_);
     if (!dev_) return;
     for (auto& [k, p] : pipelines_) vkDestroyPipeline(dev_, p.handle, nullptr);
     for (auto& [k, m] : modules_) vkDestroyShaderModule(dev_, m.handle, nullptr);
@@ -141,7 +191,11 @@ VkShaderModule ShaderStore::create(const std::vector<uint32_t>& spirv) {
     return m;
 }
 
-VkShaderModule ShaderStore::module(uint64_t key, const std::vector<uint32_t>& spirv) {
+VkShaderModule ShaderStore::module(uint64_t key, const std::vector<uint32_t>& spirv, const std::string& recipe) {
+    if (recipe_file_ && !recipe.empty() && recipes_.insert(key).second) {
+        std::fprintf(recipe_file_, "%c %016" PRIx64 " %s\n", recipe[0], key, recipe.c_str() + 2);
+        std::fflush(recipe_file_);
+    }
     Module& m = modules_[key];
     if (m.handle && m.spirv == spirv) return m.handle;
     if (m.handle) replaced_.push_back(m.handle);

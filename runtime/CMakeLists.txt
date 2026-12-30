@@ -1,6 +1,7 @@
 # Native runtime: everything that replaces the PS3 (memory, kernel, HLE modules, GPU...).
 add_library(sly4_runtime STATIC
     core/png.cpp
+    gpu/effect_list.cpp
     gpu/rsx_fp.cpp
     gpu/rsx_texture.cpp
     gpu/rsx_vp.cpp
