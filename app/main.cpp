@@ -87,6 +87,7 @@
 #include "kernel/dev_tools.h"
 #include "kernel/hle.h"
 #include "kernel/kernel.h"
+#include "kernel/message_dialog.h"
 #include "kernel/spu_thread.h"
 #include "kernel/trophies.h"
 #include "kernel/vfs.h"
@@ -751,6 +752,7 @@ int run(int argc, char** argv) {
         auto last_flip = game_start;
         while (!game_over() && !game_timed_out()) {
             Sleep(10);
+            if (const auto message = sly4::open_message()) sly4::answer_message(message->number, !message->starts_at_no);
             if (args.freeze_dir.empty()) continue;
             const auto time = std::chrono::steady_clock::now();
             if (const uint64_t n = sly4::rsx::flip_count(); n != flips) flips = n, last_flip = time;
@@ -782,7 +784,7 @@ int run(int argc, char** argv) {
     menu.init(window, gpu);
     const auto show_menu = [&](bool open) {
         open ? menu.open() : menu.close();
-        pad.set_menu(open);
+        pad.set_menu(menu.takes_input());
         sly4::send_system_event(open ? sly4::SystemEvent::MenuOpen : sly4::SystemEvent::MenuClose);
         open || !settings.fullscreen ? SDL_ShowCursor() : SDL_HideCursor();
     };
@@ -818,6 +820,9 @@ int run(int argc, char** argv) {
             }
         }
         if (!running) break;
+        const bool took_input = menu.takes_input();
+        menu.show(sly4::open_message());
+        if (menu.takes_input() != took_input) pad.set_menu(menu.takes_input());
         pad.update((SDL_GetWindowFlags(window) & SDL_WINDOW_INPUT_FOCUS) != 0);
         sly4::rsx::set_button_pictures(settings.buttons == sly4::ButtonNames::Auto ? pad.has_xbox_names() : settings.buttons == sly4::ButtonNames::Xbox, !pad.has_motion());
         if (SDL_GetWindowFlags(window) & SDL_WINDOW_MINIMIZED) {
@@ -829,7 +834,7 @@ int run(int argc, char** argv) {
         if (game) {
             const uint64_t flips = sly4::rsx::flip_count();
             const auto now = std::chrono::steady_clock::now();
-            if (flips == shown_flips && now - shown_at < std::chrono::milliseconds(menu.is_open() ? 16 : 100)) {
+            if (flips == shown_flips && now - shown_at < std::chrono::milliseconds(menu.takes_input() ? 16 : 100)) {
                 sly4::host_sleep_us(1000);
                 continue;
             }

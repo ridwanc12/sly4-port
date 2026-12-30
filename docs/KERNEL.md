@@ -52,6 +52,12 @@ The game needs the motion sensor of the PS3 controller for safes, for some minig
 
 A motor of the PS3 runs until the game stops it. SDL wants a time, so the order is repeated. The vibration ends if the program hangs.
 
+## Messages and network
+
+The game opens messages of the console, for example for a save that it cannot read. `kernel/message_dialog.cpp` keeps the open message, the window shows it (`app/menu.cpp`), and the game gets the answer. Without a window, the first button is the answer.
+
+There is no network. The functions of the network say so, and the game then shows its own message.
+
 ## Faults of the game
 
 A PC is faster than the console and the threads meet at other moments. This brings out a few faults that the game always had. `game_fixes.cpp` corrects them, one short function for each, with the reason next to it. The log line "fix:" says when one was used.

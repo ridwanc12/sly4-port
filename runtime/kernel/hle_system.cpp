@@ -15,6 +15,7 @@
 #include "core/log.h"
 #include "kernel/hle.h"
 #include "kernel/kernel.h"
+#include "kernel/message_dialog.h"
 #include "kernel/vfs.h"
 
 namespace sly4 {
@@ -71,6 +72,7 @@ void tell_events(PPUContext& c, GuestMemory& m) {
 }
 void cellSysutilCheckCallback(PPUContext& c, GuestMemory& m) {
     tell_events(c, m);
+    message_tick(c, m);
     dev_tick(c, m);
     boss_trace_tick(c, m);
     goal_trace_tick(c, m);
@@ -180,16 +182,6 @@ void cellSysCacheMount(PPUContext& c, GuestMemory& m) {
     c.gpr[3] = 0;
 }
 
-// Dialogs: logged; the game gets no button press yet.
-void cellMsgDialogOpen2(PPUContext& c, GuestMemory& m) {
-    SLY4_WARN("cellMsgDialogOpen2(type 0x%X): \"%s\"", a32(c, 3), m.read_cstring(a32(c, 4), 512).c_str());
-    c.gpr[3] = CELL_OK;
-}
-void cellMsgDialogOpenErrorCode(PPUContext& c, GuestMemory&) {
-    SLY4_WARN("cellMsgDialogOpenErrorCode(0x%08X)", a32(c, 3));
-    c.gpr[3] = CELL_OK;
-}
-
 // ---------------------------------------------------------------- cellSysmodule
 constexpr uint32_t CELL_SYSMODULE_ERROR_UNLOADED = 0x80012003;
 std::mutex g_mod_lock;
@@ -235,6 +227,8 @@ void cellNetCtlGetState(PPUContext& c, GuestMemory& m) {
     c.gpr[3] = CELL_OK;
 }
 void cellNetCtlGetInfo(PPUContext& c, GuestMemory&) { c.gpr[3] = CELL_NET_CTL_ERROR_NOT_CONNECTED; }
+// The game waits for ever for the answer of this window, but shows its own message when the window does not open.
+void cellNetCtlNetStartDialogLoadAsync(PPUContext& c, GuestMemory&) { c.gpr[3] = CELL_NET_CTL_ERROR_NOT_CONNECTED; }
 // _sys_net_errno_loc(): address of this process's sys_net errno.
 void sys_net_errno_loc(PPUContext& c, GuestMemory&) {
     static GuestAddr errno_addr = kernel().main_memory().alloc(4, 4);
@@ -264,8 +258,8 @@ HleModule hle_cell_sysutil() {
                 {"cellSysCacheMount", cellSysCacheMount},
                 {"cellMsgDialogOpen2", cellMsgDialogOpen2},
                 {"cellMsgDialogOpenErrorCode", cellMsgDialogOpenErrorCode},
-                {"cellMsgDialogClose", ok},
-                {"cellMsgDialogAbort", ok},
+                {"cellMsgDialogClose", cellMsgDialogClose},
+                {"cellMsgDialogAbort", cellMsgDialogAbort},
             }};
 }
 
@@ -296,6 +290,7 @@ HleModule hle_cell_net_ctl() {
                 {"cellNetCtlTerm", ok},
                 {"cellNetCtlGetState", cellNetCtlGetState},
                 {"cellNetCtlGetInfo", cellNetCtlGetInfo},
+                {"cellNetCtlNetStartDialogLoadAsync", cellNetCtlNetStartDialogLoadAsync},
             }};
 }
 

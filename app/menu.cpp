@@ -104,14 +104,26 @@ void Menu::open() {
     ImGui::GetIO().ClearInputKeys();
 }
 
-void Menu::close() { open_ = busy_ = false; }
+void Menu::close() {
+    open_ = busy_ = false;
+    appears_ = true;  // for a message that waits
+}
 
 void Menu::tell(const std::string& title, const std::string& text) {
     if (window_) notes_.push_back({title, text});
 }
 
+void Menu::show(const std::optional<Message>& message) {
+    if (!window_ || (message ? message->number : 0) == (message_ ? message_->number : 0)) return;
+    message_ = message;
+    if (open_) return;
+    appears_ = true;
+    ImGui::GetIO().ClearEventsQueue();
+    ImGui::GetIO().ClearInputKeys();
+}
+
 void Menu::handle(const SDL_Event& ev) {
-    if (open_) ImGui_ImplSDL3_ProcessEvent(&ev);
+    if (takes_input()) ImGui_ImplSDL3_ProcessEvent(&ev);
 }
 
 void Menu::fit(float height) {
@@ -132,7 +144,10 @@ Menu::Change Menu::update(Settings& s) {
     ImGui_ImplSDL3_NewFrame();
     fit(ImGui::GetIO().DisplaySize.y);
     ImGui::NewFrame();
-    if (open_) draw_menu(s, change);
+    if (open_)
+        draw_menu(s, change);
+    else if (message_)
+        draw_message();
     if (!notes_.empty()) draw_note();
     ImGui::Render();
     gpu_->overlay = [](VkCommandBuffer cmd) { ImGui_ImplVulkan_RenderDrawData(ImGui::GetDrawData(), cmd); };
@@ -155,6 +170,38 @@ void Menu::draw_note() {
     ImGui::End();
     ImGui::PopStyleVar();
     if (age >= kShown) notes_.pop_front();
+}
+
+void Menu::draw_message() {
+    const ImVec2 screen = ImGui::GetIO().DisplaySize;
+    const float unit = ImGui::GetStyle().FontScaleMain, width = 880 * unit;
+    ImGui::GetBackgroundDrawList()->AddRectFilled({0, 0}, screen, IM_COL32(0, 0, 0, 130));
+    ImGui::SetNextWindowPos({screen.x / 2, screen.y / 2}, ImGuiCond_Always, {0.5f, 0.5f});
+    ImGui::SetNextWindowSize({width, 0});
+    if (appears_) ImGui::SetNextWindowFocus();
+    ImGui::Begin("message", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_AlwaysAutoResize);
+    ImGui::PushTextWrapPos(0);
+    ImGui::TextUnformatted(message_->text.c_str());
+    ImGui::PopTextWrapPos();
+    std::optional<bool> answer;
+    const auto button = [&](const char* name, float size, bool yes, bool first) {
+        if (ImGui::Button(name, {size, 0})) answer = yes;
+        if (!appears_ || !first) return;
+        ImGui::SetKeyboardFocusHere(-1);
+        ImGui::SetNavCursorVisible(true);
+    };
+    if (message_->answers != Message::Answers::None) ImGui::Dummy({0, 4 * unit});
+    const ImVec2 room = ImGui::GetContentRegionAvail();
+    if (message_->answers == Message::Answers::Ok) button("OK", room.x, true, true);
+    if (message_->answers == Message::Answers::YesNo) {
+        const float half = (room.x - ImGui::GetStyle().ItemSpacing.x) / 2;
+        button("Yes", half, true, !message_->starts_at_no);
+        ImGui::SameLine();
+        button("No", half, false, message_->starts_at_no);
+    }
+    ImGui::End();
+    appears_ = false;
+    if (answer) answer_message(message_->number, *answer);
 }
 
 void Menu::draw_menu(Settings& s, Change& change) {

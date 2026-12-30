@@ -15,6 +15,7 @@ add_executable(sly4_tests
     test_pad_motion.cpp
     test_button_pictures.cpp
     test_settings.cpp
+    test_message_dialog.cpp
     test_trophies.cpp
     ../app/pad_input.cpp
     ../app/settings.cpp
