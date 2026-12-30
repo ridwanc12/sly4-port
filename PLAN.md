@@ -135,5 +135,9 @@ tools/build.sh conf
 | `tools/check.sh [SEED]` | All accuracy checks, about a minute |
 | `tools/play/run.sh NAME SECONDS [options]` | One hidden run |
 | `tools/play/tourplaces.sh NAME JOB...` | Five places in each job with the sound, about 100 s for a job |
+| `tools/play/story.sh NAME [LAST]` | The whole story on one save, with every goal, goes on after a crash |
+| `tools/play/walk.sh NAME JOB...` | All goals of single jobs, `walkreport.py` sums them up |
+| `tools/play/monkey.sh NAME SEED SECONDS PLACE...` | Random play in free worlds, hideouts and jobs |
+| `tools/play/cover.py GENERATED FILE...` | Which functions of the game the tests have reached, from a build with `SLY4_GEN_COVER` |
 | `tools/play/abv.sh PLACE NAME=EXE...` | Speed limit of two programs at the same place |
 | `python tools/tracker.py` | Makes the progress page again |

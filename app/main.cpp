@@ -52,6 +52,7 @@
 //   sly4.exe ... --warp PLACES       jumps to jobs and goals (kernel/dev_tools.h), --bench AFTER,SECONDS measures there
 //   sly4.exe ... --timeline AFTER,SECONDS,FILE   what each thread does (core/timeline.h, tools/play/timeline.py)
 //   sly4.exe ... --goal-walk FIRST[:GOAL],LAST[,UPDATES[,SCENES[,STORY]]] with --goal-trace FILE   goes through the goals of jobs (kernel/goal_trace.h)
+//   sly4.exe ... --cover FILE        which blocks of the game's code ran (build option SLY4_GEN_COVER, tools/play/cover.py)
 //   sly4.exe ... --goal-log, --goal-events, --player-trace, --player-calls, --boss-trace   records for the tests in tools/play
 #ifdef _WIN32
 #undef _WIN32_WINNT
@@ -70,6 +71,7 @@
 #include <thread>
 #include <vector>
 
+#include "cpu/coverage.h"
 #include "cpu/guest_atomic.h"
 #include "cpu/ppu_rt.h"
 #include "cpu/spu_blocks.h"
@@ -131,6 +133,7 @@ struct Args {
     long seconds = 0;  // 0 = no limit for the game
     long ring = 0;     // last calls printed with the summary
     std::string dump_mem;  // "addr,size,file[;...]" written at the end
+    std::string cover;        // --cover: file for the blocks that ran
     std::string rsx_capture;  // "frame,file"
     std::string watch;        // guest address of a 128-byte line whose changes are logged
     std::string ppu_profile;  // PPU thread name sampled by --ppu-profile
@@ -172,6 +175,8 @@ bool parse_args(int argc, char** argv, Args& out) {
             ok = value(out.dump_imports);
         } else if (std::strcmp(argv[i], "--dump-mem") == 0) {
             ok = value(out.dump_mem);
+        } else if (std::strcmp(argv[i], "--cover") == 0) {
+            ok = value(out.cover);
         } else if (std::strcmp(argv[i], "--rsx-capture") == 0) {
             ok = value(out.rsx_capture);
         } else if (std::strcmp(argv[i], "--watch") == 0) {
@@ -353,6 +358,7 @@ sly4::Kernel* g_kernel = nullptr;
 std::unique_ptr<sly4::rsx::VulkanRenderer> g_renderer;
 sly4::GuestMemory* g_mem = nullptr;
 std::string g_dump_mem;
+std::string g_cover;  // --cover: the list of blocks that ran
 // The game is over once any guest thread calls sys_process_exit (or main returns).
 bool game_over() { return g_kernel && g_kernel->exited(); }
 int game_status() { return g_kernel ? g_kernel->exit_status() : 0; }
@@ -542,6 +548,7 @@ void tell_failure() {
     if (g_kernel) g_kernel->print_summary();
     sly4::spu_native_summary();
     if (g_renderer) g_renderer->summary();
+    if (!g_cover.empty() && !sly4::write_coverage(g_cover)) SLY4_ERROR("--cover: nothing written, it needs a build with SLY4_GEN_COVER");
     if (g_mem && !g_dump_mem.empty())
         for (size_t at = 0, end; at <= g_dump_mem.size(); at = end + 1) {
             end = std::min(g_dump_mem.find(';', at), g_dump_mem.size());
@@ -595,6 +602,7 @@ bool start_game(const Args& args, sly4::GuestMemory& mem, const sly4::LoadedImag
     g_kernel = &kernel;
     g_mem = &mem;
     g_dump_mem = args.dump_mem;
+    g_cover = args.cover;
     sly4::KernelOptions opt;
     opt.trace = args.trace;
     opt.firmware_dir = args.firmware_dir;

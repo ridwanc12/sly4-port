@@ -29,6 +29,7 @@ add_library(sly4_cpu STATIC
     cpu/ppu_interpreter.cpp
     cpu/ppu_fpu.cpp
     cpu/ppu_rt.cpp
+    cpu/coverage.cpp
     cpu/spu_blocks.cpp
     cpu/spu_channels.cpp
     cpu/spu_interpreter.cpp
