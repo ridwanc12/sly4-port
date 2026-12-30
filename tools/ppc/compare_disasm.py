@@ -7,14 +7,14 @@
 
 Every address falls in one of these classes:
   igual                 same word and same text (whitespace normalised)
-  formato aceito        same instruction, known objdump formatting quirks:
+  accepted format        same instruction, known objdump formatting quirks:
                         "mfcr rT,-1", and branch targets below 0 printed as 64-bit
-  objdump rejeita       objdump prints .long, we decode an instruction. Expected for
+  objdump rejects       objdump prints .long, we decode an instruction. Expected for
                         data words inside .text (float constants, tables) where binutils
                         checks reserved fields more strictly; mftb (31/371) is real Cell
                         code that binutils does not accept with -M cell
-  nos rejeitamos        we print .long, objdump decodes: a decoder bug (must be 0)
-  texto diferente       both decode, different text: a decoder/disassembler bug (must be 0)
+  we reject        we print .long, objdump decodes: a decoder bug (must be 0)
+  other text       both decode, different text: a decoder/disassembler bug (must be 0)
 The exit code is 1 when either of the last two classes is not empty.
 """
 import argparse
@@ -55,34 +55,34 @@ def main():
     for addr, (word, text) in sorted(ref.items()):
         mine = ours.get(addr)
         if mine is None or mine[0] != word:
-            cls = "palavra ausente/diferente"
+            cls = "word missing or different"
             key = (cls, "", "")
         elif mine[1] == text:
-            classes["igual"] += 1
+            classes["same"] += 1
             continue
         elif mine[1] == normalise_objdump(text):
-            cls, key = "formato aceito", ("formato aceito", text.split()[0], "")
+            cls, key = "accepted format", ("accepted format", text.split()[0], "")
         elif text.startswith(".long"):
-            cls, key = "objdump rejeita", ("objdump rejeita", ".long", mine[1].split()[0])
+            cls, key = "objdump rejects", ("objdump rejects", ".long", mine[1].split()[0])
         elif mine[1].startswith(".long"):
-            cls, key = "nos rejeitamos", ("nos rejeitamos", text.split()[0], ".long")
+            cls, key = "we reject", ("we reject", text.split()[0], ".long")
         else:
-            cls, key = "texto diferente", ("texto diferente", text.split()[0], mine[1].split()[0])
+            cls, key = "other text", ("other text", text.split()[0], mine[1].split()[0])
         classes[cls] += 1
         groups[key].append((addr, word, text, mine[1] if mine else ""))
 
     total = len(ref)
     print(f"objdump: {total} instrucoes")
-    for cls in ("igual", "formato aceito", "objdump rejeita", "nos rejeitamos", "texto diferente",
-                "palavra ausente/diferente"):
+    for cls in ("same", "accepted format", "objdump rejects", "we reject", "other text",
+                "word missing or different"):
         print(f"  {cls:26s} {classes[cls]:9d}  ({100 * classes[cls] / max(total, 1):.4f}%)")
     extra = [a for a in set(ours) - set(ref) if ours[a][0] != "00000000"]
-    print(f"  so no nosso lado (objdump omite blocos de zeros): {len(set(ours) - set(ref))}, nao-zero: {len(extra)}")
+    print(f"  only on our side (objdump leaves out zeros): {len(set(ours) - set(ref))}, not zero: {len(extra)}")
     for (cls, a, b), items in sorted(groups.items(), key=lambda kv: (kv[0][0], -len(kv[1]))):
         print(f"\n[{cls}] {len(items):7d}  objdump '{a}' -> nosso '{b}'")
         for addr, word, t1, t2 in items[:args.examples]:
             print(f"          {addr:08x} {word}   {t1:40s} | {t2}")
-    bad = classes["nos rejeitamos"] + classes["texto diferente"] + classes["palavra ausente/diferente"] + len(extra)
+    bad = classes["we reject"] + classes["other text"] + classes["word missing or different"] + len(extra)
     sys.exit(1 if bad else 0)
 
 

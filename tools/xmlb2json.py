@@ -324,8 +324,8 @@ def main():
             for k, v in sorted(unknown.items(), key=lambda kv: -kv[1]):
                 f.write(f"{k[2:]}\t{v}\n")
     total = stats["names_total"] or 1
-    print(f"{len(parsed)} arquivos -> {args.out} ({args.format})", file=sys.stderr)
-    print(f"nomes resolvidos: {stats['names_resolved']}/{stats['names_total']} ({100 * stats['names_resolved'] / total:.1f}%)", file=sys.stderr)
+    print(f"{len(parsed)} files -> {args.out} ({args.format})", file=sys.stderr)
+    print(f"known names: {stats['names_resolved']}/{stats['names_total']} ({100 * stats['names_resolved'] / total:.1f}%)", file=sys.stderr)
     print(f"valores: string={stats['v_string']} bruto={stats['v_raw']} texto_de_elemento={stats['v_text']}", file=sys.stderr)
 
 

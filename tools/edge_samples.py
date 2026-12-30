@@ -76,7 +76,7 @@ def main():
     for name, f in forms.items():
         print(f"{name:<22} {sum(1 for s in samples if f(s) == s['t'])}/{len(samples)}")
     diffs = collections.Counter(s["nxt"] - s["t"] for s in samples)
-    print("nxt - alvo (mais comuns):", diffs.most_common(12))
+    print("nxt - target (most common):", diffs.most_common(12))
     for s in samples[:30]:
         print(s, " nxt-t=", s["nxt"] - s["t"], " v-t=", s["v"] - s["t"])
 

@@ -1,24 +1,16 @@
-# Personagens e malhas com skinning: formato PlayStation EDGE
+# Characters: the format PlayStation EDGE
 
-Malhas com esqueleto (personagens e objetos animados) **não usam `MVTX`/`MIDX`**. A submalha tem `MHDR` + **`MEDG`**, no formato da biblioteca EDGE da Sony, processado nos SPUs. O formato está **resolvido** e implementado em `tools/edge.py`, que o `san2gltf.py` usa.
+Models with a skeleton (characters and moving objects) do not use `MVTX` and `MIDX`. They have `MHDR` and `MEDG`, in the format of Sony's EDGE library, which the SPUs unpack. `tools/edge.py` reads it, and `san2gltf.py` uses that.
 
-Validação no Paris/Hideout:
-- 606 segmentos e 512 submalhas;
-- **98,7% dos triângulos coerentes com as normais**. A referência são as malhas comuns, que dão 99,8%;
-- 39 esqueletos;
-- o Sly Cooper sai completo e texturizado no glTF.
+It was checked with one level (606 segments, 512 models, 39 skeletons): 98.7 % of the triangles face the same way as their normals. For models without a skeleton it is 99.8 %.
 
-## Esqueleto
+## Skeleton
 
-Fontes: `Sly4_Chunk_SKHD`, `Sly4_Chunk_BONS`.
+From `Sly4_Chunk_SKHD` and `Sly4_Chunk_BONS`. The block `GEOB` has a `SKEL`, which has `SKHD` and `BONS`.
 
-O `GEOB` traz um `SKEL`, que contém `SKHD` e `BONS`.
+`SKHD` is `u8 ver`, `u32 numBones`. `BONS` has `numBones` entries of 76 bytes, little-endian:
 
-**`SKHD`:** `u8 ver`, `u32 numBones`.
-
-**`BONS`:** `numBones` registros de 76 bytes, em little-endian:
-
-| Campo | Tipo |
+| Field | Type |
 |---|---|
 | `nameHash` | `u32` |
 | `parentNameHash` | `u32` |
@@ -27,77 +19,68 @@ O `GEOB` traz um `SKEL`, que contém `SKHD` e `BONS`.
 | `position` | `vec3` |
 | `name` | `char[32]` |
 
-- O pai é achado pelo hash.
-- As transformações são **absolutas** (pose de repouso); y = z × x.
-- No glTF, cada osso vira um nó com transformação local = inv(pai) × mundo, e a `inverseBindMatrix` é inv(mundo).
+- The hash leads to the parent.
+- The positions are absolute, in the pose at rest, and y = z × x.
+- In glTF each bone is a node with inv(parent) × world, and its `inverseBindMatrix` is inv(world).
 
 ## `MEDG`
 
-Fonte: `Sly4_Chunk_MEDG`, em `0x0054A490`.
+From `Sly4_Chunk_MEDG` at `0x0054A490`.
 
 ```
 u32 numSegments (LE)
-por segmento:
-  u16 x14 (LE): indexesSizes[2], spuVertexesSizes[6] (2 fluxos x 3),
+for each segment:
+  u16 x14 (LE): indexesSizes[2], spuVertexesSizes[6] (2 streams x 3),
                 skinMatricesByteOffsets[2], skinMatricesSizes[2],
                 skinIndexesAndWeightsSizes[2]
   u32 rsxOnlyVertexesSize, u32, u32
   16 bytes EdgeGeomSpuConfigInfo (BE):
      u8 flags, u8 cmdHole, u8 inputFmt, u8 inputFmt2, u8 outputFmt, u8 deltaFmt,
-     u8 indexesFlavor<<4 | skinningFlavor (sempre 0x32), u8 skinMatrixFmt,
+     u8 indexesFlavor<<4 | skinningFlavor (always 0x32), u8 skinMatrixFmt,
      u16 numVertexes, u16 numIndexes, u32 indexesOffset
-  blob: align16(indices) + align16(fluxo 0) + align16(fluxo 1)
-        + índices/pesos de skin + fluxo só-RSX
+  data: align16(indexes) + align16(stream 0) + align16(stream 1)
+        + bone numbers and weights + stream for the RSX only
 ```
 
-### Fluxos
+### Streams
 
-| Fluxo | Conteúdo | Como foi validado |
-|---|---|---|
-| 0, `inputFmt` 0 | Posição `f32 x3` (BE) | Geometria |
-| 0, `inputFmt` 7 | Posição em 32 bits, 11:11:10 com sinal (x bits 0–10, y 11–21, z 22–31), **× `MHDR.vtxScale`** | 98% coerente; 500 de 503 segmentos dentro da esfera de contorno |
-| 1 | Normal [+ tangente + binormal], 11:11:10 com sinal, um `u32` cada (12 ou 4 bytes por vértice) | — |
-| Skin | 4 × (`u8` peso, `u8` índice local); os pesos somam 255 | — |
-| Só-RSX | Cor `u8 x4` + UV `half x2` (BE) | — |
-
-**Paleta de ossos:** o índice local *k* vira global como `off0 + k` se `k < n0`; senão, `off1 + (k − n0)`. Aqui `off = skinMatricesByteOffsets / 48`, `n0 = skinMatricesSizes[0] / 48`, e cada matriz tem 48 bytes.
-
-Validado no Sly: vértices presos a um único osso ficam em média a 0,15 do osso atribuído, contra 0,84 de um osso aleatório.
-
-Alguns segmentos raros ainda são pulados e contados nas estatísticas como `edge_formato_N`. Na exportação de todas as 87 fases foram **59 segmentos de `inputFmt` 0**, cujo fluxo 0 tem menos de 12 bytes por vértice: outro layout, ainda não estudado.
-
-## Índices comprimidos (sabor 3)
-
-Fonte: **código SPU do próprio jogo**, no binário de job embutido no EBOOT.
-
-| Endereço | Papel |
+| Stream | Content |
 |---|---|
-| `0x00D5F4B0` | O descompressor |
-| `0x00D5FCD0` | O chamador: testa o sabor 2/3 no nibble alto do byte 6 da configuração |
+| 0, `inputFmt` 0 | position, `f32 x3` (BE) |
+| 0, `inputFmt` 7 | position in 32 bits, 11:11:10 with sign (x bits 0 to 10, y 11 to 21, z 22 to 31), × `MHDR.vtxScale` |
+| 1 | normal, sometimes with tangent and binormal, 11:11:10 with sign, one `u32` each |
+| Skin | 4 × (`u8` weight, `u8` bone number in this segment), the weights add up to 255 |
+| RSX only | color `u8 x4` and UV `half x2` (BE) |
 
-Para chegar a eles, o binutils 2.35 foi compilado com `--target=spu-elf` (`tools/spu/Dockerfile`). Os jobs SPU estão como código solto no `.rodata` do EBOOT, a partir de `0xC40000` no arquivo. O descompressor foi achado pela leitura do cabeçalho: `rotmi …,-16` para o campo +0, `shufb` com `0x8006` para o byte +6, e `mpy` por `0xAAAB` para dividir por 3.
+With `inputFmt` 7, 500 of 503 segments are inside their bounding sphere.
+
+The bone number k of a segment becomes `off0 + k` if `k < n0`, else `off1 + (k - n0)`. Here `off = skinMatricesByteOffsets / 48` and `n0 = skinMatricesSizes[0] / 48`, because a matrix has 48 bytes. As a check: points that belong to one bone only are 0.15 away from it on average, and 0.84 from a random bone.
+
+59 segments of `inputFmt` 0 in all 87 levels have less than 12 bytes for each point in stream 0. This is another layout that is not known yet. They are skipped and counted.
+
+## Packed indexes (flavor 3)
+
+From the SPU code of the game, which is part of the program: the unpacker is at `0x00D5F4B0` and its caller at `0x00D5FCD0`. The caller checks for flavor 2 or 3 in the upper half of byte 6 of the configuration.
 
 ```
 u16 numExplicit, u16 base, u16 maskBytes, u8 explicitBits, u8 0
-mask (maskBytes)  1 bit por posição de vértice, MSB primeiro:
-                  1 = índice explícito, 0 = próximo vértice novo (contador sequencial)
-2 bits/triângulo  3 = triângulo novo (3 posições);
-                  0, 1, 2 = reaproveita a aresta (p2,p0), (p1,p2), (p0,p1) do triângulo anterior p,
-                  montando (aresta[1], aresta[0], posição)
-(alinhado a byte) numExplicit valores de explicitBits bits, decodificados assim:
-                  índice[i] = (valor[i] − base) + índice[i − 8]
+mask (maskBytes)  1 bit for each index, highest bit first:
+                  1 = index from the list, 0 = next new point (a counter)
+2 bits/triangle   3 = new triangle (3 indexes);
+                  0, 1, 2 = shares the edge (p2,p0), (p1,p2), (p0,p1) of the triangle p before it
+                  and is (edge[1], edge[0], index)
+(next whole byte) numExplicit values of explicitBits bits:
+                  index[i] = (value[i] - base) + index[i - 8]
 ```
 
-Esse último passo usa **oito fluxos de delta intercalados** (laço em `0xD5F934`, que soma vetores de 8 meias-palavras). Por isso, nas malhas pequenas, "valor − base" parecia funcionar: os 8 primeiros valores não dependem dos anteriores.
+The last step has eight series that take turns (the loop at `0xD5F934` adds vectors of 8 numbers). In small models "value - base" looks right, because the first 8 values do not depend on others.
 
-## Ferramentas de pesquisa
+## Tools
 
-| Arquivo | Função |
+| File | What it does |
 |---|---|
-| `tools/spu_extract.py` | Extrai os ELFs SPU embutidos |
-| `tools/spu/disasm_range.sh` | Desmonta faixas de código SPU solto |
-| `tools/spu_funcs.py` | Divide a desmontagem em funções e resume cada uma |
-| `tools/spu_find.py` | Procura padrões de instruções |
-| `tools/edge_probe.py` | Laboratório de hipóteses do formato |
-| `tools/edge_solve.py` | Busca guiada pela geometria |
-| `tools/edge_samples.py` | Amostras de referência tiradas da geometria |
+| `tools/spu_extract.py` | takes the SPU programs out of the game's program |
+| `tools/spu/disasm_range.sh` | disassembles a part of the SPU code |
+| `tools/spu_funcs.py` | splits it into functions with a summary for each |
+| `tools/spu_find.py` | looks for a pattern of instructions |
+| `tools/edge_probe.py`, `tools/edge_solve.py`, `tools/edge_samples.py` | the experiments that led to this format |

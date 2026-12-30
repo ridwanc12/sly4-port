@@ -39,7 +39,7 @@ public class Sly4Export extends GhidraScript {
 	protected void run() throws Exception {
 		String[] args = getScriptArgs();
 		if (args.length < 2) {
-			printerr("uso: Sly4Export.java <pasta> <tokens...>");
+			printerr("usage: Sly4Export.java <folder> <words...>");
 			return;
 		}
 		File out = new File(args[0]);
@@ -97,7 +97,7 @@ public class Sly4Export extends GhidraScript {
 				for (Reference r : refs) {
 					Function f = getFunctionContaining(r.getFromAddress());
 					notes.add(String.format("  - de %s (%s) em %s", r.getFromAddress(), r.getReferenceType(),
-						f == null ? "sem funcao" : f.getName()));
+						f == null ? "no function" : f.getName()));
 					if (f != null) {
 						selected.putIfAbsent(f, "referencia " + a);
 					}
@@ -109,7 +109,7 @@ public class Sly4Export extends GhidraScript {
 					selected.putIfAbsent(f, t);
 				}
 				else {
-					notes.add("- nenhuma funcao em " + t);
+					notes.add("- no function at " + t);
 				}
 			}
 		}
@@ -121,7 +121,7 @@ public class Sly4Export extends GhidraScript {
 			for (String n : notes) {
 				idx.println(n);
 			}
-			idx.println("\n| Funcao | Endereco | Motivo | Chamada por | Chama |\n|---|---|---|---|---|");
+			idx.println("\n| Function | Address | Reason | Called by | Calls |\n|---|---|---|---|---|");
 			for (Map.Entry<Function, String> e : selected.entrySet()) {
 				Function f = e.getKey();
 				DecompileResults r = ifc.decompileFunction(f, 180, monitor);
@@ -137,7 +137,7 @@ public class Sly4Export extends GhidraScript {
 			}
 		}
 		ifc.dispose();
-		println("exportadas " + selected.size() + " funcoes em " + out);
+		println("wrote " + selected.size() + " functions to " + out);
 	}
 
 	/** Little-endian u32 tag -> 4 ASCII chars ("0x52584554" -> "TEXR"). */
@@ -153,7 +153,7 @@ public class Sly4Export extends GhidraScript {
 	private void registry(Address regAddr, File out) throws Exception {
 		Function reg = getFunctionContaining(regAddr);
 		if (reg == null) {
-			printerr("registry: nenhuma funcao em " + regAddr);
+			printerr("registry: no function at " + regAddr);
 			return;
 		}
 		reg.setName("Sly4_RegisterChunkHandler", SourceType.USER_DEFINED);
@@ -204,6 +204,6 @@ public class Sly4Export extends GhidraScript {
 		for (Function f : fs) {
 			s.add(f.getName());
 		}
-		return s.size() > 12 ? s.size() + " funcoes" : String.join(", ", s);
+		return s.size() > 12 ? s.size() + " functions" : String.join(", ", s);
 	}
 }

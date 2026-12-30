@@ -7,6 +7,6 @@ for f in "$@"; do
     case "$flags" in *E*) ;; *) continue ;; esac
     dd if="$f" of="/tmp/$base.seg" bs=1 skip=$((off)) count=$((filesz)) 2>/dev/null
     spu-elf-objdump -D -b binary -m spu --adjust-vma="$vaddr" "/tmp/$base.seg" > "/work/spu/$base.dis"
-    echo "$base: segmento exec off=$off vaddr=$vaddr tam=$filesz -> $(grep -c ':' /work/spu/$base.dis) linhas"
+    echo "$base: code segment off=$off vaddr=$vaddr size=$filesz -> $(grep -c ':' /work/spu/$base.dis) lines"
   done
 done

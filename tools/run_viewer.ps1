@@ -1,7 +1,7 @@
 # Serves tools\viewer, work\models and work\models_all on http://localhost:8765 (Docker, read-only).
 #   .\tools\run_viewer.ps1          # starts in the background (container "sly4-viewer")
 #   .\tools\run_viewer.ps1 -Stop
-# Open: http://localhost:8765/viewer/?model=models/<pasta>/<arquivo>.gltf
+# Open: http://localhost:8765/viewer/?model=models/<folder>/<file>.gltf
 param([switch]$Stop, [int]$Port = 8765)
 $root = Split-Path -Parent $PSScriptRoot
 $ErrorActionPreference = 'Continue'

@@ -87,7 +87,7 @@ def main():
         "TEXR imediato": "imediato BE 0x54455852" in xr,
         "TEXR string via lis/addi": "\"LoadTEXR\" via abs" in xr,
         "MESH via slot da TOC": "\"MESH\" via toc slot" in xr,
-        "funcao do .opd": f"funcao 0x{text_va:08X}" in xr,
+        "function of .opd": f"function 0x{text_va:08X}" in xr,
     }
     for name, ok in checks.items():
         print(("OK   " if ok else "FALHA") + " " + name)

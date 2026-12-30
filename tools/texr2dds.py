@@ -276,9 +276,9 @@ def main():
             if t.base not in FORMATS:
                 reason = f"formato {t.fmt_name}"
             elif t.dim == 3:
-                reason = "textura 3D"
+                reason = "3D texture"
             elif not t.linear and not FORMATS[t.base][2] and not (is_pow2(t.w) and is_pow2(t.h)):
-                reason = "swizzle com tamanho nao potencia de 2"
+                reason = "swizzled with a size that is not a power of 2"
             base = safe_name(os.path.splitext(t.name)[0])
             used[base] += 1
             if used[base] > 1:

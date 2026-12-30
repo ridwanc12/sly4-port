@@ -16,5 +16,5 @@ for elf in spu_*.elf; do
         spu-elf-objdump -D -b binary -m spu --adjust-vma="$vaddr" "ref/$name.seg" | grep -E '^ +[0-9a-f]+:' >> "ref/$name.txt"
         rm -f "ref/$name.seg"
     done
-    echo "$name: $(wc -l < "ref/$name.txt") instruções"
+    echo "$name: $(wc -l < "ref/$name.txt") instructions"
 done

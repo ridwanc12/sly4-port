@@ -58,9 +58,9 @@ def main():
                 label = f"{type(e).__name__}: {e}"
                 errors[label] += 1
                 failed.setdefault(label, (path, name))
-    print(f"{files} arquivos, {clips} clipes ({len(seen)} distintos)")
-    for title, counter in (("classes", classes), ("rotacoes (trilhas x blocos)", rot),
-                           ("posicao em spline", quant), ("falhas", errors)):
+    print(f"{files} files, {clips} clips ({len(seen)} different)")
+    for title, counter in (("classes", classes), ("rotations (tracks x blocks)", rot),
+                           ("position as a spline", quant), ("failed", errors)):
         print(f"\n{title}:")
         for k, v in counter.most_common():
             print(f"  {v:8d}  {k}")

@@ -22,10 +22,10 @@
 </head>
 <body>
 <div id="ui">
-  <input id="model" type="text" placeholder="models/.../arquivo.gltf">
-  <label><input id="flipz" type="checkbox"> espelhar Z (mão esquerda → direita)</label>
-  <label><input id="vcol" type="checkbox" checked> cores de vértice</label>
-  <label><input id="tex" type="checkbox" checked> texturas</label>
+  <input id="model" type="text" placeholder="models/.../file.gltf">
+  <label><input id="flipz" type="checkbox"> mirror Z (left to right hand)</label>
+  <label><input id="vcol" type="checkbox" checked> vertex colors</label>
+  <label><input id="tex" type="checkbox" checked> textures</label>
   <div id="info">carregando…</div>
 </div>
 <script type="module">
@@ -115,10 +115,10 @@ function load(url) {
       camera.near = 0.01; camera.updateProjectionMatrix();
       window.__viewer.look(params.get("cam").split(",").map(Number), params.get("tgt").split(",").map(Number));
     }
-    $("info").textContent = `${url}\n${meshes} malhas desenhadas, ${Math.round(tris).toLocaleString()} triângulos` +
-      (clips.length ? `\n${clips.length} animações; tocando: ${window.__viewer.clip}` : "");
+    $("info").textContent = `${url}\n${meshes} models drawn, ${Math.round(tris).toLocaleString()} triangles` +
+      (clips.length ? `\n${clips.length} animations, now: ${window.__viewer.clip}` : "");
     window.__ready = true;
-  }, undefined, e => { $("info").textContent = "erro: " + e.message; window.__ready = true; });
+  }, undefined, e => { $("info").textContent = "error: " + e.message; window.__ready = true; });
 }
 $("model").addEventListener("change", () => load($("model").value));
 ["flipz", "vcol", "tex"].forEach(id => $(id).addEventListener("change", apply));

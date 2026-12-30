@@ -7,11 +7,11 @@
 
 Every word falls in one of these classes:
   igual             same word and same text (whitespace normalised)
-  objdump rejeita   objdump prints .long, we decode an instruction
-  nos rejeitamos    we print .long, objdump decodes
-  texto diferente   both decode, different text
-All classes but "igual" are decoder/disassembler bugs: the SPU disassembler follows
-binutils' own lookup, so the expected result is 100 % "igual". Exit code 1 otherwise.
+  objdump rejects   objdump prints .long, we decode an instruction
+  we reject    we print .long, objdump decodes
+  other text   both decode, different text
+All classes but "same" are decoder/disassembler bugs: the SPU disassembler follows
+binutils' own lookup, so the expected result is 100 % "same". Exit code 1 otherwise.
 """
 import argparse
 import collections
@@ -48,34 +48,34 @@ def main():
         ours = load(os.path.join(args.ours, name))
         for addr, (word, text) in ref.items():
             if addr not in ours:
-                cls = "ausente do nosso lado"
+                cls = "missing on our side"
             else:
                 oword, otext = ours[addr]
                 if oword != word:
-                    cls = "palavra diferente"
+                    cls = "other word"
                 elif otext == text:
-                    cls = "igual"
+                    cls = "same"
                 elif text.startswith(".long"):
-                    cls = "objdump rejeita"
+                    cls = "objdump rejects"
                 elif otext.startswith(".long"):
-                    cls = "nos rejeitamos"
+                    cls = "we reject"
                 else:
-                    cls = "texto diferente"
+                    cls = "other text"
             totals[cls] += 1
-            if cls != "igual":
+            if cls != "same":
                 key = (cls, text.split()[0] if text else "")
                 if len(examples[key]) < args.examples:
                     examples[key].append(f"{name} {addr:x}: objdump [{text}] nosso [{ours.get(addr, ('', ''))[1]}]")
         totals["programas"] += 1
 
     print(f"{totals['programas']} programas SPU, {sum(v for k, v in totals.items() if k != 'programas')} palavras")
-    for cls in ("igual", "objdump rejeita", "nos rejeitamos", "texto diferente", "palavra diferente", "ausente do nosso lado"):
+    for cls in ("same", "objdump rejects", "we reject", "other text", "other word", "missing on our side"):
         print(f"  {cls:22} {totals[cls]}")
     for (cls, mnem), lines in sorted(examples.items()):
         print(f"-- {cls} / {mnem}")
         for line in lines:
             print("   " + line)
-    bad = sum(v for k, v in totals.items() if k not in ("igual", "programas"))
+    bad = sum(v for k, v in totals.items() if k not in ("same", "programas"))
     sys.exit(1 if bad else 0)
 
 

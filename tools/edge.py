@@ -139,7 +139,7 @@ def _decode_segment(data, cfg, sz, nv, ni, p_idx, p_s0, p_s1, p_skin, p_rsx, rsx
         seg.pos = [tuple(c * vtx_scale for c in unpack_x11y11z10(struct.unpack_from(">I", s0, 4 * i)[0]))
                    for i in range(nv)]
     else:
-        stat(f"edge_formato_{fmt}")
+        stat(f"edge_format_{fmt}")
         return None
     s1 = data[p_s1:p_s1 + sz[5]]
     stride = 12 if len(s1) >= 12 * nv else 4 if len(s1) >= 4 * nv else 0

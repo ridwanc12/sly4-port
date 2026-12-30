@@ -1,7 +1,5 @@
 # Legal notice
 
-[Português](DISCLAIMER.md) · **English**
-
 **sly4-port** is an independent, non-commercial research project about the
 software of *Sly Cooper: Thieves in Time* (PlayStation 3). Its purpose is
 **software preservation** and **interoperability**: understanding how a game

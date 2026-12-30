@@ -206,7 +206,7 @@ class Scene:
             try:
                 anim = havok.read_animation(pf, binding["animation"])
             except (NotImplementedError, StopIteration, struct.error, IndexError) as e:
-                self.stats[f"havok_clip_nao_suportado: {type(e).__name__}"] += 1
+                self.stats[f"havok_clip_not_supported: {type(e).__name__}"] += 1
                 continue
             track_map = []
             for t in range(anim.num_tracks):
@@ -314,7 +314,7 @@ class Scene:
                 continue
             vals = self._read_element(vtx, nv, stride, off, typ, size)
             if vals is None:
-                self.stats[f"tipo_nao_suportado usage={usage} type={typ} size={size}"] += 1
+                self.stats[f"type_not_supported usage={usage} type={typ} size={size}"] += 1
                 continue
             if key == "pos" and compression_mode != 0:
                 vals = [tuple(x * vtx_scale for x in v) for v in vals]
@@ -493,7 +493,7 @@ def export(scene, out_dir, base, mode, write_textures, write_obj, vertex_colors=
                 im.save(os.path.join(tex_dir, fn))
                 has_cutout = im.mode == "RGBA" and im.getchannel("A").getextrema()[0] < 128
         except Exception as e:  # keep exporting geometry if one texture fails
-            scene.stats[f"textura_falhou: {type(e).__name__}"] += 1
+            scene.stats[f"texture_failed: {type(e).__name__}"] += 1
             return None
         if not g.doc["samplers"]:
             g.add("samplers", {"wrapS": 10497, "wrapT": 10497})
@@ -599,7 +599,7 @@ def export(scene, out_dir, base, mode, write_textures, write_obj, vertex_colors=
             roots, sk = skin(mesh_hash)
             n["skin"] = sk
             n.setdefault("children", []).extend(roots)
-            scene.stats["malhas_com_esqueleto"] += 1
+            scene.stats["models_with_skeleton"] += 1
 
     def node(inst):
         n = {"name": inst["name"] or "instance"}
@@ -763,8 +763,8 @@ def main():
         gltf, nmesh, nnode = export(scene, out_dir, base, args.mode, not args.no_textures, args.obj,
                                     args.vertex_colors)
         s = scene.stats
-        print(f"{gltf}: {nmesh} malhas, {nnode} nos, {s['submeshes']} submalhas, {s['vertices']:,} vertices, "
-              f"{s['triangles']:,} triangulos, {len(scene.textures)} texturas", file=sys.stderr)
+        print(f"{gltf}: {nmesh} models, {nnode} nodes, {s['submeshes']} parts, {s['vertices']:,} points, "
+              f"{s['triangles']:,} triangles, {len(scene.textures)} textures", file=sys.stderr)
         extra = {k: v for k, v in s.items() if k not in ("submeshes", "vertices", "triangles", "instances")}
         if extra:
             print("   " + ", ".join(f"{k}: {v}" for k, v in sorted(extra.items())), file=sys.stderr)

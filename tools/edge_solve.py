@@ -109,7 +109,7 @@ def main():
         best, reached, base = solve(s, args.beam)
         nt = s["ni"] // 3
         if best is None:
-            print(f"nv={s['nv']} nt={nt} base={base}: sem solucao (parou no tri {reached})")
+            print(f"nv={s['nv']} nt={nt} base={base}: no solution (stopped at triangle {reached})")
             continue
         avg = best[0] / nt
         print(f"nv={s['nv']} nt={nt} base={base} coerencia media={avg:.2f}  pequenos (valor, alvo, nxt):",

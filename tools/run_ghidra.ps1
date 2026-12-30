@@ -18,7 +18,7 @@ $patched = "$root\work\ghidra\ppc_64_32.cspec"
 New-Item -ItemType Directory -Force "$root\work\ghidra", "$root\work\ghidra_proj" | Out-Null
 if (-not (Test-Path $patched)) {
     $text = Get-Content -Raw "$ghidra\$cspecRel"
-    if ($text -notmatch '<unaffected>') { throw "bloco <unaffected> nao encontrado em $cspecRel" }
+    if ($text -notmatch '<unaffected>') { throw "no block <unaffected> in $cspecRel" }
     $text = $text -replace '<unaffected>', "<unaffected>`n      <register name=`"r2`"/>"
     [IO.File]::WriteAllText($patched, $text)
 }

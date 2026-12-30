@@ -28,7 +28,7 @@ static void on_signal(int sig, siginfo_t* info, void* uc_) {
 
 int main(int argc, char** argv) {
     if (argc != 3) {
-        fprintf(stderr, "uso: harness cases.bin results.bin\n");
+        fprintf(stderr, "usage: harness cases.bin results.bin\n");
         return 2;
     }
     FILE* f = fopen(argv[1], "rb");

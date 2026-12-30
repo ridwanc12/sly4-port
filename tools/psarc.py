@@ -100,7 +100,7 @@ def main():
     if args.command == "list":
         for e in files:
             print(f"{e.size:>12}  {e.name}")
-        print(f"{len(files)} arquivos, {sum(e.size for e in files) / 2**20:.1f} MB", file=sys.stderr)
+        print(f"{len(files)} files, {sum(e.size for e in files) / 2**20:.1f} MB", file=sys.stderr)
         return
 
     total = sum(e.size for e in files)
@@ -118,7 +118,7 @@ def main():
         done += e.size
         if n % 200 == 0 or e.size > 50 * 2**20:
             print(f"[{n}/{len(files)}] {done / 2**20:,.0f}/{total / 2**20:,.0f} MB  {e.name}", flush=True)
-    print(f"OK: {len(files)} arquivos em {args.out}")
+    print(f"OK: {len(files)} files in {args.out}")
 
 
 if __name__ == "__main__":

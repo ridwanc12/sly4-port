@@ -1,9 +1,9 @@
 * text=auto
-# rodam dentro de contêineres Linux
+# These run in Linux containers
 *.sh text eol=lf
 Dockerfile text eol=lf
 *.py text eol=lf
-# PowerShell 5.1 no Windows
+# PowerShell 5.1 on Windows
 *.ps1 text eol=crlf
 tools/hooks/* text eol=lf
 tools/data/*.txt text eol=lf

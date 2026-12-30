@@ -36,7 +36,7 @@ public class Sly4ApplyMap extends GhidraScript {
 	protected void run() throws Exception {
 		String[] args = getScriptArgs();
 		File folder = args.length > 0 ? new File(args[0])
-				: askDirectory("Pasta work\\eboot (saida do eboot_scan.py)", "Usar");
+				: askDirectory("Folder work\\eboot (result of eboot_scan.py)", "Use");
 		setToc();
 
 		int created = 0;
@@ -49,7 +49,7 @@ public class Sly4ApplyMap extends GhidraScript {
 				}
 			}
 		}
-		println("funcoes criadas: " + created);
+		println("functions made: " + created);
 
 		int named = 0;
 		for (Map<String, String> row : readCsv(new File(folder, "imports.csv"))) {
@@ -81,7 +81,7 @@ public class Sly4ApplyMap extends GhidraScript {
 			nameFunction(toAddr(Long.decode(e.getKey())), "Sly4_Register_" + String.join("_", e.getValue()),
 				"referencia direta as tags: " + String.join(", ", e.getValue()));
 		}
-		println("funcoes de registro nomeadas: " + loaders.size());
+		println("functions that register blocks, named: " + loaders.size());
 	}
 
 	private void setToc() throws Exception {
@@ -92,7 +92,7 @@ public class Sly4ApplyMap extends GhidraScript {
 				ctx.setValue(r2, block.getStart(), block.getEnd(), BigInteger.valueOf(TOC));
 			}
 		}
-		println(String.format("r2 = 0x%X nos blocos executaveis", TOC));
+		println(String.format("r2 = 0x%X in the blocks with code", TOC));
 	}
 
 	private void nameFunction(Address a, String name, String comment) throws Exception {

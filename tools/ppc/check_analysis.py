@@ -64,7 +64,7 @@ def main():
             (mftb if is_mftb else rejected)[c] += 1
             if c == "code" and not is_mftb:
                 rejected_in_code.append((addr, word))
-    print("1) palavras que o objdump rejeita (.long)")
+    print("1) words that objdump rejects (.long)")
     print(f"   mftb (codigo real):     {dict(mftb)}")
     print(f"   demais (dados/reserv.): {dict(rejected)}")
     for addr, word in rejected_in_code[:10]:
@@ -73,12 +73,12 @@ def main():
     unreached = [r for r in runs if r[2] == "unreached"]
     total_nz = sum(r[4] for r in unreached)
     decodable = sum(r[5] for r in unreached)
-    print(f"\n2) nao alcancadas: {len(unreached)} trechos, {total_nz} palavras nao nulas, {decodable} decodificaveis")
+    print(f"\n2) not reached: {len(unreached)} parts, {total_nz} words that are not zero, {decodable} decodable")
     suspicious = [r for r in unreached if r[4] >= 8 and r[5] >= 0.9 * r[3]]
     print(f"   trechos >= 8 palavras com >= 90% decodificavel (candidatos a codigo perdido): {len(suspicious)}, "
           f"{sum(r[4] for r in suspicious)} palavras")
     for r in sorted(unreached, key=lambda r: -r[4])[:12]:
-        print(f"   {r[0]:08x}-{r[1]:08x} {r[3]:6d} palavras, {r[4]:6d} nao nulas, {r[5]:6d} decodificaveis")
+        print(f"   {r[0]:08x}-{r[1]:08x} {r[3]:6d} words, {r[4]:6d} not zero, {r[5]:6d} decodable")
 
     if args.eboot_scan:
         ours = {}
@@ -91,9 +91,9 @@ def main():
                 theirs.add(int(r["address"], 16))
         only_theirs = sorted(theirs - set(ours))
         only_ours = sorted(set(ours) - theirs)
-        print(f"\n3) entradas de funcao: nossas {len(ours)}, eboot_scan {len(theirs)}, em comum {len(theirs & set(ours))}")
+        print(f"\n3) function entries: ours {len(ours)}, eboot_scan {len(theirs)}, in both {len(theirs & set(ours))}")
         by_cls = collections.Counter(cls(a) for a in only_theirs)
-        print(f"   so no eboot_scan: {len(only_theirs)} (onde caem na nossa analise: {dict(by_cls)})")
+        print(f"   only in eboot_scan: {len(only_theirs)} (where they are in our analysis: {dict(by_cls)})")
         for a in only_theirs[:6]:
             print(f"     {a:08x} ({cls(a)})")
         kinds = collections.Counter(ours[a]["kind"] for a in only_ours)

@@ -13,7 +13,7 @@ def ext(name):
     n = name.lower().rsplit("/", 1)[-1]
     if n.endswith(".san.cooked"):
         return "san.cooked"
-    return n.rsplit(".", 1)[-1] if "." in n else "(sem)"
+    return n.rsplit(".", 1)[-1] if "." in n else "(none)"
 
 
 def main():
@@ -29,8 +29,8 @@ def main():
         top = e.name.lstrip("/").split("/", 1)[0]
         by_dir[top][0] += 1
         by_dir[top][1] += e.size
-    print(f"{len(p.files)} arquivos, {sum(v[1] for v in by_ext.values()) / 2**30:.2f} GiB descomprimidos\n")
-    print("pasta raiz:")
+    print(f"{len(p.files)} files, {sum(v[1] for v in by_ext.values()) / 2**30:.2f} GiB unpacked\n")
+    print("top folder:")
     for k, (n, sz) in sorted(by_dir.items(), key=lambda kv: -kv[1][1]):
         print(f"  {n:7d}  {sz / 2**20:10.1f} MiB  {k}")
     print("\nextensao:")

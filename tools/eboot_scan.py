@@ -372,8 +372,8 @@ def main():
                     help="candidate function names; a name is used only if its NID matches")
     args = ap.parse_args()
     if not os.path.exists(args.elf):
-        sys.exit(f"{args.elf} nao encontrado. Gere o EBOOT.elf no RPCS3 (Utilities > Decrypt PS3 Binaries) "
-                 "e coloque em PS3_GAME/USRDIR, ou informe o caminho com --elf.")
+        sys.exit(f"{args.elf} not found. The setup of the port writes it to work/EBOOT.elf, "
+                 "so use --elf /work/EBOOT.elf")
     os.makedirs(args.out, exist_ok=True)
 
     elf = Elf(args.elf)
@@ -451,7 +451,7 @@ def main():
             found[tag][key].append((use, f"string 0x{addr:08X} \"{s[:60]}\" via {kind}"))
 
     with open(os.path.join(args.out, "tag_xrefs.md"), "w", encoding="utf-8") as f:
-        f.write("# Referencias aos blocos do engine\n\n| Tag | Funcoes (referencia direta) |\n|---|---|\n")
+        f.write("# Code that uses the blocks of the engine\n\n| Tag | Functions (direct use) |\n|---|---|\n")
         for t in tags:
             fns = sorted({containing(funcs, use) or 0 for use, _ in found[t]["strong"]})
             f.write(f"| {t} | {', '.join(f'0x{x:08X}' for x in fns) or '-'} |\n")
@@ -460,17 +460,17 @@ def main():
             f.write(f"## {t}\n\n")
             for use, what in found[t]["strong"]:
                 fn = containing(funcs, use)
-                f.write(f"- {what} em 0x{use:08X} (funcao 0x{fn or 0:08X})\n\n```\n{disasm(elf, use)}\n```\n\n")
+                f.write(f"- {what} at 0x{use:08X} (function 0x{fn or 0:08X})\n\n```\n{disasm(elf, use)}\n```\n\n")
             if not found[t]["strong"]:
-                f.write("_nenhuma referencia direta encontrada_\n\n")
+                f.write("_no direct use found_\n\n")
             if found[t]["weak"]:
                 f.write("Ocorrencias dentro de strings maiores (provavel ruido):\n\n")
                 for use, what in found[t]["weak"]:
-                    f.write(f"- {what} em 0x{use:08X} (funcao 0x{containing(funcs, use) or 0:08X})\n")
+                    f.write(f"- {what} at 0x{use:08X} (function 0x{containing(funcs, use) or 0:08X})\n")
                 f.write("\n")
             print(f"{t}: {len(found[t]['strong'])} diretas, {len(found[t]['weak'])} em strings maiores", file=sys.stderr)
 
-    print(f"funcoes={len(funcs)} imports={len(imports)} (com nome: {named}) sc={len(syscalls)} strings={len(strings)} -> {args.out}", file=sys.stderr)
+    print(f"functions={len(funcs)} imports={len(imports)} (with a name: {named}) sc={len(syscalls)} strings={len(strings)} -> {args.out}", file=sys.stderr)
 
 
 if __name__ == "__main__":
