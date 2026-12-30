@@ -161,6 +161,7 @@ void Builder::execution_mode(Id fn, ExecutionMode m) { emit(modes_, OpExecutionM
 std::vector<uint32_t> Builder::finish() const {
     std::vector<uint32_t> out{0x07230203, 0x00010000, 0, next_, 0};
     emit(out, OpCapability, {1});  // Shader
+    if (clip_distances_) emit(out, OpCapability, {32});
     // OpExtInstImport %glsl "GLSL.std.450"
     const char name[] = "GLSL.std.450";
     std::vector<uint32_t> w{glsl_};

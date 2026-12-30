@@ -14,7 +14,7 @@ namespace sly4::rsx {
 // Shader interface shared by both translators and the Vulkan backend.
 namespace shader_if {
 // Vertex shader, set 0. Binding 0: vec4 c[468]. Binding 2: vec4 scale; vec4 offset; vec4
-// target (surface width, height); uvec4 attr[16]. Binding 3: the raw bytes of the vertex
+// target (surface width, height, branch bits, 1 with clip planes); uvec4 attr[16]. Binding 3: the raw bytes of the vertex
 // arrays as words. The input v[i] of vertex n is decoded from the bytes at
 // attr[i].x + n * attr[i].y, or is attr[i] itself when it is a constant (VertexFormats).
 // Outputs at these locations:
@@ -39,6 +39,7 @@ struct VertexProgramInfo {
     uint32_t inputs = 0;   // bitmask of v[i] read
     uint32_t constants = 0;  // c[0, constants) may be read
     uint64_t hash = 0;     // of the instructions, for caching
+    bool clips = false;    // writes distances to clip planes: o5.yzw and o6.yzw
 };
 // Decodes from `start` (instruction index) up to the instruction with END set.
 VertexProgramInfo scan_vertex_program(const uint32_t* program, uint32_t start);

@@ -38,7 +38,7 @@ enum Decoration : uint32_t {
     Block = 2, BufferBlock = 3, ArrayStride = 6, BuiltIn = 11, NoPerspective = 13, Flat = 14, NonWritable = 24, Location = 30, Binding = 33,
     DescriptorSet = 34, Offset = 35,
 };
-enum BuiltInKind : uint32_t { Position = 0, PointSize = 1, FragCoord = 15, FrontFacing = 17, FragDepth = 22, VertexIndex = 42 };
+enum BuiltInKind : uint32_t { Position = 0, PointSize = 1, ClipDistance = 3, FragCoord = 15, FrontFacing = 17, FragDepth = 22, VertexIndex = 42 };
 enum ExecutionModel : uint32_t { Vertex = 0, Fragment = 4 };
 enum ExecutionMode : uint32_t { OriginUpperLeft = 7, DepthReplacing = 12 };
 enum Dim : uint32_t { Dim1D = 0, Dim2D = 1, Dim3D = 2, DimCube = 3 };
@@ -100,9 +100,11 @@ public:
     void entry_point(ExecutionModel m, Id fn, const char* name, const std::vector<Id>& interface);
     void execution_mode(Id fn, ExecutionMode m);
 
+    void clip_distances() { clip_distances_ = true; }  // the module writes the built-in ClipDistance
     std::vector<uint32_t> finish() const;
 
 private:
+    bool clip_distances_ = false;
     Id next_ = 1;
     Id glsl_ = 0;
     std::vector<uint32_t> entry_, modes_, annotations_, globals_, code_, locals_;

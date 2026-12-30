@@ -201,7 +201,7 @@ bool VulkanContext::pick_physical_device() {
         }
 
         const bool ok = props.apiVersion >= VK_API_VERSION_1_3 && f13.dynamicRendering && f13.synchronization2 &&
-                        f2.features.textureCompressionBC &&
+                        f2.features.textureCompressionBC && f2.features.shaderClipDistance &&
                         family >= 0 && has_extension(dev, VK_KHR_SWAPCHAIN_EXTENSION_NAME);
         int score = !ok ? -1 : props.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU ? 2 : 1;
         SLY4_INFO("GPU: %s (Vulkan %s)%s", props.deviceName, version_string(props.apiVersion).c_str(),
@@ -215,7 +215,7 @@ bool VulkanContext::pick_physical_device() {
         }
     }
     if (best_score < 0) {
-        SLY4_ERROR("no graphics card with Vulkan 1.3, dynamic rendering, synchronization2, BC textures and swapchain");
+        SLY4_ERROR("no graphics card with Vulkan 1.3, dynamic rendering, synchronization2, BC textures, clip distances and swapchain");
         return false;
     }
     SLY4_INFO("using: %s", device_name_.c_str());
@@ -238,7 +238,7 @@ bool VulkanContext::create_device() {
     f13.pNext = &f12;
     VkPhysicalDeviceFeatures2 has{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2};
     vkGetPhysicalDeviceFeatures2(physical_, &has);
-    features_.textureCompressionBC = VK_TRUE;
+    features_.textureCompressionBC = features_.shaderClipDistance = VK_TRUE;
     features_.depthBounds = has.features.depthBounds;
     features_.wideLines = has.features.wideLines;
 

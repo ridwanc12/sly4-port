@@ -2214,6 +2214,7 @@ bool Renderer::gather(GuestMemory& mem, const State& s, const DrawCommand& d, co
     draw[9] = float(target_h_);
     const uint32_t branch_bits = s.reg(SetTransformBranchBits);  // read as bits by BRB/CLB
     std::memcpy(&draw[10], &branch_bits, 4);
+    draw[11] = s.reg(SetUserClipPlaneControl) ? 1.0f : 0.0f;  // the game uses all six planes or none
     g.draw_at = ring_alloc(shader_if::kDrawBlockSize, 256);
     std::memcpy(ring_map_ + g.draw_at, draw, sizeof(draw));
     std::memcpy(ring_map_ + g.draw_at + sizeof(draw), attr, sizeof(attr));

@@ -87,6 +87,8 @@ VertexProgramInfo scan_vertex_program(const uint32_t* program, uint32_t start) {
         const Insn in = fetch(program, i);
         h = hash_bytes(&in, sizeof(in), h);
         ++info.instructions;
+        constexpr uint32_t kWritesYzw = 0xE000 | 0xE0000;  // of the vector and of the scalar unit
+        if ((in.dst() == 5 || in.dst() == 6) && (in.d3 & kWritesYzw)) info.clips = true;
         for (int s = 0; s < 3; ++s) {
             const uint32_t kind = in.src(s) & 3;
             if (kind == 2) info.inputs |= 1u << in.input_src();
@@ -151,6 +153,14 @@ ShaderResult translate_vertex_program(const uint32_t* program, uint32_t start, c
         varyings[o] = b.variable(po4, spv::Output);
         b.decorate(varyings[o], spv::Location, {uint32_t(loc)});
         interface.push_back(varyings[o]);
+    }
+
+    Id clip_distances = 0;
+    if (info.clips) {
+        clip_distances = b.variable(b.t_pointer(spv::Output, b.t_array(v.f, 6)), spv::Output);
+        b.decorate(clip_distances, spv::BuiltIn, {spv::ClipDistance});
+        interface.push_back(clip_distances);
+        b.clip_distances();
     }
 
     const Id fn = b.begin_function(b.t_void(), b.t_function(b.t_void()));
@@ -448,6 +458,11 @@ ShaderResult translate_vertex_program(const uint32_t* program, uint32_t start, c
     const Id scale = b.op(spv::OpLoad, v.v4, {b.op(spv::OpAccessChain, pu4, {draw, b.c_int(0)})});
     const Id offset = b.op(spv::OpLoad, v.v4, {b.op(spv::OpAccessChain, pu4, {draw, b.c_int(1)})});
     const Id target = b.op(spv::OpLoad, v.v4, {b.op(spv::OpAccessChain, pu4, {draw, b.c_int(2)})});
+    for (int i = 0; clip_distances && i < 6; ++i) {
+        const Id distance = v.comp(b.op(spv::OpLoad, v.v4, {outs[5 + i / 3]}), 1 + i % 3);
+        const Id to = b.op(spv::OpAccessChain, b.t_pointer(spv::Output, v.f), {clip_distances, b.c_int(i)});
+        b.op_void(spv::OpStore, {to, v.fmul(distance, v.comp(target, 3))});
+    }
     const Id w = v.comp(pos, 3);
     const Id window = v.add(v.mul(pos, scale), b.op(spv::OpVectorTimesScalar, v.v4, {offset, w}));
     // Vulkan clip: x = window.x * 2 / width - w (same for y), z = window.z, w = w.

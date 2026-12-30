@@ -90,6 +90,25 @@ TEST(rsx_vertex_program_with_branch) {
     CHECK(sw);
 }
 
+// The second instruction writes o[5] here, where y, z and w are distances to clip planes.
+TEST(rsx_vertex_program_with_clip_planes) {
+    std::vector<uint32_t> program(512 * 4, 0);
+    std::memcpy(program.data(), kLoadingVp, sizeof(kLoadingVp));
+    const auto clips = [&] {
+        const ShaderResult r = translate_vertex_program(program.data(), 0);
+        CHECK(r.ok);
+        for (size_t i = 5; i + 1 < r.spirv.size() && r.spirv[i] >> 16; i += r.spirv[i] >> 16)
+            if (r.spirv[i] == (2u << 16 | 17) && r.spirv[i + 1] == 32) return true;  // OpCapability ClipDistance
+        return false;
+    };
+    CHECK(!scan_vertex_program(program.data(), 0).clips);
+    CHECK(!clips());
+    uint32_t& destination = program[7];
+    destination = (destination & ~(0x1Fu << 2)) | 5u << 2;
+    CHECK(scan_vertex_program(program.data(), 0).clips);
+    CHECK(clips());
+}
+
 // Fragment program words are stored big-endian with their halves swapped.
 static void put_fp_word(uint8_t* p, uint32_t w) { store_be<uint32_t>(p, (w << 16) | (w >> 16)); }
 
