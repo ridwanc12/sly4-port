@@ -23,6 +23,8 @@ struct EmitOptions {
     std::vector<uint32_t> only;  // emit just these entries (others are reached through rt::call_indirect)
     // Firmware modules get register_functions_<name>(); the game keeps register_functions().
     std::string name;
+    // Functions whose direct calls can also be replaced (rt::replace_function): these go through a pointer.
+    std::vector<uint32_t> replaceable;
 };
 
 struct EmitStats {

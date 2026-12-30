@@ -66,17 +66,18 @@ fi
 echo "ok"
 
 step "Translator"
-if [ ! -f build/rel/sly4_recomp.exe ]; then tools/build.sh conf || stop "the build failed, see out/build.txt"; fi
+if [ ! -f build/rel/sly4_recomp.exe ]; then tools/build.sh conf; else (. tools/env.sh; ninja -C build/rel sly4_recomp) > out/build.txt 2>&1; fi || stop "the build failed, see out/build.txt"
 echo "ok"
 
 step "Translate the game code"
 R=build/rel/sly4_recomp.exe
-if [ ! -f generated/.done ]; then
+version=$(cat recomp/analysis/* recomp/emit/* recomp/ppu/* recomp/spu/* recomp/tools/sly4_recomp.cpp | sum -)
+if [ "$(cat generated/.done 2> /dev/null)" != "$version" ]; then
   mkdir -p generated out
   { $R emit --eboot work/EBOOT.elf --out-dir generated/ppu && $R emit --prx work/firmware/libsre.prx --base 0x0F000000 --name libsre --out-dir generated/fw_libsre &&
     python tools/spu_extract.py --elf work/EBOOT.elf --out work/spu && { [ -f work/spu_all.bin ] || python tools/spu_blocks.py read; } && tools/play/spu_emit.sh; } > out/translate.txt 2>&1 ||
     stop "the translation failed, see out/translate.txt"
-  touch generated/.done
+  echo "$version" > generated/.done
 fi
 echo "ok"
 

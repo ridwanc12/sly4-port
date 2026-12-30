@@ -6,6 +6,7 @@
 #include <array>
 #include <atomic>
 #include <cstdlib>
+#include <map>
 #include <utility>
 #include <vector>
 
@@ -70,7 +71,16 @@ GenFn find_function(uint32_t addr) {
     return addr & 3 ? nullptr : slot(addr);
 }
 
+static std::map<uint32_t, GenFn*>& direct_calls() {
+    static std::map<uint32_t, GenFn*> all;
+    return all;
+}
+void set_direct_call(uint32_t addr, GenFn* pointer) { direct_calls()[addr] = pointer; }
+bool has_direct_call(uint32_t addr) { return direct_calls().contains(addr); }
+
 GenFn replace_function(uint32_t addr, GenFn fn) {
+    // The function table leads to the same pointer.
+    if (const auto it = direct_calls().find(addr); it != direct_calls().end()) return std::exchange(*it->second, fn);
     for (FnEntry& e : g_functions)
         if (e.addr == addr) {
             set_slot(addr, fn);
