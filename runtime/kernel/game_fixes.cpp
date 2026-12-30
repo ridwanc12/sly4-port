@@ -1,5 +1,7 @@
 #include "kernel/game_fixes.h"
 
+#include <cstring>
+#include <mutex>
 #include <unordered_map>
 #include <vector>
 
@@ -21,7 +23,8 @@ constexpr uint32_t kDeleteCharacter = 0x121E24;  // (character)
 constexpr uint32_t kParent = 0x150;
 constexpr uint32_t kChildren = 0x154;          // a list of kChildSize bytes for each child
 constexpr uint32_t kChildSize = 0xF0, kChildObject = 0xC0;
-rt::GenFn g_strike_effect = nullptr, g_voice_start = nullptr, g_voice_update = nullptr, g_delete_character = nullptr;
+constexpr uint32_t kPictureMatrix = 0x50BA00;  // (animation), returns a matrix in memory that all threads share
+rt::GenFn g_strike_effect = nullptr, g_voice_start = nullptr, g_voice_update = nullptr, g_delete_character = nullptr, g_picture_matrix = nullptr;
 
 struct Speaker {
     uint32_t object, type;
@@ -93,6 +96,18 @@ void delete_character(PPUContext& c, GuestMemory& m) {
     g_delete_character(c, m);
 }
 
+// The main thread and the render thread both call this. One would read the matrix of the other and take a picture far behind the end of a list.
+// Each gets a copy below its stack, where it stays until the next call. All callers read it before that.
+void picture_matrix(PPUContext& c, GuestMemory& m) {
+    constexpr uint32_t kSize = 0x40, kBelowStack = 0x100;
+    static std::mutex one_at_a_time;
+    const std::lock_guard<std::mutex> lock(one_at_a_time);
+    g_picture_matrix(c, m);
+    const uint32_t copy = (uint32_t(c.gpr[1]) - kBelowStack) & ~15u;
+    std::memcpy(m.host(copy), m.host(uint32_t(c.gpr[3])), kSize);
+    c.gpr[3] = copy;
+}
+
 rt::GenFn replace(uint32_t function, rt::GenFn with) {
     const rt::GenFn original = rt::replace_function(function, with);
     if (!original) SLY4_ERROR("fix: 0x%x is not in the function table", function);
@@ -106,6 +121,8 @@ void install_game_fixes() {
     g_voice_start = replace(kVoiceStart, voice_start);
     g_voice_update = replace(kVoiceUpdate, voice_update);
     g_delete_character = replace(kDeleteCharacter, delete_character);
+    if (!rt::has_direct_call(kPictureMatrix)) SLY4_WARN("fix: the game code was translated by an older version, run tools/setup.sh again");
+    g_picture_matrix = replace(kPictureMatrix, picture_matrix);
 }
 
 }  // namespace sly4
