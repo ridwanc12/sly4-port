@@ -2,7 +2,7 @@
 # story.sh NAME [LAST] : the whole story in order with one save, from "New Game" to job LAST (41). After a crash it goes on from the save.
 # The save is in out/NAME_data, so a second call with the same NAME goes on too. Logs: out/NAME_1, out/NAME_2, ... Summary: out/NAME.txt
 . "$(dirname "$0")/../env.sh"; n=$1; last=${2:-41}; d=out/${n}_data
-[ -d $d ] || { mkdir -p $d && cp -r data/shaders $d/; }
+[ -d $d ] || { mkdir -p $d && cp -r out/data/shaders $d/; }
 part=0; while [ -d out/${n}_$((part + 1)) ]; do part=$((part + 1)); done
 for ((stuck = 0; stuck < 2;)); do
   part=$((part + 1)); r=out/${n}_$part
