@@ -31,6 +31,6 @@ print(','.join(out))
 PY
 )
 rm -rf "out/pic_$n"; mkdir -p "out/pic_$n"
-tools/play/run.sh "$n" $((60 + $# * (t + 45))) --goal-log --warp "$w,end@+$t" --press "start@8,start@10,$p" --dump-frames "out/pic_$n,600" ${OPTS---scale 1.5} > /dev/null; rc=$?
+tools/play/run.sh "$n" $((60 + $# * (t + 45))) --goal-log --warp "$w,end@+$t" --press "start@8,start@10,$p" --dump-frames "out/pic_$n,${EVERY:-600}" ${OPTS---scale 1.5} > /dev/null; rc=$?
 l=out/$n/log.txt; echo "$n rc $rc, $(grep -ac 'start job\|loads' "$l") job starts, $(grep -ac 'goal .* done\|completed' "$l") goals"
 grep -aE "place |FIFO at|exception|invalid access|frozen|fix:|Potential" "$l" | sort | uniq -c | sort -k3 -V | sed "s/\[info\] //; s/, [0-9]* pictures//" | cut -c1-230 | head -40
