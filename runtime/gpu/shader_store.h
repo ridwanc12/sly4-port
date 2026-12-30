@@ -45,7 +45,8 @@ public:
     using Build = std::function<VkPipeline(VkPipelineCache, const PipelineKey&)>;
     ~ShaderStore();
     // Without a directory nothing is read or written. `own`: modules that are no programs of the game.
-    bool open(VkDevice dev, const std::string& dir, std::vector<std::pair<uint64_t, std::vector<uint32_t>>> own, Build build);
+    // depth: what the card uses for the D24S8 of the list.
+    bool open(VkDevice dev, const std::string& dir, std::vector<std::pair<uint64_t, std::vector<uint32_t>>> own, Build build, VkFormat depth);
     // The module of program `key`. A stored one is used only if the program still translates to
     // the same code. `recipe` tells how to make it from the program with this hash. It has no code of the game, so effects.txt
     // can be shared.
@@ -72,6 +73,7 @@ private:
     void compile_ahead();
 
     VkDevice dev_ = VK_NULL_HANDLE;
+    VkFormat depth_ = VK_FORMAT_D24_UNORM_S8_UINT;
     std::string dir_;
     Build build_;
     VkPipelineCache cache_ = VK_NULL_HANDLE;

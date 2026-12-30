@@ -15,4 +15,8 @@ for pass in 0 1 2; do
 done
 echo "// Written by tools/shaders.sh from brightness.glsl." > brightness/brightness_spv.inl
 compile brightness/brightness_spv.inl brightness_comp comp brightness/brightness.glsl
-wc -c smaa/smaa_spv.inl brightness/brightness_spv.inl
+echo "// Written by tools/shaders.sh from depth.glsl." > depth/depth_spv.inl
+compile depth/depth_spv.inl depth_vert vert depth/depth.glsl -DVERTEX
+compile depth/depth_spv.inl depth_frag frag depth/depth.glsl -DFRAGMENT
+compile depth/depth_spv.inl depth_comp comp depth/depth.glsl -DCOMPUTE
+wc -c smaa/smaa_spv.inl brightness/brightness_spv.inl depth/depth_spv.inl

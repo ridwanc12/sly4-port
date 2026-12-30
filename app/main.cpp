@@ -45,6 +45,7 @@
 //   sly4.exe --nid-names <file>      NID name candidates (default tools\data\ps3_nid_candidates.txt)
 //   sly4.exe --frames 300            presents 300 frames and exits (exit code 0 = ok)
 //   sly4.exe --validation            enables VK_LAYER_KHRONOS_validation when installed
+//   sly4.exe ... --basic-depth       uses depth in the way that most cards of AMD need (tests)
 //   sly4.exe ... --scale 1.5         draws at 1920x1080 (0.5 to 4 times the size of the PS3)
 //   sly4.exe ... --fullscreen, --windowed   instead of the choice in settings.ini (settings.h)
 //   sly4.exe --no-vsync              MAILBOX/IMMEDIATE present mode when available
@@ -148,6 +149,7 @@ struct Args {
     std::string game_dir, eboot, nid_names, dump_imports, data_dir, firmware_dir, spu_cache;
     bool window = true, run = true, trace = false, spu_interp = false, spu_profile = false, verify_zlib = false, call_times = false;
     bool render = false;      // render without a window (Vulkan headless)
+    bool basic_depth = false;
     double scale = 0;         // size of the picture, in PS3 pictures (0: from the settings, 1 without a window)
     int fullscreen = -1;      // -1: from the settings
     std::string dump_frames;  // "dir[,every]": PNG of every Nth flip
@@ -294,6 +296,8 @@ bool parse_args(int argc, char** argv, Args& out) {
             out.ring = std::strtol(argv[++i], nullptr, 10);
         } else if (std::strcmp(argv[i], "--seconds") == 0 && i + 1 < argc) {
             out.seconds = std::strtol(argv[++i], nullptr, 10);
+        } else if (std::strcmp(argv[i], "--basic-depth") == 0) {
+            out.basic_depth = true;
         } else if (std::strcmp(argv[i], "--validation") == 0) {
             out.vulkan.validation = true;
         } else if (std::strcmp(argv[i], "--fullscreen") == 0) {
@@ -728,6 +732,7 @@ int run(int argc, char** argv) {
             }
         }
         ro.scale = args.scale;
+        ro.basic_depth = args.basic_depth;
         if (sly4::edge_smoothing() != sly4::EdgeSmoothing::kSpu) ro.smoothing_picture = sly4::edge_smoothing_picture;
         ro.smooth = sly4::edge_smoothing() == sly4::EdgeSmoothing::kCard;
         ro.store_dir = data_dir_of(args) + "/shaders";

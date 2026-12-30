@@ -9,6 +9,7 @@ The game writes commands into a ring in main memory. On the console the graphics
 | `gpu/rsx_vk.cpp` | Draws: surfaces, textures, vertices, fixed state |
 | `gpu/rsx_vp.cpp`, `gpu/rsx_fp.cpp` | Translate vertex and pixel programs |
 | `gpu/rsx_texture.cpp` | Decodes textures |
+| `gpu/depth_pass.cpp` | Copies depth on cards that need another way than NVIDIA |
 | `gpu/shader_store.cpp`, `gpu/effect_list.cpp` | Keep and prepare the pipelines |
 | `gpu/vulkan_context.cpp` | The window and the last step to the screen |
 | `kernel/hle_cell_gcm.cpp` | The part of the graphics library that is in the system of the console |
@@ -29,6 +30,7 @@ On the PS3 the graphics chip and the processors share memory. Here a picture is 
 - The pages of such a picture are write protected. If the game writes there, the picture is loaded again.
 - A copy from picture to picture stays on the card, for colour and for depth. The summary at the end of the log counts the "reads from the GPU". More than a few in a run mean that a copy takes the slow way.
 - Depth that is read as a colour is converted on the card.
+- Many cards have no 24-bit depth or cannot copy depth in another size. There a small draw or compute shader does the same work. `--basic-depth` uses this way on every card, for tests.
 - A texture is decoded again only if Windows says that its pages were written and its checksum changed (`memory/write_watch.h`).
 
 Vertices are decoded on the card. The data is copied for each frame.

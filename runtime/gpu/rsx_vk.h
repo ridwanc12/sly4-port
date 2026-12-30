@@ -22,6 +22,7 @@ struct VulkanRendererOptions {
     // for the smoothing of the surface it comes from (kernel/edge_smoothing.h).
     std::function<bool(const GuestMemory&, GuestAddr)> smoothing_picture;
     bool smooth = true;  // false: these copies are left out and nothing is smoothed
+    bool basic_depth = false;  // use depth like a card without D24S8 and without copies of it in another size
     std::string store_dir;    // where shaders and pipelines are kept between runs (shader_store.h)
 };
 

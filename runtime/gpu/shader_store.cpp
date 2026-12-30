@@ -38,8 +38,10 @@ double now_ms() {
 
 }  // namespace
 
-bool ShaderStore::open(VkDevice dev, const std::string& dir, std::vector<std::pair<uint64_t, std::vector<uint32_t>>> own, Build build) {
+bool ShaderStore::open(VkDevice dev, const std::string& dir, std::vector<std::pair<uint64_t, std::vector<uint32_t>>> own, Build build,
+                       VkFormat depth) {
     dev_ = dev;
+    depth_ = depth;
     dir_ = dir;
     build_ = std::move(build);
     std::vector<uint8_t> driver;
@@ -100,6 +102,7 @@ void ShaderStore::add_known_effects() {
         s.vs = p.vs;
         s.fs = p.fs;
         std::memcpy(reinterpret_cast<char*>(&s.state) + kFirst, p.state.data(), p.state.size() * 4);
+        if (s.state.depth == VK_FORMAT_D24_UNORM_S8_UINT) s.state.depth = depth_;
         PipelineKey k;
         std::memcpy(&k, &s.state, sizeof(k));
         k.vs = vs->second.handle;

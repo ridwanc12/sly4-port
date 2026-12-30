@@ -19,6 +19,7 @@
 #include "core/log.h"
 #include "core/png.h"
 #include "gpu/brightness.h"
+#include "gpu/depth_pass.h"
 #include "gpu/rsx_shader_util.h"
 #include "gpu/rsx_shaders.h"
 #include "gpu/rsx_texture.h"
@@ -77,6 +78,10 @@ struct Image {
     ButtonSheet buttons = ButtonSheet::None;
     bool new_buttons = false;  // the sheet was changed for the controller
 };
+
+DepthPass::Picture as_picture(const Image& img) {
+    return {img.id, img.image, img.format, img.view, img.real_width, img.real_height};
+}
 
 // Byte offsets of R, G, B and A in a pixel of a 32-bit color surface in guest memory, or
 // false for the formats that are not kept in sync with memory (16-bit, float, B8, G8B8).
@@ -283,6 +288,8 @@ public:
     void flush(GuestMemory& mem, GuestAddr ea, uint32_t size) override;
     bool scaled_copy(GuestMemory& mem, const ScaledCopy& c) override;
     bool scaled_depth_copy(const ScaledCopy& c);
+    bool ready_depth_pass();
+    bool draw_depth(Image& from, const DepthPass::Rect& src, Image& to, const DepthPass::Rect& dst);
     Image* surface_holding(GuestAddr ea, uint32_t pitch, uint32_t& x, uint32_t& y, GuestAddr& base, bool depth = false);
     void invalidate(GuestAddr ea, uint32_t size) override;
     VulkanContext::Source front() override {
@@ -297,7 +304,7 @@ private:
     VkDevice dev_;
     VkPhysicalDeviceMemoryProperties memprops_{};
     VkFormat depth_format_ = VK_FORMAT_D24_UNORM_S8_UINT;
-    bool depth_blit_ = false;  // the card can copy depth_format_ in another size
+    bool depth_blit_ = true;  // the card can copy depth in another size
 
     VkCommandPool pool_ = VK_NULL_HANDLE;
     VkCommandBuffer cmd_ = VK_NULL_HANDLE;  // the one being recorded
@@ -439,6 +446,7 @@ private:
     void smooth(Image& img);
     std::unique_ptr<Smaa> smaa_;
     std::unique_ptr<Brightness> brightness_;
+    std::unique_ptr<DepthPass> depth_pass_;
     bool smooth_due_ = false;  // the game copied a picture out to be smoothed
     uint64_t smoothed_ = 0;
 
@@ -492,6 +500,8 @@ private:
     Image* texture(GuestMemory& mem, const Texture& t, uint32_t dims);
     Image* depth_texture(const Texture& t);
     Image* depth_as_color(const Texture& t);
+    bool copy_depth_bits(Image& img, uint32_t y, Image& part);
+    bool compute_depth_color(Image& img, uint32_t y, Image& part);
     VkSampler sampler(const Texture& t);
     VkPipeline pipeline(const PipelineKey& key);
     VkPipeline build_pipeline(VkPipelineCache cache, const PipelineKey& key) const;
@@ -504,6 +514,7 @@ Renderer::~Renderer() {
     store_.reset();
     smaa_.reset();
     brightness_.reset();
+    depth_pass_.reset();
     for (auto& [k, s] : samplers_) vkDestroySampler(dev_, s, nullptr);
     for (auto& [k, img] : surfaces_) destroy(*img);
     for (auto& [k, img] : textures_) destroy(*img);
@@ -613,12 +624,26 @@ std::unique_ptr<Image> Renderer::make_surface(uint32_t w, uint32_t h, VkFormat f
 Image* Renderer::native_size(Image& img) {
     if (img.width == img.real_width && img.height == img.real_height) return &img;
     auto& n = native_[{uint32_t(img.format), img.width, img.height}];
-    if (!n) n = make_image(img.width, img.height, img.format, VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, img.aspect);
+    if (!n) {
+        const bool drawn = img.aspect != VK_IMAGE_ASPECT_COLOR_BIT && !depth_blit_;
+        n = make_image(img.width, img.height, img.format,
+                       VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT |
+                           (drawn ? VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT : 0),
+                       img.aspect);
+    }
     return n.get();
 }
 
 void Renderer::resample(Image& from, Image& to) {
     if (&from == &to) return;
+    if (from.aspect != VK_IMAGE_ASPECT_COLOR_BIT && !depth_blit_) {
+        transition(to, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+        const VkClearDepthStencilValue none{};
+        const VkImageSubresourceRange all{to.aspect, 0, 1, 0, 1};
+        vkCmdClearDepthStencilImage(cmd(), to.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &none, 1, &all);
+        draw_depth(from, {0, 0, from.real_width, from.real_height}, to, {0, 0, to.real_width, to.real_height});
+        return;
+    }
     transition(from, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
     transition(to, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
     VkImageBlit blit{};
@@ -641,14 +666,17 @@ bool Renderer::init() {
     vkGetPhysicalDeviceMemoryProperties(ctx_.physical_device(), &memprops_);
     VkFormatProperties fp;
     vkGetPhysicalDeviceFormatProperties(ctx_.physical_device(), VK_FORMAT_D24_UNORM_S8_UINT, &fp);
-    if (!(fp.optimalTilingFeatures & VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT))
+    if (opt_.basic_depth || !(fp.optimalTilingFeatures & VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT))
         depth_format_ = VK_FORMAT_D32_SFLOAT_S8_UINT;
     scale_ = opt_.scale;
     for (VkFormat f : {depth_format_, VK_FORMAT_D16_UNORM, VK_FORMAT_R8G8B8A8_UNORM}) {
         constexpr VkFormatFeatureFlags kBlit = VK_FORMAT_FEATURE_BLIT_SRC_BIT | VK_FORMAT_FEATURE_BLIT_DST_BIT;
         vkGetPhysicalDeviceFormatProperties(ctx_.physical_device(), f, &fp);
         const bool blit = (fp.optimalTilingFeatures & kBlit) == kBlit;
-        if (f == depth_format_) depth_blit_ = blit;
+        if (f != VK_FORMAT_R8G8B8A8_UNORM) {
+            depth_blit_ = depth_blit_ && blit && !opt_.basic_depth;
+            continue;
+        }
         if (scale_ == 1 || blit) continue;
         SLY4_WARN("RSX: this card cannot resize format %d: the picture keeps the size of the PS3", int(f));
         scale_ = 1;
@@ -700,7 +728,7 @@ bool Renderer::init() {
     pli.pSetLayouts = layouts;
     if (!ok(vkCreatePipelineLayout(dev_, &pli, nullptr, &pipeline_layout_), "vkCreatePipelineLayout")) return false;
     if (!store_->open(dev_, opt_.store_dir, {{kClearVsKey, full_target_vs()}, {kClearFsKey, ones_fs()}},
-                      [this](VkPipelineCache cache, const PipelineKey& k) { return build_pipeline(cache, k); }))
+                      [this](VkPipelineCache cache, const PipelineKey& k) { return build_pipeline(cache, k); }, depth_format_))
         return false;
 
     const VkDescriptorPoolSize texture_size{VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, kTextureUnits * kMaxSets};
@@ -1320,7 +1348,6 @@ Image* Renderer::surface_holding(GuestAddr ea, uint32_t pitch, uint32_t& x, uint
 
 // NV3089 between depth surfaces: the game makes the depth of the scene smaller, for smoke that it draws small.
 bool Renderer::scaled_depth_copy(const ScaledCopy& c) {
-    if (!depth_blit_) return false;
     uint32_t sx, sy, dx, dy;
     GuestAddr sbase, dbase;
     Image* const s = surface_holding(c.src, c.src_pitch, sx, sy, sbase, true);
@@ -1329,6 +1356,16 @@ bool Renderer::scaled_depth_copy(const ScaledCopy& c) {
     if (sx + c.src_w > s->width || sy + c.src_h > s->height || dx + c.dst_x + c.dst_w > d->width || dy + c.dst_y + c.dst_h > d->height)
         return false;
     end_rendering();
+    if (!depth_blit_) {
+        const auto rect = [&](uint32_t x, uint32_t y, uint32_t w, uint32_t h) {
+            return DepthPass::Rect{px(x), px(y), px(x + w) - px(x), px(y + h) - px(y)};
+        };
+        if (!draw_depth(*s, rect(sx, sy, c.src_w, c.src_h), *d, rect(dx + c.dst_x, dy + c.dst_y, c.dst_w, c.dst_h))) return false;
+        drawn(*d);
+        ++d->writes;
+        ++gpu_copies_;
+        return true;
+    }
     transition(*s, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
     transition(*d, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
     const auto at = [&](uint32_t x, uint32_t y, int32_t z) { return VkOffset3D{int32_t(px(x)), int32_t(px(y)), z}; };
@@ -1342,8 +1379,26 @@ bool Renderer::scaled_depth_copy(const ScaledCopy& c) {
     vkCmdBlitImage(cmd(), s->image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, d->image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &blit,
                    VK_FILTER_NEAREST);
     drawn(*d);
+    ++d->writes;
     ++gpu_copies_;
     return true;
+}
+
+bool Renderer::ready_depth_pass() {
+    if (!depth_pass_ && !(depth_pass_ = DepthPass::create(dev_))) return false;
+    if (!depth_pass_->room()) {
+        submit_and_wait();
+        depth_pass_->clear();
+    }
+    return true;
+}
+
+bool Renderer::draw_depth(Image& from, const DepthPass::Rect& src, Image& to, const DepthPass::Rect& dst) {
+    if (!ready_depth_pass()) return false;
+    transition(from, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    transition(to, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
+    bound_ = Bound{};
+    return depth_pass_->copy(cmd(), as_picture(from), src, as_picture(to), dst);
 }
 
 // NV3089 between color surfaces of the same format: a blit, without leaving the GPU. A
@@ -1548,6 +1603,63 @@ Image* Renderer::depth_texture(const Texture& t) {
     return nullptr;
 }
 
+bool Renderer::copy_depth_bits(Image& img, uint32_t y, Image& part) {
+    const VkDeviceSize bytes = VkDeviceSize(part.real_width) * part.real_height * (part.format == VK_FORMAT_R8G8_UNORM ? 2 : 4);
+    if (convert_size_ < bytes) {
+        if (convert_) {
+            submit_and_wait();
+            vkDestroyBuffer(dev_, convert_, nullptr);
+            vkFreeMemory(dev_, convert_memory_, nullptr);
+            convert_ = VK_NULL_HANDLE;
+            convert_memory_ = VK_NULL_HANDLE;
+            convert_size_ = 0;
+        }
+        VkBufferCreateInfo bi{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+        bi.size = bytes;
+        bi.usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+        if (!ok(vkCreateBuffer(dev_, &bi, nullptr, &convert_), "vkCreateBuffer")) return false;
+        VkMemoryRequirements req;
+        vkGetBufferMemoryRequirements(dev_, convert_, &req);
+        VkMemoryAllocateInfo ai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+        ai.allocationSize = req.size;
+        ai.memoryTypeIndex = memory_type(req.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+        if (ai.memoryTypeIndex == UINT32_MAX ||
+            !ok(vkAllocateMemory(dev_, &ai, nullptr, &convert_memory_), "vkAllocateMemory"))
+            return false;
+        vkBindBufferMemory(dev_, convert_, convert_memory_, 0);
+        convert_size_ = bytes;
+    }
+    end_rendering();
+    transition(img, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+    VkBufferImageCopy copy{};
+    copy.imageSubresource = {VK_IMAGE_ASPECT_DEPTH_BIT, 0, 0, 1};
+    copy.imageOffset = {0, int32_t(px(y)), 0};
+    copy.imageExtent = {part.real_width, std::min(part.real_height, img.real_height - px(y)), 1};
+    vkCmdCopyImageToBuffer(cmd(), img.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, convert_, 1, &copy);
+    VkMemoryBarrier2 mb{VK_STRUCTURE_TYPE_MEMORY_BARRIER_2};
+    mb.srcStageMask = mb.dstStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+    mb.srcAccessMask = VK_ACCESS_2_MEMORY_WRITE_BIT;
+    mb.dstAccessMask = VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT;
+    VkDependencyInfo dep{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+    dep.memoryBarrierCount = 1;
+    dep.pMemoryBarriers = &mb;
+    vkCmdPipelineBarrier2(cmd(), &dep);
+    transition(part, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+    copy.imageSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+    copy.imageOffset = {0, 0, 0};
+    vkCmdCopyBufferToImage(cmd(), convert_, part.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copy);
+    return true;
+}
+
+bool Renderer::compute_depth_color(Image& img, uint32_t y, Image& part) {
+    if (!ready_depth_pass()) return false;
+    end_rendering();
+    transition(img, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    transition(part, VK_IMAGE_LAYOUT_GENERAL);
+    bound_ = Bound{};
+    return depth_pass_->to_color(cmd(), as_picture(img), px(y), as_picture(part));
+}
+
 // A depth surface read as color: the main depth (D24S8) as A8R8G8B8 for the menu's
 // post-processing, a shadow map (D16) as G8B8. The depth goes through a buffer into an
 // RGBA8 or RG8 image, and the view's swizzle puts each byte where decoding the PS3's memory
@@ -1565,7 +1677,7 @@ Image* Renderer::depth_as_color(const Texture& t) {
         // Which component of the converted image holds A, R, G and B of the decoded texel.
         VkComponentSwizzle argb[4];
         VkFormat cf;
-        if (f == 0x85 && img.format == VK_FORMAT_D24_UNORM_S8_UINT) {
+        if (f == 0x85 && img.format == depth_format_) {
             cf = VK_FORMAT_R8G8B8A8_UNORM;  // r = depth bits 0-7, g = 8-15, b = 16-23
             argb[0] = VK_COMPONENT_SWIZZLE_B, argb[1] = VK_COMPONENT_SWIZZLE_G, argb[2] = VK_COMPONENT_SWIZZLE_R,
             argb[3] = VK_COMPONENT_SWIZZLE_ZERO;
@@ -1589,54 +1701,13 @@ Image* Renderer::depth_as_color(const Texture& t) {
         if (part && part->format == cf && part->src == addr && part->hash == img.writes + 1) return part.get();
         if (!part || part->format != cf) {
             if (part) retired_.push_back(std::move(part));
-            part = make_surface(t.width, t.height, cf, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
+            const bool compute = img.format == VK_FORMAT_D32_SFLOAT_S8_UINT;
+            part = make_surface(t.width, t.height, cf,
+                              VK_IMAGE_USAGE_SAMPLED_BIT | (compute ? VK_IMAGE_USAGE_STORAGE_BIT : VK_IMAGE_USAGE_TRANSFER_DST_BIT),
                               VK_IMAGE_ASPECT_COLOR_BIT, swizzle);
             if (!part) return nullptr;
         }
-        const VkDeviceSize bytes = VkDeviceSize(part->real_width) * part->real_height * (cf == VK_FORMAT_R8G8_UNORM ? 2 : 4);
-        if (convert_size_ < bytes) {
-            if (convert_) {
-                submit_and_wait();
-                vkDestroyBuffer(dev_, convert_, nullptr);
-                vkFreeMemory(dev_, convert_memory_, nullptr);
-                convert_ = VK_NULL_HANDLE;
-                convert_memory_ = VK_NULL_HANDLE;
-                convert_size_ = 0;
-            }
-            VkBufferCreateInfo bi{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
-            bi.size = bytes;
-            bi.usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
-            if (!ok(vkCreateBuffer(dev_, &bi, nullptr, &convert_), "vkCreateBuffer")) return nullptr;
-            VkMemoryRequirements req;
-            vkGetBufferMemoryRequirements(dev_, convert_, &req);
-            VkMemoryAllocateInfo ai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
-            ai.allocationSize = req.size;
-            ai.memoryTypeIndex = memory_type(req.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
-            if (ai.memoryTypeIndex == UINT32_MAX ||
-                !ok(vkAllocateMemory(dev_, &ai, nullptr, &convert_memory_), "vkAllocateMemory"))
-                return nullptr;
-            vkBindBufferMemory(dev_, convert_, convert_memory_, 0);
-            convert_size_ = bytes;
-        }
-        end_rendering();
-        transition(img, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
-        VkBufferImageCopy copy{};
-        copy.imageSubresource = {VK_IMAGE_ASPECT_DEPTH_BIT, 0, 0, 1};
-        copy.imageOffset = {0, int32_t(px(y)), 0};
-        copy.imageExtent = {part->real_width, std::min(part->real_height, img.real_height - px(y)), 1};
-        vkCmdCopyImageToBuffer(cmd(), img.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, convert_, 1, &copy);
-        VkMemoryBarrier2 mb{VK_STRUCTURE_TYPE_MEMORY_BARRIER_2};
-        mb.srcStageMask = mb.dstStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
-        mb.srcAccessMask = VK_ACCESS_2_MEMORY_WRITE_BIT;
-        mb.dstAccessMask = VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT;
-        VkDependencyInfo dep{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
-        dep.memoryBarrierCount = 1;
-        dep.pMemoryBarriers = &mb;
-        vkCmdPipelineBarrier2(cmd(), &dep);
-        transition(*part, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
-        copy.imageSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
-        copy.imageOffset = {0, 0, 0};
-        vkCmdCopyBufferToImage(cmd(), convert_, part->image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copy);
+        if (!(img.format == VK_FORMAT_D32_SFLOAT_S8_UINT ? compute_depth_color(img, y, *part) : copy_depth_bits(img, y, *part))) return nullptr;
         transition(*part, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
         part->src = addr;
         part->src_size = 0;  // not compared with memory: follows the surface's writes

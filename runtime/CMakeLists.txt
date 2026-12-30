@@ -83,6 +83,7 @@ add_library(sly4_kernel STATIC
     gpu/button_pictures.cpp
     gpu/smaa.cpp
     gpu/brightness.cpp
+    gpu/depth_pass.cpp
     rsx/rsx_core.cpp
     rsx/rsx_methods.cpp
     rsx/rsx_state.cpp
