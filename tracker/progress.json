@@ -233,6 +233,10 @@
  "log": [
   [
    "2026-12-30",
+   "The same slow copy also caused late pictures in jobs 8 and 38. Job 38 went from about 50 late pictures in 40 seconds to at most 1."
+  ],
+  [
+   "2026-12-30",
    "Random play now also covers episode 5, the epilogue, all 26 minigames and the hideouts. 53% of the functions of the game have run in a test."
   ],
   [
