@@ -187,7 +187,7 @@
    "steps": [
     [
      "Test page with one click for each place",
-     false
+     true
     ],
     [
      "Played by you",
@@ -231,6 +231,14 @@
   }
  ],
  "log": [
+  [
+   "2026-12-30",
+   "The folder for your short test is on the Desktop. Each file starts the game at one place and leaves your own save alone"
+  ],
+  [
+   "2026-12-30",
+   "Long sessions are safe: old textures now leave the graphics card. Before, 22 short visits already filled half of what some cards allow"
+  ],
   [
    "2026-12-30",
    "Graphics cards of other makers can also show 1080p now. This way was tested here with a special option, not yet on such a card"
