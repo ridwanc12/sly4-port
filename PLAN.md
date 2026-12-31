@@ -139,5 +139,6 @@ tools/build.sh conf
 | `tools/play/walk.sh NAME JOB...` | All goals of single jobs, `walkreport.py` sums them up |
 | `tools/play/monkey.sh NAME SEED SECONDS PLACE...` | Random play in free worlds, hideouts and jobs |
 | `tools/play/cover.py GENERATED FILE...` | Which functions of the game the tests have reached, from a build with `SLY4_GEN_COVER` |
+| `tools/play/allocs.py PROGRAM FOLDER A B` | Which code holds more memory in minute B than in minute A, from a run of `sly4_alloc.exe` (`ninja -C build/rel sly4_alloc`) |
 | `tools/play/abv.sh PLACE NAME=EXE...` | Speed limit of two programs at the same place |
 | `python tools/tracker.py` | Makes the progress page again |

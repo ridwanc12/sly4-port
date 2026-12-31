@@ -24,3 +24,16 @@ target_link_options(sly4 PRIVATE -static -static-libgcc -static-libstdc++ -Wl,--
 # No console window. The log goes to the program that reads the output, or into the data folder.
 target_link_options(sly4 PRIVATE -mwindows)
 set_target_properties(sly4 PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})
+
+# The same program with a count of its memory by the code that asked for it. Not part of a normal build:
+# ninja -C build/rel sly4_alloc, then tools/play/allocs.py.
+get_target_property(_sources sly4 SOURCES)
+get_target_property(_libraries sly4 LINK_LIBRARIES)
+get_target_property(_options sly4 LINK_OPTIONS)
+add_executable(sly4_alloc EXCLUDE_FROM_ALL ${_sources} ${CMAKE_SOURCE_DIR}/tests/alloctrace/alloc_trace.cpp)
+target_link_libraries(sly4_alloc PRIVATE ${_libraries} psapi)
+target_link_options(sly4_alloc PRIVATE ${_options})
+if(TARGET sly4_gen)
+    target_compile_definitions(sly4_alloc PRIVATE SLY4_HAS_GEN)
+endif()
+set_target_properties(sly4_alloc PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})
