@@ -1,5 +1,9 @@
 {
- "now": "Checking the remaining menus and the finished save, then every job again at 60 fps.",
+ "now": "Stage 1, the last checks: memory over a long session, the last door, and the rare freeze in job 10. After that comes your short test.",
+ "goals": {
+  "done": "716 of 716",
+  "note": "The test starts and completes them. Most are not solved the way a player does it."
+ },
  "speed": {
   "fps": 89,
   "where": "First job of episode 2, 1920x1080, player at rest",
@@ -155,7 +159,7 @@
     ],
     [
      "Minigames, hideouts, free roaming",
-     false
+     true
     ]
    ]
   },
@@ -233,11 +237,15 @@
  "log": [
   [
    "2026-12-31",
+   "One hour of random play in one session, through the free worlds of all five episodes and a hideout: no crash and no error. 99 of 149,738 counted frames were late. Films run at 30 fps, as in the original."
+  ],
+  [
+   "2026-12-31",
    "The game goes on normally after the PC slept: before, sound and picture ran through all the missed time at full speed."
   ],
   [
    "2026-12-31",
-   "The shop works: an ability was bought with a finished save and used right after it. 22 of the 24 doors of the jobs open by their button and lead to the next area, the last two are tested again. All views of the hideout and the trip to another episode work."
+   "The shop works: an ability was bought with a finished save and used right after it. 23 of the 24 doors of the jobs open by their button and lead to the next area, the last one is tested again. All views of the hideout and the trip to another episode work."
   ],
   [
    "2026-12-31",

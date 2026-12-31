@@ -70,8 +70,8 @@ def meter(done, total):
 
 def bullet(speed):
     top, fps = 140, speed["fps"]
-    marks = "".join(f'<span class="mark" style="left:{100 * v / top:.1f}%"><b>{v}</b> {t}</span>' for v, t in ((60, "first"), (90, "then"), (120, "then")))
-    return f'<div class="bullet" data-tip="{fps} fps now. Steps: 60, 90, 120"><i style="width:{100 * fps / top:.1f}%"></i>{marks}</div>'
+    marks = f'<span class="mark" style="left:{100 * 60 / top:.1f}%"><b>60</b> needed first</span>'
+    return f'<div class="bullet" data-tip="{fps} fps now. First 60 everywhere, then as fast as possible"><i style="width:{100 * fps / top:.1f}%"></i>{marks}</div>'
 
 
 def frame_chart(frame):
@@ -94,7 +94,7 @@ def job_grid(jobs):
             detail = f"{STATES[s][0]} at {job['lines']}p. {job['places']} places, longest frame {job['worst']:.0f} ms, {job['late']} late frames, {job['date']}" if job else STATES[s][0]
             cells.append(f'<span class="cell s{s}" tabindex="0" aria-label="{e(label)}: {e(detail)}" data-tip="{e(label)}: {e(detail)}">{STATES[s][1]}</span>')
         out.append(f'<div class="episode"><span class="name">{name}</span><span class="cells">{"".join(cells)}</span></div>')
-    used = [s for s in STATES if s in {"none", "pause", "60", "90"} or any(state(j) == s for j in jobs.values())]
+    used = [s for s in STATES if s in {"none", "pause", "60"} or any(state(j) == s for j in jobs.values())]
     legend = "".join(f'<span><span class="cell small s{s}">{STATES[s][1]}</span>{STATES[s][0]}</span>' for s in used)
     return "".join(out) + f'<div class="legend">{legend}</div>'
 
@@ -127,8 +127,8 @@ def page():
     return TEMPLATE.format(
         updated=now, now=e(p["now"]), fps=p["speed"]["fps"], where=e(p["speed"]["where"]), note=e(p["speed"]["note"]), date=p["speed"]["date"],
         bullet=bullet(p["speed"]),
-        tiles=tile("First goal: jobs at a steady 60 fps", steady(60), f"{states.count('none')} not measured yet, {states.count('pause')} with a short pause. {sum(j['lines'] == 1080 for n, j in jobs.items() if int(n) < 42)} measured at 1080p")
-        + tile("Second goal: jobs at a steady 90 fps", steady(90), f"Third goal, 120 fps: {steady(120)}")
+        tiles=tile("Jobs at a steady 60 fps", steady(60), f"{states.count('none')} not measured yet, {states.count('pause')} with a short pause. {sum(j['lines'] == 1080 for n, j in jobs.items() if int(n) < 42)} measured at 1080p")
+        + tile("Goals of all jobs completed by the test", e(p["goals"]["done"]), e(p["goals"]["note"]))
         + tile("Milestones done", f"{done} of {len(p['milestones'])}", f"{len(log)} commits in the new repository"),
         milestones=milestones(p["milestones"]), grid=job_grid(jobs), chart=frame_chart(p["frame"]), chart_where=e(p["frame"]["where"]),
         log="".join(f"<li><time>{d[8:]}.{d[5:7]}.</time><span>{e(t)}</span></li>" for d, t in p["log"][:8]),
@@ -173,7 +173,7 @@ table{{border-collapse:collapse;font-size:13px;margin-top:10px;width:100%}} td,t
 #tip{{position:fixed;display:none;max-width:320px;background:var(--ink);color:var(--card);font-size:13px;padding:7px 10px;border-radius:6px;pointer-events:none;z-index:9}}
 @media(max-width:820px){{.top,.two{{grid-template-columns:1fr}} .ms summary{{grid-template-columns:22px 1fr 34px 70px}} .ms .meter{{display:none}} .row,.lines{{grid-template-columns:130px 1fr}}}}
 </style></head><body><main>
-<header><div><h1>Sly Cooper: Thieves in Time, PC port</h1><span class="soft">Goal: the whole game at 1080p, first with 60 fps, then 90, then 120, then more. No story spoilers on this page.</span></div><span class="soft">Updated {updated}</span></header>
+<header><div><h1>Sly Cooper: Thieves in Time, PC port</h1><span class="soft">Goal: the whole game at 1080p and 60 fps, then as fast as possible. No story spoilers on this page.</span></div><span class="soft">Updated {updated}</span></header>
 <div class="card now"><b>Now:</b> {now}</div>
 <section class="top"><div class="card hero"><small>Speed in a heavy scene, without a cap</small><br><strong>{fps} <span>fps</span></strong>{bullet}<span class="soft">{where}, {date}. {note}</span></div><div class="tiles">{tiles}</div></section>
 <section class="card"><h2>Milestones</h2>{milestones}</section>
