@@ -46,8 +46,9 @@ PadState merged() {
     s.left_x = stick(g.script.left_x, g.device.left_x);
     s.left_y = stick(g.script.left_y, g.device.left_y);
     for (int i = 0; i < 12; ++i) s.pressure[i] = std::max(g.device.pressure[i], g.script.pressure[i]);
-    s.has_motion = g.device.has_motion;
-    std::copy(std::begin(g.device.gravity), std::end(g.device.gravity), s.gravity);
+    const PadState& sensor = g.script.has_motion ? g.script : g.device;
+    s.has_motion = sensor.has_motion;
+    std::copy(std::begin(sensor.gravity), std::end(sensor.gravity), s.gravity);
     return s;
 }
 

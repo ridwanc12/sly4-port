@@ -15,7 +15,8 @@ void goal_events(int frames, float step);
 // after so many updates (default 90) is completed with its own function. SCENES 1 plays the film scenes to their end, and
 // their time does not count. STORY 1 begins at the job that the menu of the game starts, lets the game end each job by itself
 // and starts the next one like its marker does, so that everything goes into one save. PARTS 1 completes the parts of a goal one after another, so that each one
-// starts its scripts, and destroys the targets of a part before it counts as done.
+// starts its scripts, and destroys the targets of a part before it counts as done. Scenes with timed buttons then get
+// the right buttons and a shake, and end by themselves.
 bool goal_walk(const std::string& spec);
 void goal_trace_jump(uint32_t goal);  // before --warp jumps to a goal of the running job
 

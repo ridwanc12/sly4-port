@@ -189,6 +189,18 @@ void timer(PPUContext& c, GuestMemory& m) {
     if (!g_goals.empty()) m.write<uint32_t>(kFrameTime, std::bit_cast<uint32_t>(g_step));
 }
 
+constexpr uint32_t kButtonScene = 0x3D75A8, kSceneClock = 0x1B4;  // (scene, message)
+constexpr uint32_t kRightButtons = 0x0108545C;                    // a switch of the game: button scenes get the right button in time
+constexpr int kLongestButtonScene = 60 * 180;
+rt::GenFn g_button_scene = nullptr;
+int g_button_scene_at = -100;  // the last frame in which the clock of such a scene moved
+
+void button_scene(PPUContext& c, GuestMemory& m) {
+    const uint32_t clock = uint32_t(c.gpr[3]) + kSceneClock, before = rd(m, clock);
+    g_button_scene(c, m);
+    if (rd(m, clock) != before) g_button_scene_at = g_frame;
+}
+
 struct Walk {
     int job = -1, last = -1, updates = 90, first_goal = 0, scenes = 0;
     bool started = false;
@@ -199,6 +211,7 @@ struct Walk {
     bool story = false, parts = false;
     int parts_done = 0;  // of the active goal
     uint32_t tried = 0;  // the part whose targets were destroyed
+    int buttons = 0;     // frames of button scenes in the active goal
     uint32_t wanted = 0;  // the job that a marker starts now
 };
 Walk g_walk;
@@ -301,6 +314,10 @@ void walk(PPUContext& c, GuestMemory& m, uint32_t game) {
         g_walk.active = g_walk.reached = -1, g_walk.busy = g_walk.completed = 0, g_walk.since = g_walk.begun = t;
     };
     if (!g_walk.started) {
+        if (g_walk.parts && !g_button_scene) {
+            if (!(g_button_scene = rt::replace_function(kButtonScene, button_scene))) SLY4_ERROR("goals: button scenes are not watched");
+            m.write<uint8_t>(kRightButtons, 1);
+        }
         if (!g_walk.story) {
             if (dev_title_seen()) next_job(true);
         } else if (g_job) {
@@ -334,14 +351,16 @@ void walk(PPUContext& c, GuestMemory& m, uint32_t game) {
         if (g_walk.active >= 0)
             SLY4_INFO("walk: goal %d:%d %s after %d updates", g_walk.job, g_walk.active, g_walk.completed ? "completed" : failed == g_walk.active ? "failed" : "ended", g_walk.busy);
         dev_place(active < 0 ? "" : std::to_string(g_walk.job) + ":" + std::to_string(active), 0);
-        g_walk.active = active, g_walk.busy = g_walk.completed = g_walk.parts_done = 0, g_walk.since = t;
+        g_walk.active = active, g_walk.busy = g_walk.completed = g_walk.parts_done = g_walk.buttons = 0, g_walk.since = t;
     }
     if (active >= 0) g_walk.reached = std::max(g_walk.reached, active);
     // Films run at 30 frames per second, but so does some play, and that would never end by itself.
     static int slow_frames = 0;
     slow_frames = !g_queue && rd(m, kRefreshesPerFrame) > 1 ? slow_frames + 1 : 0;
     const bool scene = g_walk.scenes && (g_queue || (slow_frames && slow_frames < kFilmFrames));
-    if (g_updated == g_frame - 1) g_walk.busy += !scene, g_walk.since = t;
+    const bool buttons = g_walk.parts && g_frame - g_button_scene_at < 10 && g_walk.buttons < kLongestButtonScene;
+    g_walk.buttons += buttons;
+    if (g_updated == g_frame - 1) g_walk.busy += !scene && !buttons, g_walk.since = t;
     if (g_walk.scenes && g_queue) g_walk.since = t;
     if (g_walk.first_goal > 0 && active >= 0 && active < g_walk.first_goal && uint32_t(g_walk.first_goal) < n && g_walk.busy == 60) {
         SLY4_INFO("walk: %.1f s begins at goal %d", t - start, g_walk.first_goal);
@@ -364,6 +383,14 @@ void walk(PPUContext& c, GuestMemory& m, uint32_t game) {
     if (failed >= 0 && failed != failed_before) ++g_walk.failures[failed];
     failed_before = failed;
     if (held > 0 && --held == 0) set_pad_state(PadState{}, PadSource::Script);
+    static bool shaken = false;
+    if (held == 0 && (buttons || shaken)) {
+        PadState pad;
+        pad.has_motion = buttons;
+        pad.gravity[1] = g_frame % 30 < 6 ? 4.5f : 1.0f;  // g
+        set_pad_state(pad, PadSource::Script);
+        shaken = buttons;
+    }
     if (failed >= 0 && active < 0 && --wait <= 0) {
         push(0, 0x40, 30);
     }
