@@ -119,7 +119,7 @@ void vblank_thread(PpuThread& t) {
     GuestMemory& m = kernel().mem();
     auto next = std::chrono::steady_clock::now();
     while (!kernel().exited()) {
-        next += std::chrono::nanoseconds(int64_t(1e9 / g_vblank_hz));
+        next = next_tick(next, std::chrono::nanoseconds(int64_t(1e9 / g_vblank_hz)));
         host_sleep_until(next);
         g.vblank_count.fetch_add(1);
         if (g.flip_queued.exchange(false)) m.write<uint32_t>(g.labels + kFlipLabel, 0);

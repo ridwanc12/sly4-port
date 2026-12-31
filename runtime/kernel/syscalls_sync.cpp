@@ -2,6 +2,7 @@
 // queue/port, timers). Argument and attribute layouts follow RPCS3's lv2/*.h.
 #include <thread>
 
+#include "core/host_sleep.h"
 #include "core/log.h"
 #include "kernel/kernel.h"
 #include "kernel/sync.h"
@@ -373,6 +374,8 @@ void timer_thread(std::shared_ptr<Timer> t, uint64_t gen) {
             break;
         }
         t->next += t->period;
+        constexpr uint64_t kCatchUp = std::chrono::microseconds(kMaxCatchUp).count();
+        if (now > t->next + kCatchUp) t->next = now;
     }
 }
 

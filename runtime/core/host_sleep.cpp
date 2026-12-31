@@ -59,4 +59,10 @@ void host_sleep_until(std::chrono::steady_clock::time_point deadline) {
     }
 }
 
+std::chrono::steady_clock::time_point next_tick(std::chrono::steady_clock::time_point last, std::chrono::nanoseconds period,
+                                                std::chrono::steady_clock::time_point now) {
+    const auto next = last + period;
+    return now - next > kMaxCatchUp ? now : next;
+}
+
 }  // namespace sly4

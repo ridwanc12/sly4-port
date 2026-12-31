@@ -174,7 +174,7 @@ void audio_thread() {
     int16_t pcm[kSamples * 2];
     uint32_t held = 0, debt = 0;
     while (!kernel().exited()) {
-        next += period;
+        next = next_tick(next, period);
         host_sleep_until(next);
         uint32_t steps = 1;
         {

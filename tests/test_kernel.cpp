@@ -1,5 +1,6 @@
 #include "check.h"
 
+#include "core/host_sleep.h"
 #include "core/inflate.h"
 
 #include <atomic>
@@ -18,6 +19,15 @@
 #include "loader/nid.h"
 
 using namespace sly4;
+
+TEST(clocks_catch_up_a_late_tick_but_not_a_night_of_sleep) {
+    using namespace std::chrono;
+    const steady_clock::time_point t{hours(1)};
+    const milliseconds period{16};
+    CHECK(next_tick(t, period, t + milliseconds(5)) == t + period);
+    CHECK(next_tick(t, period, t + milliseconds(100)) == t + period);
+    CHECK(next_tick(t, period, t + hours(8)) == t + hours(8));
+}
 
 TEST(guest_alloc_first_fit_and_merge) {
     GuestMemory mem;
