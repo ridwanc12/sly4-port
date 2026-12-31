@@ -233,6 +233,10 @@
  "log": [
   [
    "2026-12-31",
+   "Safes open in real play with all three kinds of input: left stick, right stick and tilting. The balance scene of job 19 reacts to tilting the right way."
+  ],
+  [
+   "2026-12-31",
    "The automatic play has started and finished all 716 goals of the 42 jobs. The three crashes of the story run were faults of the test and are fixed there."
   ],
   [
