@@ -1,5 +1,10 @@
 #include "gpu/rsx_vk.h"
 
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+#include <psapi.h>
+
 #include <immintrin.h>
 
 #include <algorithm>
@@ -296,6 +301,7 @@ public:
     bool scaled_depth_copy(const ScaledCopy& c);
     bool ready_depth_pass();
     void limit_textures();
+    void log_memory() const;
     bool draw_depth(Image& from, const DepthPass::Rect& src, Image& to, const DepthPass::Rect& dst);
     Image* surface_holding(GuestAddr ea, uint32_t pitch, uint32_t& x, uint32_t& y, GuestAddr& base, bool depth = false);
     void invalidate(GuestAddr ea, uint32_t size) override;
@@ -2545,8 +2551,19 @@ void Renderer::limit_textures() {
     ++texture_epoch_;
 }
 
+// A number here that grows with the time and not with the places visited is a leak.
+void Renderer::log_memory() const {
+    PROCESS_MEMORY_COUNTERS_EX memory{};
+    K32GetProcessMemoryInfo(GetCurrentProcess(), reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&memory), sizeof(memory));
+    VkDeviceSize bytes = 0;
+    for (const auto& [key, img] : textures_) bytes += img ? img->bytes : 0;
+    SLY4_INFO("memory: %.0f MiB, %zu textures of %.0f MiB, %zu pipelines, %zu programs, %zu samplers, %zu surfaces, %zu command buffers", double(memory.PrivateUsage) / double(1u << 20),
+              textures_.size(), double(bytes) / double(1u << 20), pipelines_.size(), modules_.size(), samplers_.size(), surfaces_.size(), free_cmds_.size() + in_flight_.size());
+}
+
 void Renderer::flip(GuestMemory& mem, const State&, uint32_t buffer) {
     ++flips_;
+    if (flips_ % 3600 == 0) log_memory();
     if (flips_ % 60 == 0) {
         limit_textures();
         most_fragment_code_ = std::max(most_fragment_code_, fragment_code_.size());
