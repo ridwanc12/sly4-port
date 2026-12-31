@@ -89,6 +89,7 @@
 #include "kernel/hle.h"
 #include "kernel/kernel.h"
 #include "kernel/message_dialog.h"
+#include "kernel/save_list.h"
 #include "kernel/spu_thread.h"
 #include "kernel/trophies.h"
 #include "kernel/vfs.h"
@@ -789,7 +790,7 @@ int run(int argc, char** argv) {
     pad.set_vibration(settings.vibration);
     settings.fullscreen = fullscreen;
     sly4::Menu menu;
-    menu.init(window, gpu);
+    sly4::set_save_list_window(menu.init(window, gpu));
     const auto show_menu = [&](bool open) {
         open ? menu.open() : menu.close();
         pad.set_menu(menu.takes_input());
@@ -830,6 +831,7 @@ int run(int argc, char** argv) {
         if (!running) break;
         const bool took_input = menu.takes_input();
         menu.show(sly4::open_message());
+        menu.show(sly4::open_save_list());
         if (menu.takes_input() != took_input) pad.set_menu(menu.takes_input());
         pad.update((SDL_GetWindowFlags(window) & SDL_WINDOW_INPUT_FOCUS) != 0);
         sly4::rsx::set_button_pictures(settings.buttons == sly4::ButtonNames::Auto ? pad.has_xbox_names() : settings.buttons == sly4::ButtonNames::Xbox, !pad.has_motion());

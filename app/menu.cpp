@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
+#include <ctime>
 #include <filesystem>
 
 #include <imgui.h>
@@ -15,7 +16,7 @@ namespace sly4 {
 namespace {
 
 constexpr float kDesignHeight = 1080, kFontSize = 30;
-constexpr const char* kQuestion = "Quit the game?";
+constexpr const char *kQuestion = "Quit the game?", *kSaveQuestion = "Use this save?";
 
 ImGuiStyle design() {
     ImGuiStyle s;
@@ -116,8 +117,19 @@ void Menu::tell(const std::string& title, const std::string& text) {
 void Menu::show(const std::optional<Message>& message) {
     if (!window_ || (message ? message->number : 0) == (message_ ? message_->number : 0)) return;
     message_ = message;
+    appear();
+}
+
+void Menu::show(const std::optional<SaveList>& saves) {
+    if (!window_ || (saves ? saves->number : 0) == (saves_ ? saves_->number : 0)) return;
+    saves_ = saves;
+    appear();
+}
+
+void Menu::appear() {
     if (open_) return;
     appears_ = true;
+    busy_ = false;
     ImGui::GetIO().ClearEventsQueue();
     ImGui::GetIO().ClearInputKeys();
 }
@@ -148,6 +160,8 @@ Menu::Change Menu::update(Settings& s) {
         draw_menu(s, change);
     else if (message_)
         draw_message();
+    else if (saves_)
+        draw_saves();
     if (!notes_.empty()) draw_note();
     ImGui::Render();
     gpu_->overlay = [](VkCommandBuffer cmd) { ImGui_ImplVulkan_RenderDrawData(ImGui::GetDrawData(), cmd); };
@@ -202,6 +216,82 @@ void Menu::draw_message() {
     ImGui::End();
     appears_ = false;
     if (answer) answer_message(message_->number, *answer);
+}
+
+void Menu::draw_saves() {
+    const ImVec2 screen = ImGui::GetIO().DisplaySize;
+    const ImGuiStyle& style = ImGui::GetStyle();
+    const float unit = style.FontScaleMain, line = ImGui::GetTextLineHeight(), gap = 10 * unit;
+    const bool cancel = ImGui::IsKeyPressed(ImGuiKey_Escape, false) || ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false);
+    bool leave = cancel && !busy_ && !appears_;
+    std::optional<size_t> choice;
+    ImGui::GetBackgroundDrawList()->AddRectFilled({0, 0}, screen, IM_COL32(0, 0, 0, 130));
+    ImGui::SetNextWindowPos({screen.x / 2, screen.y / 2}, ImGuiCond_Always, {0.5f, 0.5f});
+    ImGui::SetNextWindowSize({1100 * unit, 0});
+    if (appears_) ImGui::SetNextWindowFocus();
+    ImGui::Begin("saves", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_AlwaysAutoResize);
+    ImGui::PushFont(nullptr, kFontSize * 1.5f);
+    ImGui::TextUnformatted(saves_->to_save ? "Save the game" : "Load a save");
+    ImGui::PopFont();
+    if (saves_->entries.empty()) ImGui::TextUnformatted("There is no save yet.");
+
+    const auto lines = [](const SaveEntry& e) { return e.is_new ? 1 : 2 + std::count(e.detail.begin(), e.detail.end(), '\n'); };
+    const auto height = [&](const SaveEntry& e) { return float(lines(e)) * line + 2 * gap; };
+    float all = 0;
+    for (const SaveEntry& e : saves_->entries) all += height(e) + style.ItemSpacing.y;
+    if (all > 0) ImGui::BeginChild("list", {0, std::min(all, screen.y * 0.6f)}, ImGuiChildFlags_NavFlattened);
+    for (size_t i = 0; i < saves_->entries.size(); ++i) {
+        const SaveEntry& e = saves_->entries[i];
+        ImGui::PushID(int(i));
+        const ImVec2 at = ImGui::GetCursorScreenPos();
+        const float width = ImGui::GetContentRegionAvail().x;
+        if (ImGui::Button("##save", {width, height(e)})) {
+            chosen_ = i;
+            if (e.is_new)
+                choice = i;
+            else
+                ImGui::OpenPopup(kSaveQuestion);
+        }
+        if (appears_ && i == saves_->focus) {
+            ImGui::SetKeyboardFocusHere(-1);
+            ImGui::SetNavCursorVisible(true);
+            ImGui::SetScrollHereY();
+        }
+        ImDrawList* draw = ImGui::GetWindowDrawList();
+        const ImVec2 text{at.x + 2 * gap, at.y + gap};
+        draw->AddText(text, ImGui::GetColorU32(ImGuiCol_Text), e.is_new ? "New save" : e.title.c_str());
+        if (!e.is_new) {
+            char when[32] = "";
+            const std::time_t time = std::time_t(e.time);
+            if (const std::tm* t = std::localtime(&time)) std::strftime(when, sizeof(when), "%d %b %Y, %H:%M", t);
+            draw->AddText({at.x + width - 2 * gap - ImGui::CalcTextSize(when).x, text.y}, ImGui::GetColorU32(ImGuiCol_CheckMark), when);
+            draw->AddText({text.x, text.y + line}, ImGui::GetColorU32(ImGuiCol_Text, 0.7f), e.detail.c_str());
+        }
+        if (chosen_ == i) {
+            ImGui::SetNextWindowPos({screen.x / 2, screen.y / 2}, ImGuiCond_Always, {0.5f, 0.5f});
+            if (ImGui::BeginPopupModal(kSaveQuestion, nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoTitleBar)) {
+                ImGui::TextUnformatted(saves_->to_save ? "Replace this save?" : "Load this save?");
+                ImGui::TextUnformatted(e.title.c_str());
+                const float half = 340 * unit;
+                if (ImGui::Button("Yes", {half, 0})) choice = i;
+                ImGui::SetItemDefaultFocus();
+                ImGui::SameLine();
+                if (ImGui::Button("No", {half, 0}) || (cancel && !ImGui::IsWindowAppearing())) ImGui::CloseCurrentPopup();
+                ImGui::EndPopup();
+            }
+        }
+        ImGui::PopID();
+    }
+    if (all > 0) ImGui::EndChild();
+    if (ImGui::Button("Back", {ImGui::GetContentRegionAvail().x, 0})) leave = true;
+    if (appears_ && saves_->entries.empty()) {
+        ImGui::SetKeyboardFocusHere(-1);
+        ImGui::SetNavCursorVisible(true);
+    }
+    busy_ = ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel);
+    appears_ = false;
+    ImGui::End();
+    if (choice || leave) answer_save_list(saves_->number, choice);
 }
 
 void Menu::draw_menu(Settings& s, Change& change) {

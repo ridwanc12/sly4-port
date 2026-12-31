@@ -80,7 +80,7 @@ Some places in the game want you to tilt or shake the PS3 controller. If yours h
 
 F1 opens the settings and pauses the game. On a controller it's the PS or guide button, or Start while you hold Select. You can change the picture size, full screen, vsync, the volume, the vibration and the button pictures there. The same settings are in `data/settings.ini`. Only 1080p has been tested properly.
 
-Saves and trophies stay on your PC, in the `data` folder.
+Saves and trophies stay on your PC, in the `data` folder. You can have several saves. To remove one, delete its folder in `data/hdd0/home/00000001/savedata`.
 
 ## Known problems
 

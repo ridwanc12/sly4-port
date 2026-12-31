@@ -2,9 +2,8 @@
 // a PARAM.SFO, driven by the game's callbacks as the system software does: a list or fixed
 // callback picks the directory, the stat callback sees what is there and says what to
 // write in PARAM.SFO, the file callback reads, writes and deletes files one at a time.
-// Follows RPCS3's savedata_op (cellSaveData.cpp), without its dialogs: a list is answered
-// with the game's own choice (focus, new data or the first fixed entry), confirmations
-// with yes.
+// Follows RPCS3's savedata_op (cellSaveData.cpp). The player chooses in the list (save_list.h).
+// Without a window it is the entry that the game puts first.
 //
 // Until this existed the calls returned CELL_OK without calling anyone, and the game took
 // the untouched settings buffer as its saved settings: no language selection on the first
@@ -17,6 +16,7 @@
 #include <fstream>
 #include <map>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <thread>
 #include <vector>
@@ -25,6 +25,7 @@
 #include "kernel/hle.h"
 #include "kernel/kernel.h"
 #include "kernel/save_check.h"
+#include "kernel/save_list.h"
 #include "kernel/vfs.h"
 
 namespace sly4 {
@@ -42,7 +43,7 @@ constexpr uint32_t CELL_CANCEL = 1;
 constexpr int32_t CBRESULT_OK_LAST_NOCONFIRM = 2, CBRESULT_OK_LAST = 1, CBRESULT_OK_NEXT = 0,
                   CBRESULT_ERR_INVALID = -5;
 constexpr uint32_t FOCUSPOS_DIRNAME = 0, FOCUSPOS_LISTHEAD = 1, FOCUSPOS_LISTTAIL = 2, FOCUSPOS_LATEST = 3,
-                   FOCUSPOS_OLDEST = 4, FOCUSPOS_NEWDATA = 5;
+                   FOCUSPOS_OLDEST = 4, FOCUSPOS_NEWDATA = 5, ICONPOS_HEAD = 0;
 constexpr uint32_t FILEOP_READ = 0, FILEOP_WRITE = 1, FILEOP_DELETE = 2, FILEOP_WRITE_NOTRUNC = 3;
 constexpr uint32_t FILETYPE_SECUREFILE = 0, FILETYPE_NORMALFILE = 1, FILETYPE_ICON0 = 2, FILETYPE_ICON1 = 3,
                    FILETYPE_PIC1 = 4, FILETYPE_SND0 = 5;
@@ -87,7 +88,7 @@ constexpr uint32_t fget_exc_size = 0, fget_size = 68;
 constexpr uint32_t file_op = 0, file_type = 8, file_name = 28, file_offset = 32, file_size = 36, file_buf_size = 40,
                    file_buf = 44, file_set_size = 48;
 // CellSaveDataListNewData
-constexpr uint32_t new_dir = 4;
+constexpr uint32_t new_position = 0, new_dir = 4;
 }  // namespace off
 
 std::string guest_string(GuestMemory& m, GuestAddr a, size_t max) {
@@ -263,6 +264,17 @@ const char* op_name(Op op) {
     }
 }
 
+SaveEntry save_entry(const fsys::path& base, const std::string& dir) {
+    SaveEntry e;
+    e.dir = dir;
+    const Sfo sfo = load_sfo(base / dir / "PARAM.SFO");
+    e.title = sfo_get(sfo, "SUB_TITLE");
+    if (e.title.empty()) e.title = sfo_get(sfo, "TITLE");
+    e.detail = sfo_get(sfo, "DETAIL");
+    e.time = unix_time(base / dir);
+    return e;
+}
+
 struct Args {
     Op op;
     GuestAddr dir_name = 0, set_list = 0, set_buf = 0, func_list = 0, func_fixed = 0, func_stat = 0, func_file = 0,
@@ -335,23 +347,37 @@ uint32_t savedata_op(PPUContext& c, GuestMemory& m, const Args& a) {
             const int32_t r = result();
             if (r != CBRESULT_OK_NEXT)
                 return r == CBRESULT_OK_LAST || r == CBRESULT_OK_LAST_NOCONFIRM ? CELL_OK : CELL_SAVEDATA_ERROR_CBRESULT;
-            // No dialog: the game's own choice. New data when it offers some and asks for it
-            // (or there is nothing else), else the focused entry among the fixed ones.
-            std::vector<std::string> fixed;
+            SaveList list;
+            list.to_save = a.op == Op::ListSave;
             const uint32_t fixed_num = m.read<uint32_t>(x.list_set + off::lset_fixed_num);
             const GuestAddr fixed_list = m.read<uint32_t>(x.list_set + off::lset_fixed_list);
             for (uint32_t i = 0; fixed_list && i < fixed_num && i < 2048; ++i)
-                fixed.push_back(guest_string(m, fixed_list + i * off::dirlist_size, 32));
+                list.entries.push_back(save_entry(base, guest_string(m, fixed_list + i * off::dirlist_size, 32)));
             const GuestAddr new_data = m.read<uint32_t>(x.list_set + off::lset_new_data);
             const uint32_t focus = m.read<uint32_t>(x.list_set + off::lset_focus_pos);
             const std::string focus_dir = guest_string(m, m.read<uint32_t>(x.list_set + off::lset_focus_dir), 32);
-            if (new_data && (focus == FOCUSPOS_NEWDATA || fixed.empty())) {
-                dir = guest_string(m, m.read<uint32_t>(new_data + off::new_dir), 32);
-            } else if (focus == FOCUSPOS_DIRNAME && !focus_dir.empty()) {
-                dir = focus_dir;
-            } else if (!fixed.empty()) {
-                dir = (focus == FOCUSPOS_LISTTAIL || focus == FOCUSPOS_OLDEST) ? fixed.back() : fixed.front();
+            const size_t saves = list.entries.size();
+            if (focus == FOCUSPOS_LISTTAIL || focus == FOCUSPOS_OLDEST) list.focus = saves ? saves - 1 : 0;
+            for (size_t i = 0; focus == FOCUSPOS_DIRNAME && i < saves; ++i)
+                if (list.entries[i].dir == focus_dir) list.focus = i;
+            if (new_data) {
+                SaveEntry entry;
+                entry.dir = guest_string(m, m.read<uint32_t>(new_data + off::new_dir), 32);
+                entry.is_new = true;
+                const bool first = m.read<uint32_t>(new_data + off::new_position) == ICONPOS_HEAD;
+                if (focus == FOCUSPOS_NEWDATA)
+                    list.focus = first ? 0 : saves;
+                else if (first && focus != FOCUSPOS_LISTHEAD && saves)
+                    ++list.focus;
+                list.entries.insert(first ? list.entries.begin() : list.entries.end(), std::move(entry));
             }
+            std::vector<std::string> dirs;
+            for (const SaveEntry& e : list.entries) dirs.push_back(e.dir);
+            const std::optional<size_t> choice = ask_save_list(std::move(list));
+            SLY4_INFO("cellSaveData: %s: %zu saves%s, focus %u, choice %s", op_name(a.op), saves, new_data ? " and a new one" : "", focus,
+                      choice ? dirs[*choice].c_str() : "none");
+            if (!choice) return CELL_CANCEL;
+            dir = dirs[*choice];
         }
         if (a.func_fixed) {
             call(a.func_fixed, x.list_get, x.fixed_set);

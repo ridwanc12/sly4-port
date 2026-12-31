@@ -34,7 +34,7 @@ Short sleeps use a precise timer of Windows and the last bit is spent in a loop,
 | `/dev_bdvd` | Your copy of the disc, only for reading |
 | `/dev_hdd0`, `/dev_hdd1` | `data/hdd0`, `data/hdd1` |
 
-A path cannot leave its folder. `hle_cell_savedata.cpp` does the saves. The game decides what is saved, and a save is written to a new folder that takes the place of the old one at the end.
+A path cannot leave its folder. `hle_cell_savedata.cpp` does the saves. The game decides what is saved, and a save is written to a new folder that takes the place of the old one at the end. When the game wants a list of the saves, `save_list.cpp` keeps it open, the window shows it (`app/menu.cpp`), and the player chooses. Without a window, the choice is the one that the game puts first.
 
 `trophies.cpp` reads the list of trophies from your disc copy. The unlocked ones are lines of text in `data/hdd0/home/00000001/trophy`.
 
