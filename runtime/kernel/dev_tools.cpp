@@ -41,6 +41,9 @@ constexpr GuestAddr kRestart = 0x489718;         // (game, 0)
 constexpr GuestAddr kSmoothing = 0x1163F80;  // bytes: the game wants to smooth edges on the SPUs, it does so now
 constexpr GuestAddr kJobFilm = 0x10BBF58;    // the film that a job plays
 constexpr uint32_t kFilmType = 0xB226D0;     // first word of a film, +0x114 is set when it is over
+constexpr GuestAddr kSafesUsable = 0x010682F0;  // a switch of the game: safes open without the bottles
+constexpr GuestAddr kSetTransform = 0xD87CC;    // (object, matrix)
+constexpr GuestAddr kFindObject = 0xD6A28;      // (hash of the name)
 constexpr GuestAddr kToc = 0xF50800;
 constexpr uint32_t kJobSize = 536;
 constexpr uint32_t kGoalName = 0xA00;  // hash of the goal's name
@@ -52,6 +55,7 @@ struct Warp {
     uint32_t hash = 0;   // or by the hash of its name
     bool restart = false;  // the scene that runs starts again
     bool hub = false, hideout = false;  // the free world or the hideout of the job's episode
+    uint32_t object = 0;  // to the object with this name hash in the level that is loaded
     double at = -1;
     bool after_place = false;  // at counts from the start of the measurement at the place before
     bool from_title = false;   // as soon as the title screen shows: before it the game keeps the edge smoothing off
@@ -116,6 +120,22 @@ uint32_t call(PPUContext& c, GuestMemory& m, GuestAddr fn, std::initializer_list
     const uint32_t result = uint32_t(c.gpr[3]);
     c = saved;
     return result;
+}
+
+// Puts the player in front of an object. Safes are usable then.
+bool go_to_object(PPUContext& c, GuestMemory& m, uint32_t game, uint32_t name) {
+    constexpr uint32_t kPlayer = 0x1078, kMatrix = 0x60, kPlaced = 0x54;
+    constexpr float kDistance = 1.9f;
+    const uint32_t object = call(c, m, kFindObject, {name}), player = rd(m, game + kPlayer);
+    if (!object || !player) return false;
+    m.write<uint32_t>(kSafesUsable, 1);
+    const uint32_t matrix = uint32_t(c.gpr[1]) - 0x1C0;
+    for (uint32_t i = 0; i < 64; i += 4) m.write<uint32_t>(matrix + i, rd(m, object + kMatrix + i));
+    for (uint32_t i = 0; i < 12; i += 4)
+        m.write<float>(matrix + 0x30 + i, m.read<float>(matrix + 0x30 + i) + kDistance * m.read<float>(matrix + 0x20 + i));
+    call(c, m, kSetTransform, {player, matrix});
+    call(c, m, rd(m, rd(m, rd(m, player) + kPlaced)), {player, matrix});
+    return true;
 }
 
 int find_job(GuestMemory& m, uint32_t jobs, uint32_t count, const std::string& want) {
@@ -301,6 +321,7 @@ bool dev_warp(const std::string& spec) {
         if (colon < at && item.compare(colon + 1, 2, "h_") == 0) w.hash = uint32_t(std::strtoul(item.c_str() + colon + 3, nullptr, 16));
         else if (colon < at && item.compare(colon + 1, at - colon - 1, "restart") == 0) w.restart = true;
         else if (colon < at && item.compare(colon + 1, at - colon - 1, "hub") == 0) w.hub = true;
+        else if (colon < at && item.compare(colon + 1, 3, "at_") == 0) w.object = uint32_t(std::strtoul(item.c_str() + colon + 4, nullptr, 16));
         else if (colon < at && item.compare(colon + 1, at - colon - 1, "hideout") == 0) w.hideout = true;
         else if (colon < at) (item[at - 1] == '%' ? w.percent : w.goal) = std::atoi(item.c_str() + colon + 1);
         w.after_place = item[at + 1] == '+';
@@ -469,7 +490,8 @@ void dev_tick(PPUContext& c, GuestMemory& m) {
     if (w.job.empty() && w.goal >= 0) g_place.name = std::to_string(g_job_running) + ":" + std::to_string(w.goal);
     if (w.restart) g_place.name = std::to_string(g_job_running) + ":restart";
     if (!w.job.empty()) g_place.name = w.job + (w.hub ? " hub" : w.hideout ? " hideout" : " start");
-    g_place.from = t + kPlaceSettles;
+    if (w.object) g_place.name = w.job.empty() ? "object" : w.job;
+    g_place.from = t + (w.object ? 0.5 : kPlaceSettles);
     g_ready_at = -1;
     g_jump_at = t;
     g_loading_seen = false;
@@ -478,6 +500,10 @@ void dev_tick(PPUContext& c, GuestMemory& m) {
     if (w.restart) {
         SLY4_INFO("dev: %.1f s restart", t);
         call(c, m, kRestart, {rd(m, kGame), 0});
+        return;
+    }
+    if (w.object) {
+        SLY4_INFO("dev: %.1f s to the object h_%08x: %s", t, w.object, go_to_object(c, m, game, w.object) ? "called" : "not found");
         return;
     }
     if (w.job.empty()) {  // ":GOAL" acts on the job that runs
