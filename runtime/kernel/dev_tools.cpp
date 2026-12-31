@@ -57,6 +57,7 @@ struct Warp {
     bool restart = false;  // the scene that runs starts again
     bool hub = false, hideout = false;  // the free world or the hideout of the job's episode
     uint32_t object = 0;  // to the object with this name hash in the level that is loaded
+    float distance = 1.9f;  // from that object, in metres
     int coins = -1;       // or gives the player this many coins
     double at = -1;
     bool after_place = false;  // at counts from the start of the measurement at the place before
@@ -127,16 +128,15 @@ uint32_t call(PPUContext& c, GuestMemory& m, GuestAddr fn, std::initializer_list
 uint32_t save_slot(GuestMemory& m, uint32_t game) { return game + m.read<uint8_t>(game + 0x1070) * 0xFD8; }
 
 // Puts the player in front of an object. Safes are usable then.
-bool go_to_object(PPUContext& c, GuestMemory& m, uint32_t game, uint32_t name) {
+bool go_to_object(PPUContext& c, GuestMemory& m, uint32_t game, uint32_t name, float distance) {
     constexpr uint32_t kPlayer = 0x1078, kMatrix = 0x60, kPlaced = 0x54;
-    constexpr float kDistance = 1.9f;
     const uint32_t object = call(c, m, kFindObject, {name}), player = rd(m, game + kPlayer);
     if (!object || !player) return false;
     m.write<uint32_t>(kSafesUsable, 1);
     const uint32_t matrix = uint32_t(c.gpr[1]) - 0x1C0;
     for (uint32_t i = 0; i < 64; i += 4) m.write<uint32_t>(matrix + i, rd(m, object + kMatrix + i));
     for (uint32_t i = 0; i < 12; i += 4)
-        m.write<float>(matrix + 0x30 + i, m.read<float>(matrix + 0x30 + i) + kDistance * m.read<float>(matrix + 0x20 + i));
+        m.write<float>(matrix + 0x30 + i, m.read<float>(matrix + 0x30 + i) + distance * m.read<float>(matrix + 0x20 + i));
     call(c, m, kSetTransform, {player, matrix});
     call(c, m, rd(m, rd(m, rd(m, player) + kPlaced)), {player, matrix});
     return true;
@@ -325,7 +325,11 @@ bool dev_warp(const std::string& spec) {
         if (colon < at && item.compare(colon + 1, 2, "h_") == 0) w.hash = uint32_t(std::strtoul(item.c_str() + colon + 3, nullptr, 16));
         else if (colon < at && item.compare(colon + 1, at - colon - 1, "restart") == 0) w.restart = true;
         else if (colon < at && item.compare(colon + 1, at - colon - 1, "hub") == 0) w.hub = true;
-        else if (colon < at && item.compare(colon + 1, 3, "at_") == 0) w.object = uint32_t(std::strtoul(item.c_str() + colon + 4, nullptr, 16));
+        else if (colon < at && item.compare(colon + 1, 3, "at_") == 0) {
+            char* rest = nullptr;
+            w.object = uint32_t(std::strtoul(item.c_str() + colon + 4, &rest, 16));
+            if (*rest == '/') w.distance = std::strtof(rest + 1, nullptr);
+        }
         else if (colon < at && item.compare(colon + 1, 6, "coins_") == 0) w.coins = std::atoi(item.c_str() + colon + 7);
         else if (colon < at && item.compare(colon + 1, at - colon - 1, "hideout") == 0) w.hideout = true;
         else if (colon < at) (item[at - 1] == '%' ? w.percent : w.goal) = std::atoi(item.c_str() + colon + 1);
@@ -509,7 +513,7 @@ void dev_tick(PPUContext& c, GuestMemory& m) {
         return;
     }
     if (w.object) {
-        SLY4_INFO("dev: %.1f s to the object h_%08x: %s", t, w.object, go_to_object(c, m, game, w.object) ? "called" : "not found");
+        SLY4_INFO("dev: %.1f s to the object h_%08x: %s", t, w.object, go_to_object(c, m, game, w.object, w.distance) ? "called" : "not found");
         return;
     }
     if (w.coins >= 0) {
