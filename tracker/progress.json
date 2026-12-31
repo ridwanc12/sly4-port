@@ -233,6 +233,10 @@
  "log": [
   [
    "2026-12-31",
+   "All five safes of the game open in real play and give their reward. A finished save loads in a fresh start, with map and status."
+  ],
+  [
+   "2026-12-31",
    "Safes open in real play with all three kinds of input: left stick, right stick and tilting. The balance scene of job 19 reacts to tilting the right way."
   ],
   [
