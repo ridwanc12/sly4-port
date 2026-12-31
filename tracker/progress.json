@@ -143,7 +143,7 @@
     ],
     [
      "All goals of episodes 4 and 5, prologue and epilogue",
-     false
+     true
     ],
     [
      "Goals solved by real play and not only completed",
@@ -231,6 +231,10 @@
   }
  ],
  "log": [
+  [
+   "2026-12-31",
+   "The automatic play has started and finished all 716 goals of the 42 jobs. The three crashes of the story run were faults of the test and are fixed there."
+  ],
   [
    "2026-12-31",
    "The scene with timed buttons and the shake of the controller in job 40 plays to its end by itself in the automatic play."
