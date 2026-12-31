@@ -76,6 +76,7 @@ void voice_start(PPUContext& c, GuestMemory& m) {
     const uint32_t line = uint32_t(c.gpr[3]);
     g_voice_start(c, m);
     const uint32_t object = rd(m, line + kVoiceSpeaker);
+    if (g_speakers.size() >= 64) std::erase_if(g_speakers, [&](const auto& s) { return rd(m, s.first + kVoiceSpeaker) != s.second.object; });
     g_speakers[line] = {object, rd(m, object)};
 }
 

@@ -15,6 +15,7 @@
 #include <mutex>
 #include <set>
 #include <string>
+#include <vector>
 
 namespace sly4 {
 
@@ -34,6 +35,7 @@ public:
         return it == objects_.end() ? nullptr : std::dynamic_pointer_cast<T>(it->second);
     }
     bool remove(uint32_t id);
+    std::map<uint32_t, uint32_t> counts();  // live objects by id base
 
 private:
     std::mutex lock_;
@@ -80,14 +82,14 @@ struct Mutex : KernelObject {
 };
 
 // Waiters take tickets in arrival order; a signal releases the oldest ticket still
-// waiting and signal_all every ticket issued so far. A thread that wakes and waits again
+// waiting and signal_all every ticket that waits. A thread that wakes and waits again
 // gets a new ticket, so it cannot take a signal meant for a thread that has not run yet.
 struct Cond : KernelObject {
     std::shared_ptr<Mutex> mutex;
     std::condition_variable cv;
     uint32_t waiters = 0;
-    uint64_t issued = 0, released = 0;  // tickets
-    std::set<uint64_t> abandoned;        // tickets of waits that timed out
+    uint64_t issued = 0;             // tickets
+    std::vector<uint64_t> waiting;  // tickets without a signal, oldest first
 
     // Releases the mutex entirely, waits for a signal, takes the mutex back.
     uint32_t wait(uint64_t tid, uint64_t timeout_us);

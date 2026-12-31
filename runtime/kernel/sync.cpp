@@ -14,6 +14,13 @@ uint32_t IdManager::add(std::shared_ptr<KernelObject> obj, uint32_t base) {
     return id;
 }
 
+std::map<uint32_t, uint32_t> IdManager::counts() {
+    std::lock_guard<std::mutex> g(lock_);
+    std::map<uint32_t, uint32_t> n;
+    for (const auto& [id, obj] : objects_) ++n[id & 0xFF000000];
+    return n;
+}
+
 bool IdManager::remove(uint32_t id) {
     std::lock_guard<std::mutex> g(lock_);
     return objects_.erase(id) != 0;
@@ -88,11 +95,9 @@ uint32_t Cond::wait(uint64_t tid, uint64_t timeout_us) {
     mx.release_locked();
     ++waiters;
     const uint64_t ticket = ++issued;
-    bool signalled = wait_for(cv, lk, timeout_us, [&] { return released >= ticket; });
-    if (!signalled) {
-        signalled = released >= ticket;  // released just as the wait timed out
-        if (!signalled) abandoned.insert(ticket);
-    }
+    waiting.push_back(ticket);
+    wait_for(cv, lk, timeout_us, [&] { return !std::binary_search(waiting.begin(), waiting.end(), ticket); });
+    const bool signalled = std::erase(waiting, ticket) == 0;  // also true for a signal just as the wait timed out
     --waiters;
     mx.acquire_locked(lk, tid, 0);
     mx.count = saved;
@@ -101,14 +106,8 @@ uint32_t Cond::wait(uint64_t tid, uint64_t timeout_us) {
 
 uint32_t Cond::signal(bool all) {
     std::lock_guard<std::mutex> lk(mutex->m);
-    if (all) {
-        released = issued;
-        abandoned.clear();
-    } else {
-        // The oldest ticket still waiting; tickets of timed-out waits are skipped.
-        while (released < issued && abandoned.erase(++released)) {
-        }
-    }
+    if (all) waiting.clear();
+    else if (!waiting.empty()) waiting.erase(waiting.begin());
     cv.notify_all();  // each waiter checks its own ticket
     return CELL_OK;
 }

@@ -318,6 +318,34 @@ TEST(sync_cond_signal_all_is_not_stolen) {
     CHECK_EQ(a_second.load(), CELL_ETIMEDOUT);
 }
 
+TEST(sync_cond_forgets_waits_that_timed_out) {
+    auto mx = std::make_shared<Mutex>();
+    Cond cv;
+    cv.mutex = mx;
+    mx->lock(1, 0);
+    for (int i = 0; i < 50; ++i) CHECK_EQ(cv.wait(1, 1), CELL_ETIMEDOUT);
+    mx->unlock(1);
+    CHECK(cv.waiting.empty());
+    cv.signal(false);  // nobody waits: the signal is lost
+    std::atomic<uint32_t> result{0xFFFFFFFF};
+    std::thread waiter([&] {
+        mx->lock(2, 0);
+        result = cv.wait(2, 2'000'000);
+        mx->unlock(2);
+    });
+    for (;;) {
+        {
+            std::lock_guard<std::mutex> lk(mx->m);
+            if (cv.waiters) break;
+        }
+        std::this_thread::yield();
+    }
+    CHECK_EQ(result.load(), 0xFFFFFFFFu);
+    cv.signal(false);
+    waiter.join();
+    CHECK_EQ(result.load(), CELL_OK);
+}
+
 // Raw DEFLATE: a stored block, and a fixed-Huffman block with a back reference
 // ("abc" then length 9 at distance 3), encoded by hand from RFC 1951.
 TEST(inflate_raw_blocks) {
