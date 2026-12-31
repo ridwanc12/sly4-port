@@ -1,5 +1,5 @@
 {
- "now": "Stage 1, the last checks: one more long session with the fixed memory, the last door, and the rare freeze in job 10. After that comes your short test.",
+ "now": "Stage 1, the last checks: the last door and the rare freeze in job 10. After that comes your short test.",
  "goals": {
   "done": "716 of 716",
   "note": "The test starts and completes them. Most are not solved the way a player does it."
@@ -235,6 +235,10 @@
   }
  ],
  "log": [
+  [
+   "2026-12-31",
+   "One hour in one session with the memory fixes: 12 places, no crash and no freeze. The same place six times in a row: memory levels off, and only textures grow a little until their fixed limit."
+  ],
   [
    "2026-12-31",
    "Three memory leaks are fixed: waits that ran out of time, a list for my own logs, and the memory of ended threads. With 24 level changes in 15 minutes the program now stays at about 1,033 MB. Before, it grew by about 1 MB a minute."
