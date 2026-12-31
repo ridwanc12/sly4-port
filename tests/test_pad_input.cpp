@@ -20,6 +20,9 @@ struct VirtualPad {
     SDL_JoystickID id = 0;
     SDL_Joystick* joystick = nullptr;
     VirtualPad() {
+        // A real controller on this PC would answer in place of the virtual one.
+        for (const char* real : {SDL_HINT_XINPUT_ENABLED, SDL_HINT_JOYSTICK_HIDAPI, SDL_HINT_JOYSTICK_WGI, SDL_HINT_JOYSTICK_RAWINPUT, SDL_HINT_JOYSTICK_DIRECTINPUT, SDL_HINT_JOYSTICK_GAMEINPUT})
+            SDL_SetHint(real, "0");
         SDL_Init(SDL_INIT_GAMEPAD);
         SDL_VirtualJoystickDesc d;
         SDL_INIT_INTERFACE(&d);
