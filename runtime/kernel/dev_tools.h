@@ -15,7 +15,7 @@ struct PpuThread;
 // "JOB@SECONDS" starts a job by name or index, "JOB@title" as soon as the title screen shows (before it the game does not smooth edges), "JOB:h_HASH@SECONDS" at the goal with that name hash, ":GOAL@SECONDS" goes to a goal (number or h_hash of its name) of the job that runs.
 // Several items are separated by commas, in order of time. "+SECONDS" counts from the start of the measurement at the
 // place before, GOAL can be a percentage ("45%"), ":restart" does what the game does
-// after the player is caught, "JOB:hub" and "JOB:hideout" open the free world and the hideout of the episode of a job, ":at_HASH" puts the player in front of the object with that name in the level that runs (at_8624af0b = the safe of a free world, which is usable then), and "end" ends the run.
+// after the player is caught, "JOB:hub" and "JOB:hideout" open the free world and the hideout of the episode of a job, ":at_HASH" puts the player in front of the object with that name in the level that runs (at_8624af0b = the safe of a free world, which is usable then), ":coins_N" gives the player N coins, and "end" ends the run.
 bool dev_warp(const std::string& spec);
 // Measures frame times, or records a timeline (core/timeline.h), from AFTER seconds after the player
 // gets control in the last job of --warp, then ends the run.

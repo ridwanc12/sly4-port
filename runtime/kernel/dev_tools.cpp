@@ -46,6 +46,7 @@ constexpr GuestAddr kSetTransform = 0xD87CC;    // (object, matrix)
 constexpr GuestAddr kFindObject = 0xD6A28;      // (hash of the name)
 constexpr GuestAddr kToc = 0xF50800;
 constexpr uint32_t kJobSize = 536;
+constexpr uint32_t kCoins = 0x70;      // in the save slot
 constexpr uint32_t kGoalName = 0xA00;  // hash of the goal's name
 
 struct Warp {
@@ -56,6 +57,7 @@ struct Warp {
     bool restart = false;  // the scene that runs starts again
     bool hub = false, hideout = false;  // the free world or the hideout of the job's episode
     uint32_t object = 0;  // to the object with this name hash in the level that is loaded
+    int coins = -1;       // or gives the player this many coins
     double at = -1;
     bool after_place = false;  // at counts from the start of the measurement at the place before
     bool from_title = false;   // as soon as the title screen shows: before it the game keeps the edge smoothing off
@@ -121,6 +123,8 @@ uint32_t call(PPUContext& c, GuestMemory& m, GuestAddr fn, std::initializer_list
     c = saved;
     return result;
 }
+
+uint32_t save_slot(GuestMemory& m, uint32_t game) { return game + m.read<uint8_t>(game + 0x1070) * 0xFD8; }
 
 // Puts the player in front of an object. Safes are usable then.
 bool go_to_object(PPUContext& c, GuestMemory& m, uint32_t game, uint32_t name) {
@@ -322,6 +326,7 @@ bool dev_warp(const std::string& spec) {
         else if (colon < at && item.compare(colon + 1, at - colon - 1, "restart") == 0) w.restart = true;
         else if (colon < at && item.compare(colon + 1, at - colon - 1, "hub") == 0) w.hub = true;
         else if (colon < at && item.compare(colon + 1, 3, "at_") == 0) w.object = uint32_t(std::strtoul(item.c_str() + colon + 4, nullptr, 16));
+        else if (colon < at && item.compare(colon + 1, 6, "coins_") == 0) w.coins = std::atoi(item.c_str() + colon + 7);
         else if (colon < at && item.compare(colon + 1, at - colon - 1, "hideout") == 0) w.hideout = true;
         else if (colon < at) (item[at - 1] == '%' ? w.percent : w.goal) = std::atoi(item.c_str() + colon + 1);
         w.after_place = item[at + 1] == '+';
@@ -491,7 +496,8 @@ void dev_tick(PPUContext& c, GuestMemory& m) {
     if (w.restart) g_place.name = std::to_string(g_job_running) + ":restart";
     if (!w.job.empty()) g_place.name = w.job + (w.hub ? " hub" : w.hideout ? " hideout" : " start");
     if (w.object) g_place.name = w.job.empty() ? "object" : w.job;
-    g_place.from = t + (w.object ? 0.5 : kPlaceSettles);
+    if (w.coins >= 0) g_place.name = "coins";
+    g_place.from = t + (w.object || w.coins >= 0 ? 0.5 : kPlaceSettles);
     g_ready_at = -1;
     g_jump_at = t;
     g_loading_seen = false;
@@ -504,6 +510,12 @@ void dev_tick(PPUContext& c, GuestMemory& m) {
     }
     if (w.object) {
         SLY4_INFO("dev: %.1f s to the object h_%08x: %s", t, w.object, go_to_object(c, m, game, w.object) ? "called" : "not found");
+        return;
+    }
+    if (w.coins >= 0) {
+        const uint32_t purse = save_slot(m, game) + kCoins;
+        SLY4_INFO("dev: %.1f s coins %u -> %d", t, rd(m, purse), w.coins);
+        m.write<uint32_t>(purse, uint32_t(w.coins));
         return;
     }
     if (w.job.empty()) {  // ":GOAL" acts on the job that runs
@@ -524,7 +536,7 @@ void dev_tick(PPUContext& c, GuestMemory& m) {
     }
     if (w.hideout) {  // the film of the episode counts as seen, or it plays first
         const uint32_t episode = rd(m, mgr + 0x14) + m.read<uint8_t>(jobs + uint32_t(i) * kJobSize + 500) * 0x35C;
-        const uint32_t seen = game + m.read<uint8_t>(game + 0x1070) * 0xFD8 + m.read<uint8_t>(episode + 0x336) * 4 + 0x1F0;
+        const uint32_t seen = save_slot(m, game) + m.read<uint8_t>(episode + 0x336) * 4 + 0x1F0;
         m.write<uint16_t>(seen, m.read<uint16_t>(seen) | 0x80);
     }
     const uint32_t ok = call(c, m, kStartJob, {mgr, jobs + uint32_t(i) * kJobSize, w.hash, w.hub, w.hideout, 0, 0, 0, 1});
