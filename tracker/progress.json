@@ -1,5 +1,5 @@
 {
- "now": "The whole story in order on one save, played automatically.",
+ "now": "Checking the remaining menus and the finished save, then every job again at 60 fps.",
  "speed": {
   "fps": 89,
   "where": "First job of episode 2, 1920x1080, player at rest",
@@ -93,7 +93,7 @@
     ],
     [
      "No pause at the first use of a picture effect",
-     false
+     true
     ],
     [
      "All 26 minigames measured in play",
@@ -151,7 +151,7 @@
     ],
     [
      "The whole story in order with one save",
-     false
+     true
     ],
     [
      "Minigames, hideouts, free roaming",
@@ -231,6 +231,14 @@
   }
  ],
  "log": [
+  [
+   "2026-12-30",
+   "The whole story ran in order with one save, all 42 jobs. Three stops on the way are explained: my test had finished goals sooner than a player can, or cut off a long film"
+  ],
+  [
+   "2026-12-30",
+   "A new player gets no more short pauses at the first use of a picture effect: 1315 effects are now prepared before the game starts, checked in 10 jobs of all episodes"
+  ],
   [
    "2026-12-30",
    "New: a list of your saves. You choose which one to load, and a new game no longer replaces an old save"
