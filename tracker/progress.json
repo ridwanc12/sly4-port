@@ -233,6 +233,14 @@
  "log": [
   [
    "2026-12-30",
+   "New: a list of your saves. You choose which one to load, and a new game no longer replaces an old save"
+  ],
+  [
+   "2026-12-30",
+   "Same place, same save, original beside our version: outlines, shadows, colours and brightness are the same, and our edges are smoother"
+  ],
+  [
+   "2026-12-30",
    "The folder for your short test is on the Desktop. Each file starts the game at one place and leaves your own save alone"
   ],
   [
