@@ -52,7 +52,7 @@
 //   sly4.exe ... --vblank HZ         display frequency that the game sees (the speed limit, normally 60)
 //   sly4.exe ... --warp PLACES       jumps to jobs and goals (kernel/dev_tools.h), --bench AFTER,SECONDS measures there
 //   sly4.exe ... --timeline AFTER,SECONDS,FILE   what each thread does (core/timeline.h, tools/play/timeline.py)
-//   sly4.exe ... --goal-walk FIRST[:GOAL],LAST[,UPDATES[,SCENES[,STORY]]] with --goal-trace FILE   goes through the goals of jobs (kernel/goal_trace.h)
+//   sly4.exe ... --goal-walk FIRST[:GOAL],LAST[,UPDATES[,SCENES[,STORY[,PARTS]]]] with --goal-trace FILE   goes through the goals of jobs (kernel/goal_trace.h)
 //   sly4.exe ... --cover FILE        which blocks of the game's code ran (build option SLY4_GEN_COVER, tools/play/cover.py)
 //   sly4.exe ... --goal-log, --goal-events, --player-trace, --player-calls, --boss-trace   records for the tests in tools/play
 #ifdef _WIN32
@@ -217,7 +217,7 @@ bool parse_args(int argc, char** argv, Args& out) {
         } else if (std::strcmp(argv[i], "--timeline") == 0) {  // AFTER,SECONDS,FILE
             std::string spec;
             ok = value(spec) && sly4::dev_timeline(spec);
-        } else if (std::strcmp(argv[i], "--goal-walk") == 0) {  // FIRST[:GOAL],LAST[,UPDATES[,SCENES[,STORY]]]
+        } else if (std::strcmp(argv[i], "--goal-walk") == 0) {  // FIRST[:GOAL],LAST[,UPDATES[,SCENES[,STORY[,PARTS]]]]
             std::string spec;
             ok = value(spec) && sly4::goal_walk(spec);
         } else if (std::strcmp(argv[i], "--player-calls") == 0) {

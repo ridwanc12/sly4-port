@@ -32,6 +32,7 @@
 //   W path                              a jump of --warp to that goal
 //   J job level                         another job or level
 //   X path                              the walk completes this goal, which is a call of its set-state function
+//   D path                              the walk destroys the targets of this goal
 namespace sly4 {
 namespace {
 
@@ -40,7 +41,9 @@ constexpr uint32_t kUpdate = 0x10, kSetState = 0x68, kSetUpdate = 0x326A58, kEac
 constexpr GuestAddr kMarkerStartsJob = 0x2E1E98;  // (manager, marker, job, goal, hub, hideout)
 constexpr GuestAddr kSendEvent = 0x482D34, kScoreTypes = 0xF65BF8;  // (game, player, event); 32 hashes
 constexpr GuestAddr kTimers = 0x1164AA0;
-constexpr uint32_t kScoreTable = 0xB1F168;
+constexpr uint32_t kScoreTable = 0xB1F168, kGoalSet = 0xB1E410;
+constexpr uint32_t kParent = 0xA08, kNext = 0xA04, kFirstPart = 0xA10, kOp = 0xA0C, kNand = 2, kNor = 4;
+constexpr uint32_t kDestroy = 0x879F2BDA, kFindEntity = 0xD6A28, kDies = 0x60;  // (name), (entity, 1)
 constexpr size_t kSlots = 64;
 constexpr uint32_t kJobSize = 536;
 
@@ -177,7 +180,7 @@ void look(GuestMemory& m, uint32_t goal, const std::string& path, std::set<uint3
     it->second = now;
     if (update_fn != kSetUpdate) return;
     int n = 0;
-    for (uint32_t child = rd(m, goal + 0xA10); child && n < 200; child = rd(m, child + 0xA04))
+    for (uint32_t child = rd(m, goal + kFirstPart); child && n < 200; child = rd(m, child + kNext))
         look(m, child, path + "." + std::to_string(n++), alive, depth + 1);
 }
 
@@ -193,12 +196,14 @@ struct Walk {
     double since = 0, begun = 0, queued = 0;  // queued: since when the cutscene queue has not changed
     std::map<int, int> failures;
     uint32_t before = 0;  // the job that was there when the next one was started
-    bool story = false;
+    bool story = false, parts = false;
+    int parts_done = 0;  // of the active goal
+    uint32_t tried = 0;  // the part whose targets were destroyed
     uint32_t wanted = 0;  // the job that a marker starts now
 };
 Walk g_walk;
 int g_queue_since = 0;  // the frame of the last change of the cutscene queue
-constexpr int kCutsceneFrames = 20, kSceneFrames = 30 * 300, kFilmFrames = 30 * 90;
+constexpr int kCutsceneFrames = 20, kSceneFrames = 60 * 420, kFilmFrames = 30 * 90;
 
 double seconds() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 
@@ -235,8 +240,33 @@ std::string jobs_of_save(GuestMemory& m, uint32_t game, uint32_t jobs) {
     return told = states;
 }
 
+// The first active goal without parts of its own. The parts of NAND and NOR are ways to fail.
+uint32_t active_part(GuestMemory& m, uint32_t goal) {
+    if (rb(m, goal + 0x12) != 4) return 0;
+    if (rd(m, goal) != kGoalSet) return goal;
+    if (const uint32_t op = rd(m, goal + kOp); op == kNand || op == kNor) return 0;
+    for (uint32_t part = rd(m, goal + kFirstPart); part; part = rd(m, part + kNext))
+        if (const uint32_t found = active_part(m, part)) return found;
+    return 0;
+}
+
+// Ends the targets of a goal like a fight does, so that they are gone when the next goal begins.
+bool destroy_targets(PPUContext& c, GuestMemory& m, uint32_t goal) {
+    if (rd(m, goal) != kScoreTable || rd(m, goal + 0xA48) != kDestroy) return false;
+    bool any = false;
+    const uint32_t first = rd(m, goal + 0xA20), n = rd(m, goal + 0xA28) >> 16;
+    for (uint32_t i = 0; first && i < n; ++i) {
+        const uint32_t entity = dev_call(c, m, kFindEntity, {rd(m, first + i * 0x30 + 0x10)});
+        if (!entity) continue;
+        dev_call(c, m, rd(m, rd(m, rd(m, entity) + kDies)), {entity, 1});
+        any = true;
+    }
+    return any;
+}
+
 void walk(PPUContext& c, GuestMemory& m, uint32_t game) {
     constexpr double kStuck = 12, kLoading = 60, kAfterJob = 8, kJobEnds = 90;
+    constexpr int kMostParts = 40;
     // A level load is one long frame. It counts little, or the walk would jump into a level that is not ready.
     constexpr double kLongestFrame = 0.1;
     static const double start = seconds();
@@ -304,7 +334,7 @@ void walk(PPUContext& c, GuestMemory& m, uint32_t game) {
         if (g_walk.active >= 0)
             SLY4_INFO("walk: goal %d:%d %s after %d updates", g_walk.job, g_walk.active, g_walk.completed ? "completed" : failed == g_walk.active ? "failed" : "ended", g_walk.busy);
         dev_place(active < 0 ? "" : std::to_string(g_walk.job) + ":" + std::to_string(active), 0);
-        g_walk.active = active, g_walk.busy = g_walk.completed = 0, g_walk.since = t;
+        g_walk.active = active, g_walk.busy = g_walk.completed = g_walk.parts_done = 0, g_walk.since = t;
     }
     if (active >= 0) g_walk.reached = std::max(g_walk.reached, active);
     // Films run at 30 frames per second, but so does some play, and that would never end by itself.
@@ -356,7 +386,14 @@ void walk(PPUContext& c, GuestMemory& m, uint32_t game) {
         return next_job(false);
     }
     if (active >= 0 && g_walk.busy >= updates && !g_walk.completed && !g_queue) {
-        const uint32_t goal = rd(m, list + uint32_t(active) * 4);
+        const uint32_t goal = rd(m, list + uint32_t(active) * 4), part = g_walk.parts && g_walk.parts_done < kMostParts ? active_part(m, goal) : 0;
+        if (part && part != goal) {
+            const bool destroys = part != std::exchange(g_walk.tried, part) && destroy_targets(c, m, part);
+            std::fprintf(line(destroys ? 'D' : 'X'), "%s\n", g_goals[part].path.c_str());
+            if (!destroys) dev_call(c, m, rd(m, rd(m, rd(m, part) + kSetState)), {part, 5, 0});
+            ++g_walk.parts_done, g_walk.busy = 0;
+            return;
+        }
         std::fprintf(line('X'), "%d\n", active);
         dev_call(c, m, rd(m, rd(m, rd(m, goal) + kSetState)), {goal, 5, 0});
         g_walk.completed = 1;
@@ -392,15 +429,14 @@ void send_event(PPUContext& c, GuestMemory& m, uint32_t game) {
     for (const auto& [goal, seen] : g_goals) {
         if (seen.state != 4 || rd(m, goal) != kScoreTable) continue;
         bool active = true;
-        for (uint32_t up = rd(m, goal + 0xA08); up; up = rd(m, up + 0xA08)) active &= rb(m, up + 0x12) == 4;
+        for (uint32_t up = rd(m, goal + kParent); up; up = rd(m, up + kParent)) active &= rb(m, up + 0x12) == 4;
         if (active) open.push_back(goal);
     }
     if (open.empty()) return;
     std::sort(open.begin(), open.end(), [](uint32_t a, uint32_t b) { return g_goals[a].path < g_goals[b].path; });
     // An event that makes the job fail is seldom.
-    constexpr uint32_t kGoalSet = 0xB1E410, kOp = 0xA0C, kNor = 4;
     const auto fails = [&](uint32_t goal) {
-        for (uint32_t up = rd(m, goal + 0xA08); up; up = rd(m, up + 0xA08))
+        for (uint32_t up = rd(m, goal + kParent); up; up = rd(m, up + kParent))
             if (rd(m, up) == kGoalSet && rd(m, up + kOp) == kNor) return true;
         return false;
     };
@@ -439,9 +475,9 @@ bool goal_walk(const std::string& spec) {
     const size_t comma = spec.find(',');
     if (comma == std::string::npos) return false;
     std::sscanf(spec.c_str(), "%d:%d", &g_walk.job, &g_walk.first_goal);
-    int story = 0;
-    const bool ok = std::sscanf(spec.c_str() + comma + 1, "%d,%d,%d,%d", &g_walk.last, &g_walk.updates, &g_walk.scenes, &story) >= 1;
-    g_walk.story = story;
+    int story = 0, parts = 0;
+    const bool ok = std::sscanf(spec.c_str() + comma + 1, "%d,%d,%d,%d,%d", &g_walk.last, &g_walk.updates, &g_walk.scenes, &story, &parts) >= 1;
+    g_walk.story = story, g_walk.parts = parts;
     return ok;
 }
 
