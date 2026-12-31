@@ -40,9 +40,9 @@ using namespace nv4097;
 
 constexpr VkDeviceSize kRingSize = 128ull << 20;
 // The PS3 holds less than this at a time. Cards may allow only 4096 allocations.
-constexpr size_t kMostTextures = 2400;
+constexpr size_t kMostTextures = 2400, kMostFragmentCode = 1000;
 constexpr VkDeviceSize kMostTextureBytes = 1ull << 30;
-constexpr uint64_t kTextureRest = 600;  // flips a texture must be unused before it can go
+constexpr uint64_t kTextureRest = 600;  // flips a texture or a fragment program must be unused before it can go
 constexpr uint32_t kMaxSets = 4096;
 constexpr uint32_t kDrawsPerSubmission = 64;  // the least worth handing to the GPU before the frame ends
 constexpr VkDeviceSize kFsConstantsRange = 32768;  // all a program of the largest size can hold, and the alpha reference
@@ -380,6 +380,7 @@ private:
         FragmentProgramInfo info;
         std::vector<uint8_t> bytes;
         std::vector<std::pair<uint32_t, uint32_t>> parts;  // offset and size of the code between constants
+        uint64_t used_flip = 0;
     };
     std::unordered_map<GuestAddr, FragmentCode> fragment_code_;
 
@@ -399,7 +400,7 @@ private:
     Unit units_[kTextureUnits];
     uint64_t texture_epoch_ = 1;
     uint64_t textures_dropped_ = 0;
-    size_t most_textures_ = 0;
+    size_t most_textures_ = 0, most_fragment_code_ = 0;
     VkDeviceSize most_texture_bytes_ = 0;
     bool from_memory_ = false;  // texture() returned an image of plain memory
 
@@ -1983,6 +1984,7 @@ void Renderer::set_rules(const Rules& r) {
 
 const Renderer::FragmentCode& Renderer::fragment_code(GuestAddr ea, const uint8_t* bytes) {
     FragmentCode& f = fragment_code_[ea];
+    f.used_flip = flips_;
     bool same = !f.bytes.empty();
     for (size_t i = 0; same && i < f.parts.size(); ++i)
         same = std::memcmp(bytes + f.parts[i].first, f.bytes.data() + f.parts[i].first, f.parts[i].second) == 0;
@@ -2545,7 +2547,12 @@ void Renderer::limit_textures() {
 
 void Renderer::flip(GuestMemory& mem, const State&, uint32_t buffer) {
     ++flips_;
-    if (flips_ % 60 == 0) limit_textures();
+    if (flips_ % 60 == 0) {
+        limit_textures();
+        most_fragment_code_ = std::max(most_fragment_code_, fragment_code_.size());
+        if (fragment_code_.size() > kMostFragmentCode)
+            std::erase_if(fragment_code_, [&](const auto& f) { return f.second.used_flip + kTextureRest < flips_; });
+    }
     ++texture_epoch_;  // the bytes of every texture are checked again
     end_rendering();
     const DisplayBuffer db = display_buffer(buffer);
@@ -2586,8 +2593,8 @@ void Renderer::summary() {
               " surfaces overwritten by the CPU; %.1f GiB of textures checked, %.1f GiB of vertices copied",
               draws_, skipped_, pipelines_.size(), modules_.size(), texture_uploads_, surfaces_.size(), flushes_, gpu_copies_,
               cpu_overwrites_, double(hashed_bytes_) / double(1u << 30), double(vertex_bytes_) / double(1u << 30));
-    SLY4_INFO("RSX/Vulkan: at most %zu textures and %.0f MiB of them on the card at a time, %" PRIu64 " old ones removed", most_textures_,
-              double(most_texture_bytes_) / double(1u << 20), textures_dropped_);
+    SLY4_INFO("RSX/Vulkan: at most %zu textures and %.0f MiB of them on the card at a time, %" PRIu64 " old ones removed; at most %zu fragment programs", most_textures_,
+              double(most_texture_bytes_) / double(1u << 20), textures_dropped_, most_fragment_code_);
     SLY4_INFO("RSX/Vulkan: %s", store_->summary().c_str());
     if (smoothed_) SLY4_INFO("RSX/Vulkan: edges smoothed in %" PRIu64 " pictures", smoothed_);
     store_->save_driver_cache();

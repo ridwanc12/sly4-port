@@ -64,7 +64,7 @@ bool g_timeline = false;  // --rsx-timeline: log long waits and flips with the a
 double steady_ms() {
     return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count();
 }
-std::map<uint32_t, uint64_t> g_self_jump_at;  // RSX thread only
+std::map<uint32_t, uint64_t> g_self_jump_at;  // RSX thread only, filled with --rsx-timeline
 
 // Adds the time of its scope to a counter.
 struct Span {
@@ -571,7 +571,7 @@ void Processor::run() {
             if (next == get) {  // a jump to itself: the PPU will rewrite it, wait instead of spinning
                 g_count.self_jumps.fetch_add(1, std::memory_order_relaxed);
                 waited_here = true;
-                ++g_self_jump_at[ea];  // where (guest address): who rewrites it, see --watch-line
+                if (g_timeline) ++g_self_jump_at[ea];  // where (guest address): who rewrites it, see --watch-line
                 if (!waiting_since) waiting_since = steady_ms();
                 Span sp{g_count.t_self};
                 timeline::event(timeline::Kind::RsxIdle, 1, ea);
