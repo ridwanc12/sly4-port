@@ -142,6 +142,13 @@ bool Kernel::alloc_stack(PpuThread& t, uint32_t size) {
     return mem_.commit(t.stack_addr, size, Protection::ReadWrite);
 }
 
+void Kernel::free_memory(PpuThread& t) {
+    mem_.decommit(t.stack_addr, t.stack_size);
+    stacks_->free(t.stack_addr - GuestMemory::kPageSize);
+    if (t.tls_memory) main_->free(t.tls_memory);
+    t.stack_addr = t.stack_size = t.tls_block = t.tls_memory = 0;
+}
+
 void Kernel::set_tls_template(GuestAddr image, uint32_t file_size, uint32_t mem_size) {
     std::lock_guard<std::mutex> g(tls_lock_);
     tls_image_ = image;
@@ -157,6 +164,7 @@ uint64_t Kernel::alloc_tls(PpuThread& t) {
     if (!raw) return 0;
     const GuestAddr data = align_up(raw + 0x30, align);
     t.tls_block = data - 0x30;
+    t.tls_memory = raw;
     std::memset(mem_.host(t.tls_block), 0, 0x30 + tls_mem_);
     if (tls_file_) std::memcpy(mem_.host(data), mem_.host(tls_image_), tls_file_);
     return uint64_t(data) + 0x7000;
@@ -360,6 +368,9 @@ bool Kernel::start_native_thread(const std::string& name, std::function<void(Ppu
         } catch (const ThreadExit&) {
         }
         t_current = nullptr;
+        free_memory(*t);
+        std::lock_guard<std::mutex> g(threads_lock_);
+        threads_.erase(t->id);
     });
 }
 
@@ -372,6 +383,7 @@ void Kernel::thread_entry_point(const std::shared_ptr<PpuThread>& t) {
         request_exit(e.status);
         return;
     }
+    free_memory(*t);
     std::lock_guard<std::mutex> g(threads_lock_);
     if (!t->joinable) threads_.erase(t->id);
 }
@@ -547,6 +559,9 @@ void Kernel::print_summary() const {
             std::fprintf(stderr, "\n");
         }
     }
+    std::string objects;
+    for (const auto& [base, n] : idm().counts()) objects += " " + std::to_string(n) + " of 0x" + "0123456789ABCDEF"[base >> 28] + "0123456789ABCDEF"[base >> 24 & 15];
+    SLY4_INFO("kernel objects:%s; stacks %u KiB, main memory %u KiB", objects.c_str(), stacks_->used() / 1024, main_->used() / 1024);
     uint64_t icalls = 0, isteps = 0;
     rt::interpreter_stats(icalls, isteps);
     if (icalls) SLY4_INFO("PPU: %" PRIu64 " entries into the interpreter, %" PRIu64 " instructions interpreted", icalls, isteps);

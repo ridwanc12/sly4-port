@@ -58,6 +58,7 @@ struct PpuThread {
     uint32_t stack_size = 0;
     int32_t priority = 0;
     GuestAddr tls_block = 0;  // TLS slot (r13 - 0x7030), 0 before sys_initialize_tls
+    GuestAddr tls_memory = 0;  // the allocation that holds it
 
     // Last library call or syscall and its caller, for the summary (where a thread waits).
     std::atomic<const char*> last_call{nullptr};
@@ -142,6 +143,7 @@ public:
 
     // New guest stack with a no-access guard page below it.
     bool alloc_stack(PpuThread& t, uint32_t size);
+    void free_memory(PpuThread& t);  // stack and TLS of a thread that has ended
 
     uint64_t next_thread_id() { return next_thread_id_.fetch_add(1); }
 
