@@ -232,6 +232,14 @@
  ],
  "log": [
   [
+   "2026-12-31",
+   "The scene with timed buttons and the shake of the controller in job 40 plays to its end by itself in the automatic play."
+  ],
+  [
+   "2026-12-31",
+   "All 42 jobs measured again at 1080p with the newest version: every job holds 60 fps."
+  ],
+  [
    "2026-12-30",
    "The whole story ran in order with one save, all 42 jobs. Three stops on the way are explained: my test had finished goals sooner than a player can, or cut off a long film"
   ],
