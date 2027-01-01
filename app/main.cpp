@@ -38,7 +38,7 @@
 //   sly4.exe ... --watch 0xADDR       logs every change of the 128-byte guest line at ADDR (debugging)
 //   sly4.exe ... --watch-line 0xADDR[,0xADDR...]  logs every atomic/DMA write to those lines, with who and what (debugging)
 //   sly4.exe ... --watch-write 0xADDR[,size[,AFTER]]  logs the first 200 writes (plain stores too) to those bytes, from AFTER seconds on: thread, LR, host code (debugging)
-//   sly4.exe ... --dump-frames dir[,N[,F]]  writes every Nth displayed frame (default 60) as PNG, from flip F on
+//   sly4.exe ... --dump-frames dir[,N[,F]]  writes every Nth displayed frame (default 60) as PNG, from flip F on. "sS" for N: every S seconds of game time at a place
 //   sly4.exe ... --data <dir>        where /dev_hdd0 and /dev_hdd1 live (default %LOCALAPPDATA%\sly4-port)
 //   sly4.exe ... --dump-imports f.csv  writes module,nid,name,slot of every import
 //   sly4.exe ... --dump-mem addr,size,f.bin  writes that guest memory to a file when the game stops
@@ -54,7 +54,7 @@
 //   sly4.exe ... --timeline AFTER,SECONDS,FILE   what each thread does (core/timeline.h, tools/play/timeline.py)
 //   sly4.exe ... --goal-walk FIRST[:GOAL],LAST[,UPDATES[,SCENES[,STORY[,PARTS]]]] with --goal-trace FILE   goes through the goals of jobs (kernel/goal_trace.h)
 //   sly4.exe ... --cover FILE        which blocks of the game's code ran (build option SLY4_GEN_COVER, tools/play/cover.py)
-//   sly4.exe ... --goal-log, --goal-events, --player-trace, --player-calls, --boss-trace, --motion-log FILE, --rate-scan FILE   records for the tests in tools/play
+//   sly4.exe ... --goal-log, --goal-events, --player-trace, --player-calls, --boss-trace, --motion-log FILE, --object-log FILE, --rate-scan FILE   records for the tests in tools/play
 #ifdef _WIN32
 #undef _WIN32_WINNT
 #define _WIN32_WINNT 0x0A00  // SetProcessInformation
@@ -245,6 +245,9 @@ bool parse_args(int argc, char** argv, Args& out) {
         } else if (std::strcmp(argv[i], "--motion-log") == 0) {
             std::string file;
             ok = value(file) && sly4::dev_motion_log(file);
+        } else if (std::strcmp(argv[i], "--object-log") == 0) {
+            std::string file;
+            ok = value(file) && sly4::dev_object_log(file);
         } else if (std::strcmp(argv[i], "--rate-scan") == 0) {
             std::string file;
             ok = value(file) && sly4::rate_scan(file);
@@ -756,7 +759,10 @@ int run(int argc, char** argv) {
             const size_t comma = args.dump_frames.find(',');
             ro.dump_dir = args.dump_frames.substr(0, comma);
             ro.dump_every = 60;
-            if (comma != std::string::npos) {
+            if (comma != std::string::npos && args.dump_frames[comma + 1] == 's') {
+                ro.dump_every = 0;
+                sly4::dev_pictures(std::atof(args.dump_frames.c_str() + comma + 2));
+            } else if (comma != std::string::npos) {
                 char* end = nullptr;
                 ro.dump_every = uint32_t(std::strtoul(args.dump_frames.c_str() + comma + 1, &end, 10));
                 if (*end == ',') ro.dump_first = uint32_t(std::strtoul(end + 1, nullptr, 10));

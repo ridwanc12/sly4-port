@@ -62,6 +62,10 @@ float gamma();
 void set_flip_hook(void (*hook)());
 // Time the graphics card has worked so far, as the backend measures it.
 void add_gpu_time(uint64_t ns);
+
+// The next picture goes to a file with this name (--dump-frames DIR,sSECONDS).
+void ask_for_picture(const std::string& name);
+std::string asked_picture();  // empty: none. Forgets it.
 uint64_t gpu_time_ns();
 
 }  // namespace sly4::rsx

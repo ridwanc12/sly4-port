@@ -66,7 +66,7 @@ The game draws the buttons from a few textures. `gpu/button_pictures.cpp` recogn
 
 | Option | Use |
 |---|---|
-| `--dump-frames DIR,N,F` | Writes every Nth picture from picture F on |
+| `--dump-frames DIR,N,F` | Writes every Nth picture from picture F on. `DIR,s2` writes one each 2 s of game time at a place of `--warp` |
 | `--rsx-capture N,FILE` | Writes all commands of picture N with their names |
 | `--rsx-timeline` | Logs long waits and each new picture with the time |
 | `--timeline` | Records what each thread does. `tools/play/timeline.py` draws it |

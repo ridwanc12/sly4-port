@@ -719,6 +719,17 @@ std::atomic<uint64_t> g_gpu_ns{0};
 void add_gpu_time(uint64_t ns) { g_gpu_ns.fetch_add(ns, std::memory_order_relaxed); }
 uint64_t gpu_time_ns() { return g_gpu_ns.load(std::memory_order_relaxed); }
 
+static std::mutex g_picture_lock;
+static std::string g_picture;
+void ask_for_picture(const std::string& name) {
+    std::lock_guard<std::mutex> g(g_picture_lock);
+    g_picture = name;
+}
+std::string asked_picture() {
+    std::lock_guard<std::mutex> g(g_picture_lock);
+    return std::exchange(g_picture, {});
+}
+
 void set_flip_hook(void (*hook)()) { g_flip_hook = hook; }
 std::atomic<float> g_gamma{1.0f};
 void set_gamma(float gamma) { g_gamma.store(gamma, std::memory_order_relaxed); }

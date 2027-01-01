@@ -16,6 +16,7 @@
 #include <cstring>
 #include <deque>
 #include <filesystem>
+#include <future>
 #include <map>
 #include <mutex>
 #include <unordered_map>
@@ -508,6 +509,7 @@ private:
     std::vector<std::unique_ptr<Image>> fronts_;  // never destroyed while running (the window may read them)
     VulkanContext::Source front_source_{};
     uint64_t flips_ = 0;
+    std::vector<std::future<void>> png_writes_;
 
     // Counters.
     WriteWatch write_watch_;
@@ -2742,8 +2744,8 @@ void Renderer::flip(GuestMemory& mem, const State&, uint32_t buffer) {
     }
     present_from(src, mem, db);
 
-    const bool dump = !opt_.dump_dir.empty() && opt_.dump_every && flips_ >= opt_.dump_first &&
-                      flips_ % opt_.dump_every == 0;
+    const std::string asked = opt_.dump_dir.empty() ? std::string() : asked_picture();
+    const bool dump = !asked.empty() || (!opt_.dump_dir.empty() && opt_.dump_every && flips_ >= opt_.dump_first && flips_ % opt_.dump_every == 0);
     const uint32_t shown_w = front_source_.width, shown_h = front_source_.height;
     const VkDeviceSize bytes = VkDeviceSize(shown_w) * shown_h * 4;
     if (dump && ensure_readback(bytes)) {
@@ -2760,8 +2762,12 @@ void Renderer::flip(GuestMemory& mem, const State&, uint32_t buffer) {
         char name[64];
         std::snprintf(name, sizeof(name), "/frame_%06" PRIu64 ".png", flips_);
         std::vector<uint8_t> px(readback_map_, readback_map_ + bytes);
-        for (size_t i = 3; i < px.size(); i += 4) px[i] = 255;
-        write_png(opt_.dump_dir + name, px.data(), shown_w, shown_h);
+        // On another thread, so that the picture does not make the next frame late.
+        std::erase_if(png_writes_, [](const std::future<void>& w) { return w.wait_for(std::chrono::seconds(0)) == std::future_status::ready; });
+        png_writes_.push_back(std::async(std::launch::async, [px = std::move(px), file = opt_.dump_dir + (asked.empty() ? name : "/" + asked + ".png"), shown_w, shown_h]() mutable {
+            for (size_t i = 3; i < px.size(); i += 4) px[i] = 255;
+            write_png(file, px.data(), shown_w, shown_h);
+        }));
     }
 }
 

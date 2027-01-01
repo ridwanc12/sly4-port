@@ -9,6 +9,7 @@
 #include "rsx/rsx.h"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <bit>
 #include <chrono>
@@ -22,6 +23,7 @@
 #include <mutex>
 #include <string>
 #include <thread>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -471,8 +473,58 @@ void log_motion(GuestMemory& m, uint32_t game, double t) {
 
 bool dev_motion_log(const std::string& file) { return (g_motion = std::fopen(file.c_str(), "w")) != nullptr; }
 
+// Game time since the measurement at a place began, or -1. Once for each frame.
+std::string g_place_of_clock;
+double place_clock(GuestMemory& m) {
+    static double time = 0;
+    if (g_place_since < 0) return -1;
+    if (g_place_of_clock != g_place.name) g_place_of_clock = g_place.name, time = 0;
+    return time += double(m.read<float>(kFrameTime));
+}
+
+// Ten times in a second of game time: each object of the level that moved since its last line.
+std::FILE* g_objects = nullptr;
+void log_objects(GuestMemory& m, double time) {
+    constexpr uint32_t kObjects = 0x01013B34, kName = 0xA8, kFlags = 0xAC, kInUse = 1u << 18, kPosition = 0x90;
+    static std::string place;
+    static int sample = 0;
+    static std::unordered_map<uint32_t, std::array<float, 3>> last;
+    if (place != g_place_of_clock) place = g_place_of_clock, sample = 0, last.clear();
+    if (time * 10 < sample) return;
+    sample = int(time * 10) + 1;
+    const uint32_t list = rd(m, kObjects), count = m.read<uint16_t>(kObjects + 8);
+    if (!list || !count || !m.is_committed(list, count * 4)) return;
+    for (uint32_t i = 0; i < count; ++i) {
+        const uint32_t object = rd(m, list + i * 4);
+        if (!object || !m.is_committed(object, 0xB0) || !(rd(m, object + kFlags) & kInUse)) continue;
+        const std::array<float, 3> at{m.read<float>(object + kPosition), m.read<float>(object + kPosition + 4), m.read<float>(object + kPosition + 8)};
+        const auto [was, is_new] = last.try_emplace(object, at);
+        if (!is_new && std::hypot(at[0] - was->second[0], at[1] - was->second[1], at[2] - was->second[2]) < 0.005f) continue;
+        was->second = at;
+        std::fprintf(g_objects, "%s,%.4f,%08x,%08x,%.3f,%.3f,%.3f\n", place.c_str(), time, object, rd(m, object + kName), double(at[0]), double(at[1]), double(at[2]));
+    }
+}
+
+// A picture each time these seconds of game time have passed at a place, with the place and the number in its name.
+double g_picture_every = 0;
+void ask_for_pictures(double time) {
+    static std::string place;
+    static int taken = 0;
+    if (place != g_place_of_clock) place = g_place_of_clock, taken = 0;
+    if (time < (taken + 1) * g_picture_every) return;
+    char number[16];
+    std::snprintf(number, sizeof(number), "_%03d", ++taken);
+    std::string name = place + number;
+    for (char& ch : name)
+        if (ch == ' ' || ch == ':') ch = '_';
+    rsx::ask_for_picture(name);
+}
+
+void dev_pictures(double seconds) { g_picture_every = seconds; }
+bool dev_object_log(const std::string& file) { return (g_objects = std::fopen(file.c_str(), "w")) != nullptr; }
+
 void dev_tick(PPUContext& c, GuestMemory& m) {
-    if (!g_log && !g_motion && g_warps.empty() && g_bench.after < 0 && g_record.after < 0) return;
+    if (!g_log && !g_motion && !g_objects && g_picture_every <= 0 && g_warps.empty() && g_bench.after < 0 && g_record.after < 0) return;
     const double t = now();
     static double fps_from = t, worst = 0, last = t, game_time = 0;
     static int frames = 0;
@@ -499,6 +551,10 @@ void dev_tick(PPUContext& c, GuestMemory& m) {
     if (!jobs || !count || count > 500) return;
     if (g_log) log_player(m, game, t);
     if (g_motion) log_motion(m, game, t);
+    if (const double time = g_objects || g_picture_every > 0 ? place_clock(m) : -1; time >= 0) {
+        if (g_objects) log_objects(m, time);
+        if (g_picture_every > 0) ask_for_pictures(time);
+    }
     if (g_log && !g_listed) {
         g_listed = true;
         for (uint32_t i = 0; i < count; ++i)
