@@ -50,7 +50,7 @@ constexpr uint32_t kJobSize = 536;
 std::string g_path;
 FILE* g_file = nullptr;
 int g_frame = 0, g_told = -1, g_every = 0;
-int g_tick = 0, g_new_ticks = 1, g_last_tick = 0;  // ticks of 1/60 s: the same as frames up to 60 fps
+int g_tick = 0, g_new_ticks = 1, g_last_tick = 0;  // ticks of 1/60 s of game time
 int g_updated = -1;  // the frame of the last update of a top goal
 uint32_t g_random = 0x2545F491;
 float g_step = 0;
@@ -527,7 +527,7 @@ void goal_trace_tick(PPUContext& c, GuestMemory& m) {
             g_timer = rt::replace_function(rd(m, rd(m, rd(m, node + 0x10) + 0x10)), timer);
     ++g_frame;
     g_time += std::bit_cast<float>(rd(m, kFrameTime));
-    if (vblank_hz() > 60) g_new_ticks = std::min(int(g_time * 60) - std::exchange(g_last_tick, int(g_time * 60)), 6);
+    g_new_ticks = std::min(int(g_time * 60) - std::exchange(g_last_tick, int(g_time * 60)), 6);
     g_tick += g_new_ticks;
     const uint32_t manager = rd(m, kEpisodeManager), game = rd(m, kGame);
     if (!manager || !game) return;
