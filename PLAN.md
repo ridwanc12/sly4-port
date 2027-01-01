@@ -102,6 +102,7 @@ The game was made for at most 60 frames per second, and it ran at 30 to 60 on th
 | A value keeps a fixed part in each frame: memory of touched walls, direction and ground of large enemies, objects on a path, shakes and brakes in minigames (11 constants) | the value settled in half the time | the same part for each 1/60 s |
 | A turn by a part of the way in each frame, with the part stored in the object | twice as fast | the same part for each 1/60 s |
 | Fixed steps of 1/60 s: legs of large enemies, menus while the game stands still, particles after a collision | double speed | scaled with the length of the frame |
+| The springs and dampings of a rope count the part steps of its movement, not their length | ropes hang about a quarter less | the strength for the real length of a part step, the sag is within 3 % for most ropes and 7 % for the longest |
 | The progress of a roller uses a target that is one step away | 41 % longer | the step of a frame at 60, used in part |
 
 The random generator was checked too: 256 draws in 168 functions. In play, the functions that draw once in each frame are emitters that multiply with the length of the frame, the noise of lamps and picture filters, and a choice from a list. No event of the game has a fixed chance in each frame that matters, the largest difference is a wait of two frames before a choice.

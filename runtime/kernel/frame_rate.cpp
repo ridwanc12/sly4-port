@@ -167,6 +167,26 @@ void coast(PPUContext& c, GuestMemory& m) {
         if (was[i] != 0 && m.read<float>(game + kSpeeds[i]) == was[i] * 0.9f) m.write<float>(game + kSpeeds[i], was[i] * std::pow(0.9f, part));
 }
 
+// Moves the points of a rope, in part steps of about 1/180 s. The springs and dampings count the part steps and not their length.
+constexpr uint32_t kMoveRope = 0x001BC0F0, kMoveRopeOnSpu = 0x00456FB8;  // (rope), filled again for each frame
+constexpr uint32_t kPartStep = 0x14, kSprings[] = {0x1C, 0x20, 0x24}, kDamping = 0x28;
+rt::GenFn g_move_rope = nullptr, g_move_rope_on_spu = nullptr;
+
+void fit_rope(GuestMemory& m, uint32_t rope) {
+    if (vblank_hz() <= 60) return;
+    const float part = m.read<float>(rope + kPartStep) * 180;
+    for (const uint32_t at : kSprings) m.write<float>(rope + at, m.read<float>(rope + at) * part);
+    m.write<float>(rope + kDamping, 1 - std::pow(1 - m.read<float>(rope + kDamping), part));
+}
+void move_rope(PPUContext& c, GuestMemory& m) {
+    fit_rope(m, uint32_t(c.gpr[3]));
+    g_move_rope(c, m);
+}
+void move_rope_on_spu(PPUContext& c, GuestMemory& m) {
+    fit_rope(m, uint32_t(c.gpr[3]));
+    g_move_rope_on_spu(c, m);
+}
+
 // Moves the body of a character. The first step after a launch has no gravity, and a longer first step makes a higher jump. A little more speed at the
 // launch gives the curve of 60: 2.02 m instead of 1.98 m at 120.
 constexpr uint32_t kMoveBody = 0x00269860;  // (step, body)
@@ -216,6 +236,8 @@ void install_frame_rate() {
     g_coast = rt::replace_function(kCoast, coast);
     g_pull_eye = rt::replace_function(kPullEye, pull_eye);
     g_move_body = rt::replace_function(kMoveBody, move_body);
+    g_move_rope = replace(kMoveRope, move_rope);
+    g_move_rope_on_spu = replace(kMoveRopeOnSpu, move_rope_on_spu);
 }
 
 void frame_rate_tick(GuestMemory& m) {
