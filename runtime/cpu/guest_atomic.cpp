@@ -22,11 +22,12 @@ DebugWhoHook g_debug_who = nullptr;  // --watch-line
 }  // namespace
 
 LineLock g_line_locks[kLineLocks];
+std::atomic<uint64_t> g_spu_lines[1u << 19];
 
 void LineLock::wait() {
     for (;;) {
         for (int i = 0; i < 64; ++i) {
-            if (!taken_.load(std::memory_order_relaxed) && !taken_.exchange(true, std::memory_order_acquire)) return;
+            if (try_lock()) return;
             _mm_pause();
         }
         std::this_thread::yield();  // the owner lost its processor

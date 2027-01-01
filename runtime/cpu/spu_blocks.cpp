@@ -17,6 +17,26 @@ namespace sly4 {
 
 namespace {
 
+// Code is a multiple of 4 bytes. The library's memcmp is made for strings that differ early.
+bool same_code(const uint8_t* a, const uint8_t* b, uint32_t size) {
+    const auto at = [](const uint8_t* p) { return _mm256_loadu_si256(reinterpret_cast<const __m256i*>(p)); };
+    uint32_t i = 0;
+    for (; i + 128 <= size; i += 128) {
+        __m256i differ = _mm256_xor_si256(at(a + i), at(b + i));
+        for (uint32_t k = 32; k < 128; k += 32) differ = _mm256_or_si256(differ, _mm256_xor_si256(at(a + i + k), at(b + i + k)));
+        if (!_mm256_testz_si256(differ, differ)) return false;
+    }
+    for (; i + 32 <= size; i += 32)
+        if (const __m256i differ = _mm256_xor_si256(at(a + i), at(b + i)); !_mm256_testz_si256(differ, differ)) return false;
+    for (; i < size; i += 4) {
+        uint32_t x, y;
+        std::memcpy(&x, a + i, 4);
+        std::memcpy(&y, b + i, 4);
+        if (x != y) return false;
+    }
+    return true;
+}
+
 // ---------------------------------------------------------------- compiled blocks
 // Entries by a hash of their first bytes: head[hash] is 1 + the index of the first entry, and
 // next[i] chains the others.
@@ -52,7 +72,19 @@ struct BlockTable {
         return nullptr;
     }
 };
-BlockTable g_blocks, g_natives;
+BlockTable g_blocks;
+std::vector<SpuBlockEntry> g_natives;  // a handful, all longer than 8 bytes
+
+const SpuBlockEntry* find_native(const uint8_t* code, uint32_t room) {
+    if (room < 8) return nullptr;
+    uint64_t first, now;
+    std::memcpy(&now, code, 8);
+    for (const SpuBlockEntry& e : g_natives) {
+        std::memcpy(&first, e.code, 8);
+        if (first == now && e.size <= room && std::memcmp(code, e.code, e.size) == 0) return &e;
+    }
+    return nullptr;
+}
 
 // ---------------------------------------------------------------- SPU cache
 uint64_t fnv1a(const uint8_t* p, size_t n) {
@@ -93,7 +125,7 @@ uint32_t spu_block_size(const uint8_t* ls, uint32_t pc) {
 void spu_register_blocks(const SpuBlockEntry* table, size_t count) {
     for (size_t i = 0; i < count; ++i) g_blocks.add(table[i]);
 }
-void spu_register_native(const SpuBlockEntry& e) { g_natives.add(e); }
+void spu_register_native(const SpuBlockEntry& e) { g_natives.push_back(e); }
 
 size_t spu_block_count() { return g_blocks.entries.size(); }
 
@@ -133,6 +165,18 @@ uint64_t page_hash(const uint8_t* p) {
     return h;
 }
 
+// Different pages nearly always differ in these words already.
+uint64_t page_key(const uint8_t* p) {
+    uint64_t h = 1;
+    for (uint32_t i = 0; i < 4096; i += 520) {
+        uint64_t v;
+        std::memcpy(&v, p + i, 8);
+        h = (h ^ v) * 0x9E3779B97F4A7C15ull;
+        h ^= h >> 32;
+    }
+    return h;
+}
+
 SpuCodePage* page_with(const uint8_t* now) {
     const uint64_t key = page_hash(now);
     const auto find = [&]() -> SpuCodePage* {
@@ -159,13 +203,19 @@ void find_page(SPUContext& c, uint32_t page) {
     const uint32_t epoch = __atomic_load_n(&c.ls_epoch[page], __ATOMIC_SEQ_CST);
     const uint8_t* now = c.ls + page * 4096;
     SpuCodePage*(&seen)[SPUContext::kSeenPages] = c.seen_pages[page];
+    uint64_t(&keys)[SPUContext::kSeenPages] = c.seen_keys[page];
+    const uint64_t key = page_key(now);
     uint32_t i = 0;
-    while (i < SPUContext::kSeenPages - 1 && seen[i] && std::memcmp(seen[i]->image, now, 4096) != 0) ++i;
+    while (i < SPUContext::kSeenPages - 1 && seen[i] && keys[i] != key) ++i;
     SpuCodePage* p = seen[i];
-    if (!p || std::memcmp(p->image, now, 4096) != 0) p = page_with(now);
+    if (!p || keys[i] != key || !same_code(p->image, now, 4096)) p = page_with(now);
     if (!p) return;
-    for (; i; --i) seen[i] = seen[i - 1];
+    for (; i; --i) {
+        seen[i] = seen[i - 1];
+        keys[i] = keys[i - 1];
+    }
     seen[0] = p;
+    keys[0] = key;
     __atomic_store_n(&c.code_page[page], p, __ATOMIC_SEQ_CST);
     // Another thread wrote it meanwhile (ls_written_outside).
     if (__atomic_load_n(&c.ls_epoch[page], __ATOMIC_SEQ_CST) != epoch)
@@ -183,9 +233,9 @@ SpuBlockFn remember(SPUContext& c, const SpuBlockEntry& e) {
     const uint32_t page0 = c.pc >> 12, page1 = (c.pc + e.size - 1) >> 12;
     const uint32_t epoch0 = __atomic_load_n(&c.ls_epoch[page0], __ATOMIC_ACQUIRE);
     const uint32_t epoch1 = __atomic_load_n(&c.ls_epoch[page1], __ATOMIC_ACQUIRE);
-    if (std::memcmp(c.ls + c.pc, e.code, e.size) != 0) return nullptr;
+    if (!same_code(c.ls + c.pc, e.code, e.size)) return nullptr;
     c.ls_has_code(c.pc, e.size);
-    c.block_cache[(c.pc >> 2) % SPUContext::kBlockCache] = {c.pc, page0, page1, epoch0, epoch1, e.fn};
+    c.block_cache[(c.pc >> 2) % SPUContext::kBlockCache] = {c.pc, page0, page1, epoch0, epoch1, e.fn, &e};
     return e.fn;
 }
 
@@ -200,7 +250,7 @@ SpuBlockFn spu_find_block(SPUContext& c) {
     if (SpuBlockFn fn = cached_block(c)) return fn;
     const BlockTable& t = g_blocks;
     const uint32_t page = c.pc >> 12;
-    if (const SpuBlockEntry* e = g_natives.find(c.ls + c.pc, kSpuLsSize - c.pc))
+    if (const SpuBlockEntry* e = find_native(c.ls + c.pc, kSpuLsSize - c.pc))
         if (SpuBlockFn fn = remember(c, *e)) return fn;
     if (c.ls_loaded >> page & 1) find_page(c, page);
     if (SpuCodePage* p = c.code_page[page]; p != &spu_no_code) {
@@ -211,6 +261,9 @@ SpuBlockFn spu_find_block(SPUContext& c) {
             return e->fn;
         }
     }
+    // The program that was here before often comes back: a comparison instead of a search.
+    if (const SPUContext::CachedBlock& b = c.block_cache[(c.pc >> 2) % SPUContext::kBlockCache]; b.pc == c.pc && b.entry)
+        if (SpuBlockFn fn = remember(c, *b.entry)) return fn;
     const SpuBlockEntry* e = t.find(c.ls + c.pc, kSpuLsSize - c.pc);
     return e ? remember(c, *e) : nullptr;
 }

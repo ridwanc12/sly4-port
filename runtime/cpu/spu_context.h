@@ -119,9 +119,13 @@ struct SPUContext {
     uint32_t reserve_ea = 0;
     uint8_t reserve_data[128] = {};
     uint32_t llr_lost = 0;  // set (atomically) by another writer of the reserved line
+    // The line of the last getllar. Everyone who writes looks at it, so it is alone in its cache
+    // line and stays as it is when the reservation ends.
+    alignas(64) uint32_t reserve_line = ~0u;
 
     // Events and decrementer (the SPU thread / SPURS layer supplies the rest).
-    uint32_t event_mask = 0, event_stat = 0;
+    alignas(64) uint32_t event_mask = 0;
+    uint32_t event_stat = 0;
     uint32_t decrementer = 0;
     bool dec_armed = false;  // the decrementer event fires when it next goes negative
     // Interrupts (bie/bid, iret): with them on, a pending event in the mask makes the SPU
@@ -158,11 +162,13 @@ struct SPUContext {
         uint32_t pc = ~0u;
         uint32_t page0 = 0, page1 = 0, epoch0 = 0, epoch1 = 0;
         SpuBlockFn fn = nullptr;
+        const struct SpuBlockEntry* entry = nullptr;
     };
     static constexpr uint32_t kBlockCache = 4096;
     CachedBlock block_cache[kBlockCache];
     static constexpr uint32_t kSeenPages = 4;
     SpuCodePage* seen_pages[kLsPages][kSeenPages] = {};  // the last ones at each place
+    uint64_t seen_keys[kLsPages][kSeenPages] = {};       // and a few words of each, mixed
 
     SPUContext() {
         for (SpuCodePage*& p : code_page) p = &spu_no_code;

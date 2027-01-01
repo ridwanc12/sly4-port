@@ -64,11 +64,17 @@ void dma_copy(uint8_t* dst, const uint8_t* src, uint32_t size) {
 // putllc and the PPU's store-conditional take: as on the Cell (and in RPCS3), a DMA never
 // sees a line half way through an atomic update, nor tears one, so SPURS reading its
 // structures with plain gets finds them whole.
+template <bool Put>
 void copy_lines(uint8_t* dst, const uint8_t* src, GuestAddr ea, uint32_t size) {
     for (uint32_t done = 0; done < size;) {
         const uint32_t n = std::min(size - done, 128 - ((ea + done) & 127));
-        std::lock_guard<LineLock> g(guest_line_lock(ea + done));
-        dma_copy(dst + done, src + done, n);
+        LineLock& line = guest_line_lock(ea + done);
+        if constexpr (Put) {
+            std::lock_guard<LineLock> g(line);
+            dma_copy(dst + done, src + done, n);
+        } else {
+            line.read([&] { dma_copy(dst + done, src + done, n); });
+        }
         done += n;
     }
 }
@@ -87,15 +93,17 @@ bool holds_rsx(const uint8_t* p, GuestAddr ea) {
 // processor half way let the RSX run into the commands of an old frame.
 void put_lines(uint8_t* dst, const uint8_t* src, GuestAddr ea, uint32_t size) {
     if (size > 16 && !((ea | size) & 15) && holds_rsx(dst, ea)) {
-        copy_lines(dst + 16, src + 16, ea + 16, size - 16);
+        copy_lines<true>(dst + 16, src + 16, ea + 16, size - 16);
         size = 16;
     }
-    copy_lines(dst, src, ea, size);
+    copy_lines<true>(dst, src, ea, size);
 }
 
 void transfer(SPUContext& c, bool put, uint32_t lsa, uint32_t ea, uint32_t size) {
     lsa &= kSpuLsMask;
     if (lsa + size > kSpuLsSize) size = kSpuLsSize - lsa;  // never past the local store
+    if (!size) return;
+    if (put) spu_will_write(ea, size);
     uint8_t* main = c.mem->host(ea);
     GuestAddr lines[kMaxDebugLines];
     if (const int n = !put ? debug_lines_hit(ea, size, lines) : 0) {  // reads: only who and when
@@ -117,7 +125,12 @@ void transfer(SPUContext& c, bool put, uint32_t lsa, uint32_t ea, uint32_t size)
         put_lines(main, c.ls + lsa, ea, size);
         guest_range_stored(ea, size);
     } else {
-        copy_lines(c.ls + lsa, main, ea, size);
+        bool whole = !spu_wrote(ea, size);
+        if (whole) {
+            dma_copy(c.ls + lsa, main, size);
+            whole = !spu_wrote(ea, size);
+        }
+        if (!whole) copy_lines<false>(c.ls + lsa, main, ea, size);
         c.ls_written(lsa, size);
     }
 }
@@ -177,6 +190,7 @@ SpuChannelResult spu_mfc_command(SPUContext& c, uint32_t cmd) {
             c.ls_written(lsa & ~127u, 128);
             c.reserved = true;
             c.reserve_ea = line;
+            if (c.reserve_line != line) __atomic_store_n(&c.reserve_line, line, __ATOMIC_RELEASE);
             __atomic_store_n(&c.llr_lost, 0u, __ATOMIC_RELEASE);
             c.atomic_stat = kAtomicGetllarSuccess;
             return SpuChannelResult::Ok;
@@ -184,6 +198,7 @@ SpuChannelResult spu_mfc_command(SPUContext& c, uint32_t cmd) {
         case 0xB4: {  // putllc: store the line if the reservation still holds
             const uint32_t line = ea & ~127u;
             bool stored = false;
+            spu_will_write(line, 128);
             {
                 std::lock_guard<LineLock> g(guest_line_lock(line));
                 uint8_t* p = c.mem->host(line);
@@ -210,6 +225,7 @@ SpuChannelResult spu_mfc_command(SPUContext& c, uint32_t cmd) {
         }
         case 0xB0:    // putlluc
         case 0xB8: {  // putqlluc
+            spu_will_write(ea & ~127u, 128);
             {
                 std::lock_guard<LineLock> g(guest_line_lock(ea & ~127u));
                 uint8_t before[128];

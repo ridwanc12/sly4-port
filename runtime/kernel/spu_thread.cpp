@@ -37,7 +37,8 @@ void reservations_stored(GuestAddr ea, uint32_t size) {
     const size_t n = g_waiter_count.load();
     for (size_t i = 0; i < n; ++i)
         if (SpuThread* t = g_waiters[i].load())
-            if (t->ctx.reserved && t->ctx.reserve_ea >= first && t->ctx.reserve_ea < ea + size) t->reservation_lost();
+            if (const GuestAddr line = __atomic_load_n(&t->ctx.reserve_line, __ATOMIC_RELAXED); line >= first && line < ea + size)
+                t->reservation_lost();
 }
 void line_written(GuestAddr line) { reservations_stored(line, 128); }
 

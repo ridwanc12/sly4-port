@@ -85,7 +85,19 @@ SPU_SEM_BODY(rchcnt) {
     return SpuStep::Ok;
 } };
 SPU_SEM_BODY(wrch) {
-    switch (spu_write_channel(c.context(), in.ra(), c.gpr[in.rt()].pref())) {
+    // The parameters of a transfer are plain registers: every transfer writes most of them.
+    const u32 v = c.gpr[in.rt()].pref();
+    switch (in.ra()) {
+        case spu_ch::MFC_LSA: c.context().mfc.lsa = v; return SpuStep::Ok;
+        case spu_ch::MFC_EAH: c.context().mfc.eah = v; return SpuStep::Ok;
+        case spu_ch::MFC_EAL: c.context().mfc.eal = v; return SpuStep::Ok;
+        case spu_ch::MFC_Size: c.context().mfc.size = v & 0x7FFF; return SpuStep::Ok;
+        case spu_ch::MFC_TagID: c.context().mfc.tag = v & 0x1F; return SpuStep::Ok;
+        case spu_ch::MFC_WrTagMask: c.context().tag_mask = v; return SpuStep::Ok;
+        case spu_ch::MFC_WrTagUpdate: c.context().tag_update = v; return SpuStep::Ok;
+        default: break;
+    }
+    switch (spu_write_channel(c.context(), in.ra(), v)) {
         case SpuChannelResult::Ok: return SpuStep::Ok;
         case SpuChannelResult::Wait: return SpuStep::Wait;
         case SpuChannelResult::Invalid: break;
