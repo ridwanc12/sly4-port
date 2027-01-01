@@ -44,7 +44,7 @@ The numbers of an SPU are special, and the game depends on it:
 
 ## Loops written by hand
 
-The hottest loops of the geometry code (skin, normals, projection and culling) also exist as AVX2 code in `runtime/cpu/spu_native_edge.cpp`. They are 2.5 to 13 times as fast as the translated code. `spu_native_list.inl` has the address, the size and a checksum of the original code and the registers that are still needed after it. The loop is used only if the checksum is right. It gives a case back to the translated code (`SPU_NATIVE_DECLINE`) if the input is not what it was written for.
+The hottest loops of the geometry code (skin, normals, projection and culling) also exist as AVX2 code in `runtime/cpu/spu_native_edge.cpp`, and the two loops that find the outline of a body for its shadow in `spu_native_shadow.cpp`. They are 2.5 to 13 times as fast as the translated code. `spu_native_list.inl` has the address, the size and a checksum of the original code and the registers that are still needed after it. The loop is used only if the checksum is right. It gives a case back to the translated code (`SPU_NATIVE_DECLINE`) if the input is not what it was written for.
 
 The result must be equal in the whole local store and in these registers:
 

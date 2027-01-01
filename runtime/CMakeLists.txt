@@ -35,6 +35,7 @@ add_library(sly4_cpu STATIC
     cpu/spu_interpreter.cpp
     cpu/spu_native.cpp
     cpu/spu_native_edge.cpp
+    cpu/spu_native_shadow.cpp
 )
 target_link_libraries(sly4_cpu PUBLIC sly4_runtime sly4_ppu)
 # FP results depend on the rounding mode set at run time and on IEEE flags. -mfma makes
@@ -42,7 +43,7 @@ target_link_libraries(sly4_cpu PUBLIC sly4_runtime sly4_ppu)
 # which breaks fmadd/vmaddfp by one ulp); x86 CPUs have had FMA3 since 2013.
 # -fsignaling-nans keeps x * 1.0 a multiply, as in the generated SPU code (CMakeLists.txt).
 target_compile_options(sly4_cpu PRIVATE -frounding-math -fno-fast-math -ffp-contract=off ${SLY4_SNAN_FLAG} -mfma -mavx2)
-set_source_files_properties(cpu/spu_native_edge.cpp PROPERTIES COMPILE_OPTIONS "-O2")
+set_source_files_properties(cpu/spu_native_edge.cpp cpu/spu_native_shadow.cpp PROPERTIES COMPILE_OPTIONS "-O2")
 
 # LV2 kernel and HLE firmware libraries (phase 3).
 add_library(sly4_kernel STATIC

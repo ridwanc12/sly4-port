@@ -5,3 +5,5 @@
 {"project", 0x00D6D330, 0x3C8, 0x4E81636CAAAC7910ull, project, {}},
 {"cull_indices", 0x00D69748, 0x1F0, 0xE3A62FE051D0E4A0ull, cull_indices, {14, 42}},
 {"cull_small", 0x00D6D9BC, 0x2AC, 0x45BFA739C66BA413ull, cull_small, {46}},
+{"shadow_vertices", 0x00CE54E8, 0xD68, 0x64F8EC6EC90353B8ull, shadow_vertices, {45}},
+{"shadow_edges", 0x00CE6660, 0x6C8, 0x9CA801497E73F0D3ull, shadow_edges, {12, 14, 30, 31, 34, 37, 38, 39, 52, 53, 56, 57, 69}},
