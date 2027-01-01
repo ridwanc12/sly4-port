@@ -21,6 +21,7 @@ bool dev_warp(const std::string& spec);
 // gets control in the last job of --warp, then ends the run.
 bool dev_bench(const std::string& spec);     // "AFTER,SECONDS"
 bool dev_timeline(const std::string& spec);  // "AFTER,SECONDS,FILE"
+bool dev_motion_log(const std::string& file);  // the movement of the player in every frame, for tools/play/motion.py
 double dev_place_time();  // seconds since the measurement at a place began, or -1
 bool dev_profile_now();  // --ppu-profile samples only the time --bench measures, or the whole run without it
 // Calls a function of the game that has no descriptor. The arguments go to r3, r4 ...

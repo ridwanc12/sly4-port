@@ -36,6 +36,7 @@ constexpr GuestAddr kEpisodeManager = 0xF64C20;  // pointer
 constexpr GuestAddr kGame = 0xF65CA0;            // pointer
 constexpr GuestAddr kFrameTime = 0x11DE098;       // float, seconds: the step of the current frame
 constexpr GuestAddr kRefreshRate = 0x010C5A34;  // float: the game divides the VBlanks a frame took by it
+constexpr GuestAddr kHighestRate = 0x010B7AA4;  // integer, 60: the step of the game logic is never shorter than 1 / this
 constexpr GuestAddr kRefreshesPerFrame = 0x010F0E68;  // 2 in film scenes, which the game runs at 30 fps
 constexpr GuestAddr kStartJob = 0x2E0930;        // (manager, job, goal, hub, hideout, 0, 0, 0, 1)
 constexpr GuestAddr kTeleportToGoal = 0x2E0498;  // (manager, goal, 1, 0)
@@ -454,10 +455,24 @@ bool dev_timeline(const std::string& spec) {
     return !g_record.file.empty();
 }
 
+// Every frame at a place: seconds since its start, the step of the frame, position, physics state and movement of the player.
+std::FILE* g_motion = nullptr;
+void log_motion(GuestMemory& m, uint32_t game, double t) {
+    const uint32_t player = rd(m, game + kPlayer);
+    if (g_place_since < 0 || !player || !m.is_committed(player, 0x1A0)) return;
+    const uint32_t physics = rd(m, player + 0x18C), layers = rd(m, player + 8);
+    if (!physics || !layers || !m.is_committed(physics, 0x1A4)) return;
+    std::fprintf(g_motion, "%.5f,%.6f,%.4f,%.4f,%.4f,%u,%08x\n", t - g_place_since, double(m.read<float>(kFrameTime)),
+                 double(m.read<float>(player + 0x90)), double(m.read<float>(player + 0x94)), double(m.read<float>(player + 0x98)),
+                 rd(m, physics + 0x1A0) >> 28 & 7, rd(m, layers));
+}
+
+bool dev_motion_log(const std::string& file) { return (g_motion = std::fopen(file.c_str(), "w")) != nullptr; }
+
 void dev_tick(PPUContext& c, GuestMemory& m) {
     static const float refresh = m.read<float>(kRefreshRate);
-    if (vblank_hz() > 60) m.write<float>(kRefreshRate, float(vblank_hz()));
-    if (!g_log && g_warps.empty() && g_bench.after < 0 && g_record.after < 0) return;
+    if (vblank_hz() != 60) m.write<float>(kRefreshRate, float(vblank_hz())), m.write<uint32_t>(kHighestRate, 1000);
+    if (!g_log && !g_motion && g_warps.empty() && g_bench.after < 0 && g_record.after < 0) return;
     static bool told = false;
     if (!told) SLY4_INFO("dev: refresh rate %g, now %g", double(refresh), vblank_hz());
     told = true;
@@ -486,6 +501,7 @@ void dev_tick(PPUContext& c, GuestMemory& m) {
     const uint32_t jobs = rd(m, mgr + 28), count = rd(m, mgr + 32);
     if (!jobs || !count || count > 500) return;
     if (g_log) log_player(m, game, t);
+    if (g_motion) log_motion(m, game, t);
     if (g_log && !g_listed) {
         g_listed = true;
         for (uint32_t i = 0; i < count; ++i)
