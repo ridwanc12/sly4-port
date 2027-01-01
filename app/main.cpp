@@ -126,6 +126,10 @@ void register_spu_code();             // gen_firmware.cpp (generated/spu, when p
 }
 #endif
 
+#ifdef SLY4_PROFILE_RECORD
+extern "C" int __llvm_profile_write_file(void);  // of the compiler's library, see tools/tune.sh
+#endif
+
 namespace {
 
 constexpr const char* kTitle = "Sly Cooper: Thieves in Time";
@@ -579,6 +583,9 @@ void keep_freeze(const std::string& dir) {
     if (!g_freeze_dir.empty() && !g_log_file.empty())
         std::filesystem::copy_file(g_log_file, g_freeze_dir + "/log.txt", std::filesystem::copy_options::overwrite_existing, ec);
     if (code) tell_failure();
+#ifdef SLY4_PROFILE_RECORD
+    __llvm_profile_write_file();
+#endif
     std::_Exit(code);
 }
 

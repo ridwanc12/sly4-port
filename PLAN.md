@@ -130,6 +130,7 @@ tools/build.sh conf
 |---|---|
 | `tools/build.sh [conf]` | Build, `LIGHT=1` while a game runs on the PC |
 | `tools/check.sh [SEED]` | All accuracy checks, about a minute |
+| `tools/tune.sh` | Plays six places, counts which way the code goes, and builds the program again with these counts |
 | `tools/play/run.sh NAME SECONDS [options]` | One hidden run |
 | `tools/play/tourplaces.sh NAME JOB...` | Five places in each job with the sound, about 100 s for a job |
 | `tools/play/story.sh NAME [LAST]` | The whole story on one save, with every goal, goes on after a crash |

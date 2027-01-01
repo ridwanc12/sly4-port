@@ -55,6 +55,14 @@ tools/setup.sh "D:/path/to/your/PS3_GAME"
 
 It checks your files, downloads the compiler and a few free libraries, translates the game and builds it. If something is missing it tells you what, and you can just run it again. On a Ryzen 5 3600 the whole thing takes less than 10 minutes.
 
+**4. Make it faster (optional).** Close your other games, then run:
+
+```bash
+tools/tune.sh
+```
+
+It plays six places of the game by itself, hidden and without sound, and notes which parts of the code run most. Then it builds the game again with these notes. This takes about 15 minutes, and afterwards a frame needs about 10 % less time.
+
 Everything made from your copy stays in folders that git ignores. Don't upload those folders or the finished program, because they contain the game's code.
 
 ## Playing

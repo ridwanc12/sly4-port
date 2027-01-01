@@ -31,6 +31,17 @@ add_compile_options(-Wall -Wextra -Wno-mismatched-tags -Wno-unused-parameter -Wn
 # register from before the iohl that completed it.
 add_compile_options(-fno-strict-aliasing)
 
+# tools/tune.sh: "record" counts which way the code goes while the game runs, "use" compiles with these counts.
+set(SLY4_PROFILE "off" CACHE STRING "Tuning from a recorded session: off, record or use")
+set(SLY4_PROFILE_DATA "${CMAKE_SOURCE_DIR}/work/play.profdata" CACHE FILEPATH "The counts for SLY4_PROFILE=use")
+if(SLY4_PROFILE STREQUAL "record")
+    add_compile_options(-fprofile-generate)
+    add_link_options(-fprofile-generate)
+elseif(SLY4_PROFILE STREQUAL "use" AND EXISTS "${SLY4_PROFILE_DATA}")
+    add_compile_options("-fprofile-use=${SLY4_PROFILE_DATA}" -Wno-backend-plugin)
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${SLY4_PROFILE_DATA}")
+endif()
+
 add_subdirectory(runtime)
 add_subdirectory(recomp)
 
