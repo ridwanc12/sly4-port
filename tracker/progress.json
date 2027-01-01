@@ -1,5 +1,5 @@
 {
- "now": "Stage 1, the last checks: the last door and the rare freeze in job 10. After that comes your short test.",
+ "now": "Stage 1, the last step: your short test. The program now also keeps the evidence if the rare freeze ever comes back.",
  "goals": {
   "done": "716 of 716",
   "note": "The test starts and completes them. Most are not solved the way a player does it."
@@ -235,6 +235,18 @@
   }
  ],
  "log": [
+  [
+   "2026-12-31",
+   "If the game ever stands still while you play, just close it: the program keeps the log and its state in data/freeze. Tested with a freeze on purpose, normal ends write nothing."
+  ],
+  [
+   "2026-12-31",
+   "Job 10 ran 10 more times without the rare freeze. Its cause is still not proven."
+  ],
+  [
+   "2026-12-31",
+   "The last door works too: the player crawls in through the hole, reaches it and the next area loads. All 24 doors of the jobs are proven. The earlier tests placed the player inside the tunnel, where the crawl cannot start."
+  ],
   [
    "2026-12-31",
    "One hour in one session with the memory fixes: 12 places, no crash and no freeze. The same place six times in a row: memory levels off, and only textures grow a little until their fixed limit."
