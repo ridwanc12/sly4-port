@@ -16,6 +16,7 @@ SLY4_SPU_INLINE uint32_t quad(uint32_t a) { return a & kSpuLsMask & ~15u; }
 SLY4_SPU_INLINE __m128i raw(const uint8_t* ls, uint32_t a) {
     return _mm_loadu_si128(reinterpret_cast<const __m128i*>(ls + quad(a)));
 }
+SLY4_SPU_INLINE __m128i load16(const uint8_t* p) { return _mm_loadu_si128(reinterpret_cast<const __m128i*>(p)); }
 SLY4_SPU_INLINE I8 raw2(const uint8_t* ls, uint32_t a, uint32_t b) {
     return _mm256_inserti128_si256(_mm256_castsi128_si256(raw(ls, a)), raw(ls, b), 1);
 }
@@ -114,4 +115,5 @@ SLY4_SPU_INLINE void add_words(SpuReg& r, uint32_t n) {
 namespace sly4 {
 SLY4_SPU_CC SpuStep shadow_vertices(uint8_t* ls, SPUContext& x, uint64_t n, uint32_t at);
 SLY4_SPU_CC SpuStep shadow_edges(uint8_t* ls, SPUContext& x, uint64_t n, uint32_t at);
+SLY4_SPU_CC SpuStep behind_volumes(uint8_t* ls, SPUContext& x, uint64_t n, uint32_t at);
 }  // namespace sly4

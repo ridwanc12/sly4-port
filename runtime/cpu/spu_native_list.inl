@@ -11,3 +11,4 @@
 {"pack_vertices", 0x00D6CFD0, 0x10C, 0x369EBEC304198FDEull, pack_vertices, {}},
 {"unpack_normal", 0x00D6E7BC, 0x6C, 0x7ADC7EA02F2529EBull, unpack_normal, {}},
 {"unpack_tangent", 0x00D6E908, 0x64, 0x21C9CC63B795FB74ull, unpack_tangent, {}},
+{"behind_volumes", 0x00D01E10, 0x4C0, 0x7F2CCF5E25BE95B1ull, behind_volumes, {7, 81}},

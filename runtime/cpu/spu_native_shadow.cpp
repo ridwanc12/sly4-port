@@ -14,7 +14,6 @@ namespace {
 
 SLY4_SPU_INLINE F4 guest_order(const SpuReg& r) { return _mm_castsi128_ps(_mm_shuffle_epi32(vq(r), 0x1B)); }
 SLY4_SPU_INLINE F8 both(F4 v) { return _mm256_set_m128(v, v); }
-SLY4_SPU_INLINE __m128i load16(const uint8_t* p) { return _mm_loadu_si128(reinterpret_cast<const __m128i*>(p)); }
 
 // ---------------------------------------------------------------- vertices
 struct Bone {
