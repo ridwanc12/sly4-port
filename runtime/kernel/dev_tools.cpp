@@ -13,6 +13,8 @@
 #include <bit>
 #include <chrono>
 #include <cinttypes>
+#include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <deque>
@@ -47,6 +49,7 @@ constexpr GuestAddr kFindObject = 0xD6A28;      // (hash of the name)
 constexpr GuestAddr kToc = 0xF50800;
 constexpr uint32_t kJobSize = 536;
 constexpr uint32_t kCoins = 0x70;      // in the save slot
+constexpr uint32_t kPlayer = 0x1078;
 constexpr uint32_t kGoalName = 0xA00;  // hash of the goal's name
 
 struct Warp {
@@ -58,6 +61,7 @@ struct Warp {
     bool hub = false, hideout = false;  // the free world or the hideout of the job's episode
     uint32_t object = 0;  // to the object with this name hash in the level that is loaded
     float distance = 1.9f;  // from that object, in metres
+    std::vector<float> position;  // to this position, with an angle around the vertical axis in degrees
     int coins = -1;       // or gives the player this many coins
     double at = -1;
     bool after_place = false;  // at counts from the start of the measurement at the place before
@@ -127,9 +131,15 @@ uint32_t call(PPUContext& c, GuestMemory& m, GuestAddr fn, std::initializer_list
 
 uint32_t save_slot(GuestMemory& m, uint32_t game) { return game + m.read<uint8_t>(game + 0x1070) * 0xFD8; }
 
+void place_player(PPUContext& c, GuestMemory& m, uint32_t player, uint32_t matrix) {
+    constexpr uint32_t kPlaced = 0x54;
+    call(c, m, kSetTransform, {player, matrix});
+    call(c, m, rd(m, rd(m, rd(m, player) + kPlaced)), {player, matrix});
+}
+
 // Puts the player in front of an object. Safes are usable then.
 bool go_to_object(PPUContext& c, GuestMemory& m, uint32_t game, uint32_t name, float distance) {
-    constexpr uint32_t kPlayer = 0x1078, kMatrix = 0x60, kPlaced = 0x54;
+    constexpr uint32_t kMatrix = 0x60;
     const uint32_t object = call(c, m, kFindObject, {name}), player = rd(m, game + kPlayer);
     if (!object || !player) return false;
     m.write<uint32_t>(kSafesUsable, 1);
@@ -137,8 +147,18 @@ bool go_to_object(PPUContext& c, GuestMemory& m, uint32_t game, uint32_t name, f
     for (uint32_t i = 0; i < 64; i += 4) m.write<uint32_t>(matrix + i, rd(m, object + kMatrix + i));
     for (uint32_t i = 0; i < 12; i += 4)
         m.write<float>(matrix + 0x30 + i, m.read<float>(matrix + 0x30 + i) + distance * m.read<float>(matrix + 0x20 + i));
-    call(c, m, kSetTransform, {player, matrix});
-    call(c, m, rd(m, rd(m, rd(m, player) + kPlaced)), {player, matrix});
+    place_player(c, m, player, matrix);
+    return true;
+}
+
+bool go_to_position(PPUContext& c, GuestMemory& m, uint32_t game, const std::vector<float>& to) {
+    const uint32_t player = rd(m, game + kPlayer);
+    if (!player) return false;
+    const float angle = to[3] * 0.0174532925f, s = std::sin(angle), k = std::cos(angle);
+    const float matrix[16] = {k, 0, -s, 0, 0, 1, 0, 0, s, 0, k, 0, to[0], to[1], to[2], 0};
+    const uint32_t at = uint32_t(c.gpr[1]) - 0x1C0;
+    for (uint32_t i = 0; i < 16; ++i) m.write<float>(at + i * 4, matrix[i]);
+    place_player(c, m, player, at);
     return true;
 }
 
@@ -149,6 +169,24 @@ int find_job(GuestMemory& m, uint32_t jobs, uint32_t count, const std::string& w
     for (uint32_t i = 0; i < count; ++i)
         if (_stricmp(text(m, jobs + i * kJobSize).c_str(), want.c_str()) == 0) return int(i);
     return -1;
+}
+
+// Position, physics state (1 ground, 2 air, 3 climb, 4 crawl) and movement of the player, once a second while they change.
+void log_player(GuestMemory& m, uint32_t game, double t) {
+    static double next = 0;
+    static std::string before;
+    if (t < next) return;
+    next = t + 1;
+    const uint32_t player = rd(m, game + kPlayer);
+    if (!player || !m.is_committed(player, 0x1A0)) return;
+    const uint32_t physics = rd(m, player + 0x18C), layers = rd(m, player + 8);
+    if (!physics || !layers || !m.is_committed(physics, 0x1A4) || !m.is_committed(layers, 4)) return;
+    char line[120];
+    std::snprintf(line, sizeof(line), "player at %.1f/%.1f/%.1f, state %u, movement %08x", double(m.read<float>(player + 0x90)),
+                  double(m.read<float>(player + 0x94)), double(m.read<float>(player + 0x98)), rd(m, physics + 0x1A0) >> 28 & 7, rd(m, layers));
+    if (before == line) return;
+    before = line;
+    SLY4_INFO("dev: %.1f s %s", t, line);
 }
 
 // Processor time of each host thread since the last call, in percent of one core. Listing
@@ -329,6 +367,9 @@ bool dev_warp(const std::string& spec) {
             char* rest = nullptr;
             w.object = uint32_t(std::strtoul(item.c_str() + colon + 4, &rest, 16));
             if (*rest == '/') w.distance = std::strtof(rest + 1, nullptr);
+        } else if (colon < at && item.compare(colon + 1, 4, "pos_") == 0) {
+            w.position.assign(4, 0.0f);
+            if (std::sscanf(item.c_str() + colon + 5, "%f/%f/%f/%f", &w.position[0], &w.position[1], &w.position[2], &w.position[3]) < 3) return false;
         }
         else if (colon < at && item.compare(colon + 1, 6, "coins_") == 0) w.coins = std::atoi(item.c_str() + colon + 7);
         else if (colon < at && item.compare(colon + 1, at - colon - 1, "hideout") == 0) w.hideout = true;
@@ -441,6 +482,7 @@ void dev_tick(PPUContext& c, GuestMemory& m) {
     if (!mgr || !game) return;
     const uint32_t jobs = rd(m, mgr + 28), count = rd(m, mgr + 32);
     if (!jobs || !count || count > 500) return;
+    if (g_log) log_player(m, game, t);
     if (g_log && !g_listed) {
         g_listed = true;
         for (uint32_t i = 0; i < count; ++i)
@@ -500,8 +542,9 @@ void dev_tick(PPUContext& c, GuestMemory& m) {
     if (w.restart) g_place.name = std::to_string(g_job_running) + ":restart";
     if (!w.job.empty()) g_place.name = w.job + (w.hub ? " hub" : w.hideout ? " hideout" : " start");
     if (w.object) g_place.name = w.job.empty() ? "object" : w.job;
+    if (!w.position.empty()) g_place.name = "position";
     if (w.coins >= 0) g_place.name = "coins";
-    g_place.from = t + (w.object || w.coins >= 0 ? 0.5 : kPlaceSettles);
+    g_place.from = t + (w.object || w.coins >= 0 || !w.position.empty() ? 0.5 : kPlaceSettles);
     g_ready_at = -1;
     g_jump_at = t;
     g_loading_seen = false;
@@ -514,6 +557,10 @@ void dev_tick(PPUContext& c, GuestMemory& m) {
     }
     if (w.object) {
         SLY4_INFO("dev: %.1f s to the object h_%08x: %s", t, w.object, go_to_object(c, m, game, w.object, w.distance) ? "called" : "not found");
+        return;
+    }
+    if (!w.position.empty()) {
+        SLY4_INFO("dev: %.1f s to the position: %s", t, go_to_position(c, m, game, w.position) ? "called" : "no player");
         return;
     }
     if (w.coins >= 0) {
