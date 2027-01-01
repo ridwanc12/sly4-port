@@ -49,7 +49,7 @@ A store still writes all 16 bytes. A load of 16 bytes right after a store of a p
 
 ## What an instruction does
 
-`runtime/cpu/spu_semantics.h` has one inline function for each instruction, for the interpreter and for the translated blocks. The unpacker of the game proves the interpreter: 2,000 packed blocks from `Sly4.psarc` come out equal to a normal zlib. `sly4_spudiff` compares each translated block with the interpreter from random states. A word of a register may differ only if the block left it as it was. The unit tests compare each shorter form with the interpreter.
+`runtime/cpu/spu_semantics.h` has one inline function for each instruction, for the interpreter and for the translated blocks. The unpacker of the game proves the interpreter: 2,000 packed blocks from `Sly4.psarc` come out equal to a normal zlib. `sly4_spudiff` compares each translated block with the interpreter from random states. At each channel instruction a device of the test reads and changes the whole local store, as a copy could. A word of a register may differ only if the block left it as it was. The unit tests compare each shorter form with the interpreter.
 
 The numbers of an SPU are special, and the game depends on it:
 
@@ -63,6 +63,7 @@ The numbers of an SPU are special, and the game depends on it:
 - `putllc` writes only the bytes that the SPU changed. The PPU may write other bytes of the same line with normal stores at the same time. Without this, the task queue of the physics lost entries and the game stopped.
 - A copy goes in steps of 16 bytes, so that no other thread sees half of a command.
 - An SPU that waits for a change of a line sleeps until somebody writes to it.
+- A block tells the compiler that only it uses the local store, so that values stay in registers. This is not true at a channel instruction, which can start a copy. There `share_ls` finishes all stores and makes the block load again.
 
 `runtime/kernel/spu_thread.cpp` has the threads and groups, `runtime/cpu/spu_channels.cpp` the copies, mailboxes, signals, timers and interrupts.
 

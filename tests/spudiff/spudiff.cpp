@@ -5,8 +5,9 @@
 //       Every compiled block runs from random states (all 128 registers and the local
 //       store random, the block's code at a random address) once in the interpreter and once
 //       compiled; registers, local store, PC, channel state and the instruction count
-//       must match, except for registers that the block leaves out. Blocks that start DMA or use the decrementer (which depends on the
-//       clock) are set aside, as are cases where a store overwrites the block itself.
+//       must match, except for registers that the block leaves out. Copies go to a device
+//       of the test, which uses the whole local store. Blocks that use the decrementer (which
+//       depends on the clock) are set aside, as are cases where a store overwrites the block itself.
 //   sly4_spudiff --oracle --spu-elf <EDGE zlib .elf> --psarc <Sly4.psarc> [--blocks 200]
 //       The game's inflate (sly4_recomp spu-oracle) run with the compiled blocks.
 #include <algorithm>
@@ -33,23 +34,50 @@ using namespace sly4;
 
 namespace {
 
-// Mailboxes, signals and events: every read gets the next value of a counter, so the
-// interpreter and the compiled block see the same sequence.
+// Copies, mailboxes, signals and events. Every read gets the next value of a counter, so the interpreter
+// and the compiled block see the same sequence. Each use also reads the whole local store and changes all
+// of it except the code: a store that comes too late or a value that was kept too long makes a difference.
 struct StubIo : SpuIo {
     uint32_t next = 0x1000;
-    SpuChannelResult read(SPUContext&, uint32_t, uint32_t& v) override {
-        v = next++;
+    uint32_t code_first = 0, code_end = 0;
+    uint64_t seen = 0;
+
+    void use_local_store(SPUContext& c, uint32_t ch, uint32_t value) {
+        seen = (seen ^ ch ^ uint64_t(value) << 8) * 0x9E3779B97F4A7C15ull;
+        const uint64_t change = 0x0101010101010101ull * (1 + next % 200);
+        uint64_t sum = 0;
+        for (uint32_t a = 0; a < kSpuLsSize; a += 8) {
+            uint64_t v;
+            std::memcpy(&v, c.ls + a, 8);
+            sum += v * (2 * uint64_t(a) + 1);
+            if (a + 8 > code_first && a < code_end) continue;
+            v ^= change;
+            std::memcpy(c.ls + a, &v, 8);
+        }
+        seen += sum;
+        ++next;
+    }
+    SpuChannelResult read(SPUContext& c, uint32_t ch, uint32_t& v) override {
+        v = next;
+        use_local_store(c, ch, 0);
         return SpuChannelResult::Ok;
     }
-    SpuChannelResult write(SPUContext&, uint32_t, uint32_t) override { return SpuChannelResult::Ok; }
-    uint32_t count(SPUContext&, uint32_t) override { return 1; }
+    SpuChannelResult write(SPUContext& c, uint32_t ch, uint32_t v) override {
+        use_local_store(c, ch, v);
+        if (ch == spu_ch::MFC_Cmd) c.atomic_stat = next & 7;
+        return SpuChannelResult::Ok;
+    }
+    uint32_t count(SPUContext& c, uint32_t ch) override {
+        use_local_store(c, ch, 0);
+        return 1;
+    }
 };
 
-// DMA (MFC_Cmd) needs main memory; the decrementer reads the host clock.
+// The decrementer reads the host clock.
 bool comparable(const SpuBlockEntry& e) {
     for (uint32_t i = 0; i < e.size; i += 4) {
         const spu::Insn in = spu::decode(load_be<uint32_t>(e.code + i));
-        if (in.op == spu::Op::wrch && (in.ra() == spu_ch::MFC_Cmd || in.ra() == spu_ch::WrDec)) return false;
+        if (in.op == spu::Op::wrch && in.ra() == spu_ch::WrDec) return false;
         if (in.op == spu::Op::rdch && in.ra() == spu_ch::RdDec) return false;
     }
     return true;
@@ -68,7 +96,7 @@ void copy_state(const Run& from, Run& to) {
     to.c = from.c;
     to.c.ls = to.ls->data;
     to.c.io = &to.io;
-    to.io.next = from.io.next;
+    to.io = from.io;
 }
 
 // The interpreter for as many instructions as the compiled block ran, loops included,
@@ -110,7 +138,7 @@ const char* diff(const Run& start, const Run& a, const Run& b) {
         a.c.tag_update != b.c.tag_update || a.c.atomic_stat != b.c.atomic_stat)
         return "MFC";
     if (a.c.event_mask != b.c.event_mask || a.c.event_stat != b.c.event_stat || a.c.irq != b.c.irq) return "events";
-    if (a.io.next != b.io.next) return "channels";
+    if (a.io.next != b.io.next || a.io.seen != b.io.seen) return "local store at a channel instruction";
     return nullptr;
 }
 
@@ -140,6 +168,8 @@ int blocks(int argc, char** argv) {
             }
             const uint32_t pc = uint32_t(rng() % ((kSpuLsSize - e.size) / 4 + 1)) * 4;
             std::memcpy(start.ls->data + pc, e.code, e.size);
+            start.io.code_first = pc;
+            start.io.code_end = pc + e.size;
             start.c = SPUContext{};
             for (SpuReg& r : start.c.gpr) r.d[0] = rng(), r.d[1] = rng();
             // Half the cases with small register values, so compares and branches go both ways.
@@ -188,7 +218,7 @@ int blocks(int argc, char** argv) {
             }
         }
     }
-    SLY4_INFO("%zu compiled blocks; %zu left out (DMA or decrementer)", count, skipped_blocks);
+    SLY4_INFO("%zu compiled blocks; %zu left out (decrementer)", count, skipped_blocks);
     SLY4_INFO("%zu cases compared: %zu equal, %zu different; %zu cases where the block rewrote itself", compared,
               equal, different, skipped_cases);
     SLY4_INFO("%.1f words of registers left out in each case", double(g_left_out) / double(std::max<size_t>(compared, 1)));

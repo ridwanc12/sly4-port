@@ -174,6 +174,7 @@ void run_list(SPUContext& c, uint32_t tag) {
 }  // namespace
 
 SpuChannelResult spu_mfc_command(SPUContext& c, uint32_t cmd) {
+    if (!c.mem) [[unlikely]] return c.io ? c.io->write(c, spu_ch::MFC_Cmd, cmd) : SpuChannelResult::Invalid;  // in sly4_spudiff
     const uint32_t lsa = c.mfc.lsa, ea = c.mfc.eal, size = c.mfc.size;
     timeline::event(timeline::Kind::SpuDma, c.pc, uint64_t(cmd) << 32 | size, uint64_t(lsa) << 32 | ea);
     switch (cmd) {

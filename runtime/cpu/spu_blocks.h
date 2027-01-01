@@ -101,6 +101,9 @@ struct SpuBlockState {
         ls_write_quad(ls, a, r);
     }
     SLY4_SPU_INLINE SPUContext& context() { return ctx; }
+    // __restrict says that only the block uses the local store, but copies and other threads do too. Here
+    // the compiler finishes all stores and forgets what it has loaded.
+    SLY4_SPU_INLINE void share_ls() const { asm volatile("" : : "r"(ls) : "memory"); }
 };
 
 struct SpuBlockEntry {

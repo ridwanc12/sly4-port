@@ -6,6 +6,8 @@
 #include <cstring>
 #include <memory>
 
+#include "cpu/spu_blocks.h"
+#include "cpu/spu_channels.h"
 #include "cpu/spu_interpreter.h"
 #include "cpu/spu_semantics.h"
 #include "spu/spu_decoder.h"
@@ -294,4 +296,52 @@ TEST(spu_double_float) {
     CHECK(s.c.gpr[9].u64(0) == ~0ull && s.c.gpr[9].u64(1) == ~0ull);
     s.ri7(Op::dftsv, 9, 8, 0x08);  // +0 only
     CHECK(s.c.gpr[9].u64(1) == 0);
+}
+
+namespace {
+
+// Another device that uses the local store during a channel write, as a copy does.
+struct CopyIo : SpuIo {
+    uint8_t* ls = nullptr;
+    uint8_t seen = 0;
+    SpuChannelResult read(SPUContext&, uint32_t, uint32_t&) override { return SpuChannelResult::Ok; }
+    SpuChannelResult write(SPUContext&, uint32_t, uint32_t) override {
+        seen = ls[0x200];
+        std::memset(ls + 0x100, 0x22, 16);
+        return SpuChannelResult::Ok;
+    }
+    uint32_t count(SPUContext&, uint32_t) override { return 1; }
+};
+
+[[gnu::noinline]] void block_with_copy(uint8_t* __restrict ls, SPUContext& __restrict x) {
+    using namespace spusem;
+    using spu::Insn;
+    using spu::Op;
+    SpuBlockState c(x, ls);
+    c.load<6, 7, 9>();
+    op<Op::lqa>(c, Insn{Op::lqa, 0x30802005});    // $5 from 0x100
+    op<Op::stqa>(c, Insn{Op::stqa, 0x20804006});  // $6 to 0x200
+    op<Op::wrch>(c, Insn{Op::wrch, 0x21A00E07});  // $7 to the mailbox
+    op<Op::lqa>(c, Insn{Op::lqa, 0x30802008});    // $8 from 0x100
+    op<Op::stqa>(c, Insn{Op::stqa, 0x20804009});  // $9 to 0x200
+    c.save<5, 8>();
+}
+
+}  // namespace
+
+// The compiler must not keep local store in registers, or leave out a store, across a channel instruction.
+TEST(spu_blocks_share_local_store_with_copies) {
+    auto ls = std::make_unique<SpuLocalStore>();
+    auto x = std::make_unique<SPUContext>();
+    CopyIo io;
+    io.ls = x->ls = ls->data;
+    x->io = &io;
+    std::memset(ls->data + 0x100, 0x11, 16);
+    std::memset(x->gpr[6].b, 0x33, 16);
+    std::memset(x->gpr[9].b, 0x44, 16);
+    block_with_copy(ls->data, *x);
+    CHECK_EQ(io.seen, uint8_t(0x33));
+    CHECK_EQ(x->gpr[5].b[0], uint8_t(0x11));
+    CHECK_EQ(x->gpr[8].b[0], uint8_t(0x22));
+    CHECK_EQ(ls->data[0x200], uint8_t(0x44));
 }

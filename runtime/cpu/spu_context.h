@@ -220,6 +220,7 @@ struct SPUContext {
         if (ls_code[(a & kSpuLsMask) >> 7]) [[unlikely]] spu_store_over_code(*this, a);
     }
     SPUContext& context() { return *this; }
+    void share_ls() const {}  // for SpuBlockState
     // Must the events be looked at before the next block? The list stall event (0x2) comes from
     // this SPU's own transfers. Every other one can come from outside or from the clock.
     bool interrupt_possible() const { return irq && ((event_mask & ~0x2u) || (event_stat & event_mask)); }

@@ -68,7 +68,10 @@ SPU_SEM_BODY(stopd) {
 // ---------------------------------------------------------------- channels and SPRs
 SPU_SEM_BODY(rdch) {
     u32 v = 0;
-    switch (spu_read_channel(c.context(), in.ra(), v)) {
+    c.share_ls();
+    const SpuChannelResult result = spu_read_channel(c.context(), in.ra(), v);
+    c.share_ls();
+    switch (result) {
         case SpuChannelResult::Ok: break;
         case SpuChannelResult::Wait: return SpuStep::Wait;
         case SpuChannelResult::Invalid: return SpuStep::Invalid;
@@ -80,7 +83,9 @@ SPU_SEM_BODY(rdch) {
 } };
 SPU_SEM_BODY(rchcnt) {
     SpuReg r{};
+    c.share_ls();
     r.u32(0) = spu_channel_count(c.context(), in.ra());
+    c.share_ls();
     c.gpr[in.rt()] = r;
     return SpuStep::Ok;
 } };
@@ -97,7 +102,10 @@ SPU_SEM_BODY(wrch) {
         case spu_ch::MFC_WrTagUpdate: c.context().tag_update = v; return SpuStep::Ok;
         default: break;
     }
-    switch (spu_write_channel(c.context(), in.ra(), v)) {
+    c.share_ls();
+    const SpuChannelResult result = spu_write_channel(c.context(), in.ra(), v);
+    c.share_ls();
+    switch (result) {
         case SpuChannelResult::Ok: return SpuStep::Ok;
         case SpuChannelResult::Wait: return SpuStep::Wait;
         case SpuChannelResult::Invalid: break;
