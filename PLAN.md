@@ -78,7 +78,7 @@ One change at a time, old and new program in turn. A change stays only if it is 
 
 | Number | Method | Result in other ports |
 |---|---|---|
-| 1 | Cheaper SPU transfers and block searches (branch `wip/spu-transfers`) | part of the SPU runtime cuts of inFAMOUS 2 |
+| 1 | Cheaper SPU transfers and block searches | part of the SPU runtime cuts of inFAMOUS 2. Done here: copies without locks and a faster search for code |
 | 2 | Heaviest SPU jobs as C++ with AVX2, equal byte for byte | inFAMOUS 2: 45 to 54 fps on 4 cores |
 | 3 | Better order and spread of the SPU jobs, so that the main thread waits less | Ascension-R: 17 to 32 % more |
 | 4 | Keep vertices that do not change on the card, skip repeated state | Killzone: 13 to 15 % less graphics thread time |
