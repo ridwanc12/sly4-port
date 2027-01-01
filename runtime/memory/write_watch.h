@@ -21,4 +21,19 @@ private:
     std::vector<uint64_t> page_ = std::vector<uint64_t>(GuestMemory::kSize / 4096);  // when it was found written
 };
 
+// The writes to resting pages (rest_pages), for one thread. An answer costs no call of Windows.
+class RestWatch {
+public:
+    // Learns of the writes since the last call and names their pages.
+    const std::vector<GuestAddr>& refresh();
+    uint64_t now() const { return clock_; }
+    // True if no page of [ea, ea + size) was written after `since`, when all of them rested.
+    bool untouched(GuestAddr ea, uint32_t size, uint64_t since) const;
+
+private:
+    uint64_t clock_ = 1;
+    std::vector<GuestAddr> written_;
+    std::vector<uint64_t> page_ = std::vector<uint64_t>(GuestMemory::kSize / 4096);  // when it was written last
+};
+
 }  // namespace sly4

@@ -29,4 +29,22 @@ bool WriteWatch::written_since(GuestMemory& m, GuestAddr ea, uint32_t size, uint
     return written;
 }
 
+const std::vector<GuestAddr>& RestWatch::refresh() {
+    if (!take_touched(written_)) {
+        written_.clear();
+        return written_;
+    }
+    ++clock_;
+    for (const GuestAddr ea : written_) page_[ea / 4096] = clock_;
+    return written_;
+}
+
+bool RestWatch::untouched(GuestAddr ea, uint32_t size, uint64_t since) const {
+    if (since == clock_) return true;
+    const uint64_t last = (uint64_t(ea) + size - 1) / 4096;
+    for (uint64_t p = ea / 4096; p <= last; ++p)
+        if (page_[p] > since) return false;
+    return true;
+}
+
 }  // namespace sly4

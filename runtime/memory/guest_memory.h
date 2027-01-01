@@ -101,6 +101,10 @@ void untrack_writes(GuestAddr addr, uint32_t size);    // the renderer writes it
 void before_host_write(GuestAddr addr, uint32_t size);  // kernel-mode writes (ReadFile)
 void before_host_write(const void* host, uint64_t size);  // the same, by host pointer (none if not guest memory)
 bool take_written(std::vector<std::pair<GuestAddr, uint32_t>>& out);  // ranges written since the last call
+// Whole pages that stayed the same for some time: read-only as well, until the first write to one, by anyone. That write
+// lands as usual, and take_touched names the page no later than that.
+bool rest_pages(GuestAddr addr, uint32_t size);
+bool take_touched(std::vector<GuestAddr>& pages);  // pages that no longer rest, since the last call
 // While alive, this thread's writes to tracked pages pass without ending any tracking.
 struct HostWriteScope {
     HostWriteScope();

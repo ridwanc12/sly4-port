@@ -127,6 +127,60 @@ TEST(guest_memory_tracked_writes) {
     CHECK_EQ(mem.read<uint32_t>(0x50000), 2u);
 }
 
+// A page that rests names itself at the first write, also beside or under a tracked range, and for writes of the kernel.
+TEST(guest_memory_resting_pages) {
+    static GuestMemory mem;
+    CHECK(mem.reserve());
+    CHECK(mem.commit(0x60000, 0x5000, Protection::ReadWrite));
+    install_guest_fault_handler(mem);
+    std::vector<GuestAddr> pages;
+    std::vector<std::pair<GuestAddr, uint32_t>> written;
+    take_touched(pages);
+    take_written(written);
+    CHECK(!rest_pages(0x70000, 0x1000));  // no memory there
+    CHECK(rest_pages(0x60000, 0x3000));
+    CHECK(!take_touched(pages));
+    mem.write<uint32_t>(0x61004, 7);
+    CHECK_EQ(mem.read<uint32_t>(0x61004), 7u);
+    CHECK(take_touched(pages));
+    CHECK_EQ(pages.size(), size_t(1));
+    CHECK_EQ(pages[0], 0x61000u);
+    mem.write<uint32_t>(0x61008, 8);  // rests no longer
+    CHECK(!take_touched(pages));
+    // Tracking that ends leaves a resting page read-only, and the other way round.
+    track_writes(0x60000, 0x1000);
+    untrack_writes(0x60000, 0x1000);
+    mem.write<uint32_t>(0x60000, 1);
+    CHECK(take_touched(pages));
+    track_writes(0x62000, 0x800);
+    mem.write<uint32_t>(0x62C00, 5);  // beside the range
+    CHECK(take_touched(pages));
+    CHECK(!take_written(written));
+    mem.write<uint32_t>(0x62000, 6);
+    CHECK(take_written(written));
+    CHECK_EQ(mem.read<uint32_t>(0x62C00), 5u);
+    CHECK_EQ(mem.read<uint32_t>(0x62000), 6u);
+    rest_pages(0x63000, 0x2000);
+    before_host_write(0x63FFF, 2);
+    CHECK(take_touched(pages));
+    CHECK_EQ(pages.size(), size_t(2));
+    rest_pages(0x64000, 0x1000);
+    mem.decommit(0x64000, 0x1000);
+    CHECK(take_touched(pages));
+    // The same through RestWatch: only ranges with the written page are touched.
+    RestWatch watch;
+    rest_pages(0x60000, 0x3000);
+    const uint64_t since = watch.now();
+    CHECK(watch.refresh().empty());
+    CHECK(watch.untouched(0x60000, 0x3000, since));
+    mem.write<uint32_t>(0x61FFC, 9);
+    CHECK_EQ(watch.refresh().size(), size_t(1));
+    CHECK(!watch.untouched(0x60000, 0x3000, since));
+    CHECK(watch.untouched(0x60000, 0x1000, since));
+    CHECK(watch.untouched(0x62000, 0x1000, since));
+    CHECK(watch.untouched(0x60000, 0x3000, watch.now()));
+}
+
 // The write watch reports a page to every range that shares it, once for each write.
 TEST(write_watch_reports_written_pages) {
     GuestMemory mem;

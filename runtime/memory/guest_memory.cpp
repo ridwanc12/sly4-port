@@ -47,6 +47,8 @@ void mark_pages(uint8_t* base, uint64_t start, uint64_t length, uint8_t committe
     std::memset(page_map(base) + start / GuestMemory::kPageSize, committed, length / GuestMemory::kPageSize);
 }
 
+void wake_pages(const GuestMemory* mem, uint64_t start, uint64_t length);
+
 }  // namespace
 
 bool GuestMemory::reserve() {
@@ -80,6 +82,7 @@ bool GuestMemory::commit(GuestAddr addr, uint32_t size, Protection prot) {
 bool GuestMemory::protect(GuestAddr addr, uint32_t size, Protection prot) {
     uint64_t start, length;
     if (!base_ || !page_range(addr, size, start, length)) return false;
+    wake_pages(this, start, length);
     DWORD old;
     return VirtualProtect(base_ + start, length, to_win32(prot), &old) != 0;
 }
@@ -87,6 +90,7 @@ bool GuestMemory::protect(GuestAddr addr, uint32_t size, Protection prot) {
 void GuestMemory::decommit(GuestAddr addr, uint32_t size) {
     uint64_t start, length;
     if (!base_ || !page_range(addr, size, start, length)) return;
+    wake_pages(this, start, length);
     mark_pages(base_, start, length, 0);
     VirtualFree(base_ + start, length, MEM_DECOMMIT);
 }
@@ -175,6 +179,25 @@ thread_local int t_host_writes = 0;     // HostWriteScope: this thread writes fo
 
 std::atomic<uint8_t>& page_count(GuestAddr page) { return g_page_count[page / kPage]; }
 
+// Resting pages (rest_pages), one byte for each page of the 4 GiB space.
+std::unique_ptr<std::atomic<uint8_t>[]> g_rests;
+std::vector<GuestAddr> g_touched;
+std::atomic<bool> g_any_touched{false};
+
+// A page about to be written no longer rests. Under g_track_lock.
+bool wake_page(GuestAddr page) {
+    if (!g_rests[page / kPage].exchange(0)) return false;
+    g_touched.push_back(page);
+    g_any_touched.store(true, std::memory_order_release);
+    if (!page_count(page)) set_protection(page, false);
+    return true;
+}
+void wake_pages(const GuestMemory* mem, uint64_t start, uint64_t length) {
+    if (!g_rests || mem != g_fault_memory) return;
+    std::lock_guard<std::mutex> lk(g_track_lock);
+    for (uint64_t p = start; p < start + length; p += kPage) wake_page(GuestAddr(p));
+}
+
 // Counts the range's pages up or down; the pages whose count leaves or reaches zero change
 // protection, consecutive ones in a single call (a 1280x720 surface is 900 pages, and one
 // VirtualProtect each cost milliseconds per frame).
@@ -188,7 +211,7 @@ void change_range(GuestAddr addr, uint32_t size, bool protect) {
         pages = 0;
     };
     for (GuestAddr p = addr & ~(kPage - 1); p < addr + size; p += kPage) {
-        const bool flips = protect ? page_count(p)++ == 0 : --page_count(p) == 0;
+        const bool flips = (protect ? page_count(p)++ == 0 : --page_count(p) == 0) && !g_rests[p / kPage];
         if (!flips) {
             apply();
             continue;
@@ -255,6 +278,7 @@ LONG CALLBACK guest_fault_handler(EXCEPTION_POINTERS* info) {
         }
         if (g_page_count) {
             std::lock_guard<std::mutex> lk(g_track_lock);
+            if (wake_page(page) && !page_count(page)) return EXCEPTION_CONTINUE_EXECUTION;
             if (page_count(page) > 0) {
                 // The renderer writing a surface back passes without ending anything; a
                 // write inside a range ends it; one beside them passes once.
@@ -288,6 +312,7 @@ LONG CALLBACK guest_fault_handler(EXCEPTION_POINTERS* info) {
 void install_guest_fault_handler(const GuestMemory& mem) {
     if (!g_fault_memory) AddVectoredExceptionHandler(1, guest_fault_handler);
     g_fault_memory = &mem;
+    if (!g_rests) g_rests = std::make_unique<std::atomic<uint8_t>[]>(0x100000);
     if (!g_page_count) g_page_count = std::make_unique<std::atomic<uint8_t>[]>(0x100000);
 }
 
@@ -319,6 +344,7 @@ void untrack_writes(GuestAddr addr, uint32_t size) {
 void before_host_write(GuestAddr addr, uint32_t size) {
     if (!g_page_count || !size) return;
     std::lock_guard<std::mutex> lk(g_track_lock);
+    for (uint64_t p = addr & ~(kPage - 1); p < uint64_t(addr) + size; p += kPage) wake_page(GuestAddr(p));
     end_tracking(addr, size, true);
 }
 
@@ -334,6 +360,35 @@ bool take_written(std::vector<std::pair<GuestAddr, uint32_t>>& out) {
     g_written.clear();
     g_any_written = false;
     return !out.empty();
+}
+
+bool rest_pages(GuestAddr addr, uint32_t size) {
+    if (!g_rests || !size || !g_fault_memory->is_committed(addr, size)) return false;
+    std::lock_guard<std::mutex> lk(g_track_lock);
+    uint64_t run = 0, pages = 0;  // neighbours change in one call
+    const auto apply = [&] {
+        DWORD old = 0;
+        if (pages) VirtualProtect(g_fault_memory->host(GuestAddr(run)), pages * kPage, PAGE_READONLY, &old);
+        pages = 0;
+    };
+    for (uint64_t p = addr & ~(kPage - 1); p < uint64_t(addr) + size; p += kPage) {
+        if (g_rests[p / kPage].exchange(1) || page_count(GuestAddr(p))) {
+            apply();
+            continue;
+        }
+        if (!pages++) run = p;
+    }
+    apply();
+    return true;
+}
+
+bool take_touched(std::vector<GuestAddr>& pages) {
+    if (!g_any_touched.load(std::memory_order_acquire)) return false;
+    std::lock_guard<std::mutex> lk(g_track_lock);
+    pages.clear();
+    pages.swap(g_touched);
+    g_any_touched = false;
+    return !pages.empty();
 }
 
 HostWriteScope::HostWriteScope() { ++t_host_writes; }
