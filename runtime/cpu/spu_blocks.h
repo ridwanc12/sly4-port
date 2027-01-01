@@ -18,7 +18,7 @@
 #include <string>
 #include <vector>
 
-#include "cpu/spu_semantics.h"
+#include "cpu/spu_narrow.h"
 
 namespace sly4 {
 
@@ -77,6 +77,16 @@ struct SpuBlockState {
     SLY4_SPU_INLINE void load() { ((gpr[R] = ctx.gpr[R]), ...); }
     template <int... R>
     SLY4_SPU_INLINE void save() const { ((ctx.gpr[R] = gpr[R]), ...); }
+    // Only the first word, where nothing needs the others (recomp/emit/spu_flow.h).
+    template <int... R>
+    SLY4_SPU_INLINE void load_first() { (spusem::set_word<0>(gpr[R], ctx.gpr[R].pref()), ...); }
+    template <int... R>
+    SLY4_SPU_INLINE void save_first() const {
+#ifdef SLY4_GEN_POISON
+        dead<R...>();
+#endif
+        ((ctx.gpr[R].u32(0) = gpr[R].pref()), ...);
+    }
     // Changed, but nothing reads them after the block (recomp/emit/spu_flow.h).
     template <int... R>
     SLY4_SPU_INLINE void dead() const {

@@ -5,6 +5,7 @@ add_library(sly4_ppu STATIC
     ppu/ppu_disasm.cpp
     ppu/ppu_usage.cpp
     spu/spu_decoder.cpp
+    spu/spu_demand.cpp
 )
 target_include_directories(sly4_ppu PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 

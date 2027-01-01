@@ -25,19 +25,31 @@ A block that was found stays in a small cache for each SPU. It is valid until th
 
 ## Registers that nobody reads again
 
-A block keeps the registers of the SPU in registers of the PC, and has to write them back when it ends. The compilers for the SPU spread their values over all 128 registers, so most of what a block has changed is never read again. `recomp/emit/spu_flow.cpp` follows each program from block to block and finds the registers that are still read after each way out. The block stores only these.
+A block keeps the registers of the SPU in registers of the PC, and has to write them back when it ends. The compilers for the SPU spread their values over all 128 registers, so most of what a block has changed is never read again. `recomp/emit/spu_flow.cpp` follows each program from block to block and finds the registers that are still read after each way out. The block stores only these, and only the first word of a register where nothing needs the other three.
 
 - The code is taken as it is, also where it does not follow the calling convention.
 - A jump or a call to an address from a register can read everything.
-- A caller that is not known reads the results and the registers that a function has to keep.
+- A caller that is not known reads the result and the registers that a function has to keep. Results in more registers than that are only read by callers that are known.
+- A function with variable arguments stores all registers that could hold one. What a function called before it left in them is not an argument.
 - If the same block is in more than one program, a register counts as soon as one of them reads it.
 - A block that is in none of the programs stores everything.
 
-A build with `SLY4_GEN_POISON=ON` writes a wrong value into each register that is left out. The game must run as before.
+A build with `SLY4_GEN_POISON=ON` writes a wrong value into each register, and each part of one, that is left out. The game must run as before.
+
+## Numbers that are not vectors
+
+The SPU has only registers of 16 bytes. An address, a counter or a single byte is in the first word of one, and the code loads and stores whole registers around it. As vectors of the PC these are slow. So the translator also asks which bytes of each result are needed (`recomp/spu/spu_demand.cpp`), and uses a shorter form from `runtime/cpu/spu_narrow.h` where it can:
+
+- Where only the first word is needed, and no vector instruction uses it, ordinary integer operations compute it.
+- A load with a rotation after it, which brings one element to the front, becomes a load of this element.
+- A `shufb` with the control of `cbx`, `cwx` and the like becomes an insertion of one element.
+- An instruction whose result nobody needs is left out.
+
+A store still writes all 16 bytes. A load of 16 bytes right after a store of a part of them has to wait on the PC.
 
 ## What an instruction does
 
-`runtime/cpu/spu_semantics.h` has one inline function for each instruction, for the interpreter and for the translated blocks. The unpacker of the game proves the interpreter: 2,000 packed blocks from `Sly4.psarc` come out equal to a normal zlib. `sly4_spudiff` compares each translated block with the interpreter from random states. A register may differ only if the block left it as it was.
+`runtime/cpu/spu_semantics.h` has one inline function for each instruction, for the interpreter and for the translated blocks. The unpacker of the game proves the interpreter: 2,000 packed blocks from `Sly4.psarc` come out equal to a normal zlib. `sly4_spudiff` compares each translated block with the interpreter from random states. A word of a register may differ only if the block left it as it was. The unit tests compare each shorter form with the interpreter.
 
 The numbers of an SPU are special, and the game depends on it:
 

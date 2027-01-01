@@ -419,8 +419,9 @@ int cmd_spu_emit(int argc, char** argv) {
     }
     SLY4_INFO("%zu blocks (%zu instructions) in %zu files in %s", stats.blocks, stats.instructions, stats.files,
               out_dir.c_str());
-    SLY4_INFO("registers at the ways out: %zu stored, %zu left out because nothing reads them; %zu blocks in no program", stats.stored,
-              stats.left_out, stats.unknown);
+    SLY4_INFO("registers at the ways out: %zu stored, %zu only their first word, %zu left out because nothing reads them", stats.stored,
+              stats.first_words, stats.left_out);
+    SLY4_INFO("%zu instructions in a shorter form, because not all of their result is needed; %zu blocks are in no program", stats.narrow, stats.unknown);
     return 0;
 }
 

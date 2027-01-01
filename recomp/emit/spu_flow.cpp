@@ -10,12 +10,13 @@ namespace sly4::recomp {
 
 using spu::Insn;
 using spu::Op;
-using spu::RegSet;
 
 namespace {
 
-constexpr int kResults = 11;  // $0, $1 and results
-constexpr int kKept = 80;     // a function gives the registers from here on back as they were
+// What a function leaves for callers that are not known: the return address, the stack, a result, and
+// the registers that it gives back as they were. Results in more registers only come with known calls.
+bool for_any_caller(int r) { return r == 0 || r == 1 || r == 3 || r == 4 || r >= 80; }
+constexpr uint32_t kArgumentRun = 4;  // so many registers in a row on the stack are arguments
 
 bool conditional(Op op) { return op == Op::brz || op == Op::brnz || op == Op::brhz || op == Op::brhnz; }
 bool conditional_indirect(Op op) { return op == Op::biz || op == Op::binz || op == Op::bihz || op == Op::bihnz; }
@@ -46,7 +47,8 @@ void SpuFlow::add(const std::vector<uint8_t>& code, const std::vector<uint32_t>&
         }
         return at;
     };
-    for (uint32_t s : starts) reach(s / 4);
+    std::vector<int32_t> entries;  // where the code can arrive from somewhere else than the word before
+    for (uint32_t s : starts) entries.push_back(reach(s / 4));
     while (!work.empty()) {
         const uint32_t i = work.back();
         work.pop_back();
@@ -78,12 +80,44 @@ void SpuFlow::add(const std::vector<uint8_t>& code, const std::vector<uint32_t>&
             if (n.target >= 0 && n.insn.op != Op::brsl) work.push_back(uint32_t(n.target));
         }
     }
+    for (uint32_t word = 0, run = 0; word < words; ++word) {
+        const int32_t i = p.node_at[word];
+        const auto stores = [&](int32_t k) {
+            return k >= 0 && p.nodes[size_t(k)].insn.op == Op::stqd && p.nodes[size_t(k)].insn.ra() == 1 && p.nodes[size_t(k)].insn.rt() < 80;
+        };
+        if (!stores(i)) {
+            run = 0;
+            continue;
+        }
+        const Insn& in = p.nodes[size_t(i)].insn;
+        const Insn& before = p.nodes[size_t(run ? p.node_at[word - 1] : i)].insn;
+        run = run && in.rt() == before.rt() + 1 && in.i10() == before.i10() + 1 ? run + 1 : 1;
+        for (uint32_t k = 0; run >= kArgumentRun && k < run; ++k) p.nodes[size_t(p.node_at[word - k])].stores_argument = true;
+    }
+    for (const Node& n : p.nodes) {
+        entries.push_back(n.target);
+        if (spu::may_leave(n.insn.op)) entries.push_back(n.next);
+    }
+    std::vector<bool> entry(p.nodes.size());
+    for (int32_t i : entries)
+        if (i >= 0) entry[size_t(i)] = true;
+    for (Node& n : p.nodes) {
+        if (n.insn.op != Op::shufb) continue;
+        for (int32_t i = p.node_at[n.word]; !entry[size_t(i)];) {
+            const uint32_t word = p.nodes[size_t(i)].word;
+            if (word == 0 || (i = p.node_at[word - 1]) < 0) break;
+            const Insn& before = p.nodes[size_t(i)].insn;
+            if (!spu::writes(before)[n.insn.rt()]) continue;
+            n.inserts = spu::inserted_size(before.op);
+            break;
+        }
+    }
     p.after.resize(p.function_at.size());
     programs_.push_back(std::move(p));
 }
 
-RegSet SpuFlow::after_return(const Program& p, const Node& n) const {
-    RegSet s = outside_;
+Words SpuFlow::after_return(const Program& p, const Node& n) const {
+    Words s = outside_;
     for (uint32_t f : n.functions) s |= p.after[f];
     return s;
 }
@@ -102,7 +136,7 @@ SpuFlow::Live SpuFlow::left(const Program& p, const Node& n) const {
         Live l = target;
         return l |= next;
     }
-    if (returns(n.insn)) return {{}, after_return(p, n), {}};
+    if (returns(n.insn)) return {{}, after_return(p, n), {}, {}};
     if (op == Op::invalid) return {};  // data that looked like code, or the end of the game
     if (op == Op::bi || conditional_indirect(op) || op == Op::bra || op == Op::iret || op == Op::stop || op == Op::stopd) return unknown;
     if (call(op)) {
@@ -114,8 +148,8 @@ SpuFlow::Live SpuFlow::left(const Program& p, const Node& n) const {
 }
 
 void SpuFlow::solve() {
-    for (int r = 0; r < kResults; ++r) outside_.set(size_t(r));
-    for (int r = kKept; r < 128; ++r) outside_.set(size_t(r));
+    for (int r = 0; r < 128; ++r)
+        if (for_any_caller(r)) add_words(outside_, size_t(r), 15);
     // Nodes in the order of the code, so that a pass from the end settles most of them at once.
     std::vector<std::vector<uint32_t>> order(programs_.size());
     for (size_t k = 0; k < programs_.size(); ++k)
@@ -130,11 +164,17 @@ void SpuFlow::solve() {
                 Live l = left(p, n);
                 // Other instructions than an unconditional branch also go on, or only go on.
                 if (n.next >= 0 && (conditional(n.insn.op) || conditional_indirect(n.insn.op))) l |= p.nodes[size_t(n.next)].in;
-                const RegSet kills = ~spu::writes(n.insn);
-                l.direct &= kills;
-                l.returned &= kills;
-                l.passed &= kills;
-                l.direct |= spu::reads(n.insn);
+                const Insn& in = n.insn;
+                unsigned result = 0;
+                if (spu::writes(in).any()) {
+                    const size_t dest = spu::form(in.op) == spu::Form::RRR ? in.rc() : in.rt();
+                    result = words_of(l.all(), dest);
+                    for (size_t w = 4 * dest; w < 4 * dest + 4; ++w) l.direct.reset(w), l.returned.reset(w), l.passed.reset(w), l.arguments.reset(w);
+                }
+                const spu::Demand d = n.inserts ? spu::insertion_demand(n.inserts, bytes_of(result)) : spu::demand(in, bytes_of(result));
+                add_words(l.direct, in.ra(), words_with(d.a));
+                add_words(l.direct, in.rb(), words_with(d.b));
+                add_words(n.stores_argument ? l.arguments : l.direct, in.rt(), words_with(d.t));
                 l |= n.in;
                 if (l == n.in) continue;
                 n.in = l;
@@ -143,9 +183,11 @@ void SpuFlow::solve() {
             for (const Node& n : p.nodes) {
                 if (!call(n.insn.op) || n.next < 0 || n.target == n.next) continue;
                 const bool known = n.insn.op == Op::brsl && n.target >= 0;
+                // A call through a pointer right before another function does not come back.
+                if (!known && p.function_at.count(n.next)) continue;
                 const Live& next = p.nodes[size_t(n.next)].in;
-                const RegSet read = known ? next.direct | next.returned : next.direct;
-                RegSet& after = known ? p.after[p.function_at.at(n.target)] : outside_;
+                const Words read = known ? next.direct | next.returned : next.direct;
+                Words& after = known ? p.after[p.function_at.at(n.target)] : outside_;
                 if ((after | read) == after) continue;
                 after |= read;
                 changed = true;
@@ -177,7 +219,7 @@ SpuFlow::Exits SpuFlow::exits(const std::vector<uint8_t>& block, uint32_t words)
         }
     }
     if (!e.known) {
-        for (RegSet& s : e.leave) s.set();
+        for (Words& s : e.leave) s.set();
         e.next.set();
     }
     return e;

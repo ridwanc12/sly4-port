@@ -14,7 +14,8 @@ namespace sly4::recomp {
 
 struct SpuEmitStats {
     size_t blocks = 0, instructions = 0, files = 0;
-    size_t stored = 0, left_out = 0;  // registers at the ways out of all blocks
+    size_t stored = 0, first_words = 0, left_out = 0;  // registers at the ways out of all blocks
+    size_t narrow = 0;                // instructions in a shorter form, because not all of their result is needed
     size_t unknown = 0;               // blocks that are in no program
 };
 

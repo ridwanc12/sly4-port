@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
@@ -52,6 +53,35 @@ RegSet named(const Insn& in) {
 bool indirect_branch(Op op) {
     return op == Op::biz || op == Op::binz || op == Op::bihz || op == Op::bihnz || op == Op::bisl || op == Op::bisled;
 }
+// The bytes of all registers that are needed at some point of a block.
+struct Needs {
+    std::array<spu::Bytes, 128> of{};
+    RegSet vector;  // something uses the register in the vector unit of the host
+    bool operator==(const Needs&) const = default;
+    Needs& operator|=(const Needs& o) {
+        for (size_t r = 0; r < 128; ++r) of[r] |= o.of[r];
+        vector |= o.vector;
+        return *this;
+    }
+    // What goes back to the context is the first word, or the whole register with nothing unfinished in it.
+    Needs& operator|=(const Words& w) {
+        for (size_t r = 0; r < 128; ++r) of[r] |= bytes_of(words_of(w, r) > 1 ? 15 : words_of(w, r));
+        return *this;
+    }
+};
+bool only_first_word(unsigned bytes) { return !(bytes & ~unsigned(spu::kPreferred)); }
+// Computes a result from registers and local store, and does nothing else.
+bool pure(const Insn& in) {
+    return spu::writes(in).any() && !spu::may_leave(in.op) && in.op != Op::rchcnt && in.op != Op::mfspr && in.op != Op::fscrrd;
+}
+// Cannot change local store, other than stores, channels and the like.
+bool harmless(Op op) {
+    return op == Op::nop || op == Op::lnop || op == Op::hbr || op == Op::hbra || op == Op::hbrr || op == Op::brz || op == Op::brnz ||
+           op == Op::brhz || op == Op::brhnz || op == Op::br;
+}
+bool one_word(unsigned words) { return words && !(words & (words - 1)); }
+bool load(Op op) { return op == Op::lqd || op == Op::lqx || op == Op::lqa || op == Op::lqr; }
+
 std::string register_call(const char* what, const RegSet& s) {
     if (s.none()) return "";
     std::string t = std::string("c.") + what + "<";
@@ -111,11 +141,117 @@ void write_block(std::ostream& o, const SpuCachedBlock& b, uint32_t words, size_
     // Only what somebody reads after the block goes back to the context.
     const SpuFlow::Exits exits = flow.exits(b.code, words);
     stats.unknown += !exits.known;
-    const auto go_back = [&](const RegSet& changed, const RegSet& read) {
-        const RegSet live = changed & read, dead = changed & ~read;
-        stats.stored += live.count();
+    const auto go_back = [&](const RegSet& changed, const Words& read) {
+        RegSet whole, first, dead;
+        for (size_t r = 0; r < 128; ++r)
+            if (changed[r]) (words_of(read, r) == 0 ? dead : words_of(read, r) == 1 ? first : whole).set(r);
+        stats.stored += whole.count();
+        stats.first_words += first.count();
         stats.left_out += dead.count();
-        return register_call("save", live) + (live.any() && dead.any() ? " " : "") + register_call("dead", dead);
+        return register_call("save", whole) + register_call("save_first", first) + register_call("dead", dead);
+    };
+    const auto read_later = [&](const Words& w) {
+        RegSet s;
+        for (size_t r = 0; r < 128; ++r) s[r] = words_of(w, r) != 0;
+        return s;
+    };
+    // Pairs of instructions that together do less than each of them alone: a shufb that inserts an
+    // element at an address, and a load with a rotation that brings an element of it to the front.
+    std::vector<Insn> code(words);
+    for (uint32_t i = 0; i < words; ++i) code[i] = spu::decode(load_be<uint32_t>(b.code.data() + 4 * i));
+    std::vector<int32_t> first_of(words, -1);  // of the second one: the number of the first
+    {
+        std::array<int32_t, 128> made;  // the instruction that made the value in each register
+        made.fill(-1);
+        int32_t last_store = -1;
+        for (uint32_t i = 0; i < words; ++i) {
+            const Insn& in = code[i];
+            if (labels.count(i)) made.fill(-1);
+            if (const int32_t k = made[in.rt()]; in.op == Op::shufb && k >= 0 && spu::inserted_size(code[size_t(k)].op)) first_of[i] = k;
+            if (const int32_t k = made[in.ra()]; in.op == Op::rotqby && k > last_store && load(code[size_t(k)].op)) first_of[i] = k;
+            if (!pure(in) && !harmless(in.op)) last_store = int32_t(i);
+            for (size_t r = 0; r < 128; ++r)
+                if (spu::writes(in)[r]) made[r] = int32_t(i);
+            if (spu::ends_block(in.op)) break;
+        }
+    }
+    // What is needed before each instruction, and of its result.
+    enum class Way : uint8_t { usual, none, first, word, insert, rotated, rotated_vector };
+    std::vector<Needs> needs(words);
+    std::vector<spu::Bytes> result(words);
+    std::vector<Way> way(words, Way::usual);
+    std::vector<int> from_word(words);  // of a rotation by a fixed count: the word it takes
+    std::vector<bool> keeps_place(words);  // its address is used again by the second one of a pair
+    for (bool changed = true; changed;) {
+        changed = false;
+        for (uint32_t i = words, j; i-- > 0;) {
+            const Insn& in = code[i];
+            Needs n;
+            if (!spu::ends_block(in.op)) {
+                if (i + 1 < words) n = needs[i + 1];
+                else n |= exits.next;
+            }
+            if (in.op == Op::invalid) n |= Words().set();
+            else if (spu::may_leave(in.op)) n |= exits.leave[i];
+            if (inside(in, i, j)) n |= needs[j];
+            bool as_vector = false;
+            if (spu::writes(in).any()) {
+                const size_t dest = spu::form(in.op) == spu::Form::RRR ? in.rc() : in.rt();
+                result[i] = n.of[dest];
+                as_vector = n.vector[dest];
+                n.of[dest] = 0;
+                n.vector.reset(dest);
+            }
+            const spu::Bytes need = result[i];
+            const int inserts = in.op == Op::shufb && first_of[i] >= 0 ? spu::inserted_size(code[size_t(first_of[i])].op) : 0;
+            spu::Demand d = inserts ? spu::insertion_demand(inserts, need) : spu::demand(in, need);
+            way[i] = Way::usual;
+            if (pure(in)) {
+                const spu::Narrow kind = spu::narrow(in.op);
+                const bool element = !(need & ~(spu::by_bytes(in.op) ? 0x8 : 0xC));
+                if (!need) way[i] = Way::none;
+                else if (inserts) way[i] = Way::insert;
+                else if (in.op == Op::rotqby && first_of[i] >= 0 && only_first_word(need)) way[i] = as_vector ? Way::rotated_vector : Way::rotated;
+                else if (as_vector) way[i] = Way::usual;
+                else if (load(in.op) && one_word(words_with(need))) way[i] = Way::word;
+                else if (!only_first_word(need)) way[i] = Way::usual;
+                else if (kind == spu::Narrow::word || (kind == spu::Narrow::element && element) ||
+                         (kind == spu::Narrow::moved && one_word(words_with(d.a)) && std::popcount(d.a) == std::popcount(need)))
+                    way[i] = Way::first;
+                if (kind == spu::Narrow::moved) from_word[i] = std::countr_zero(words_with(d.a));
+            }
+            if (way[i] == Way::insert || way[i] == Way::rotated || way[i] == Way::rotated_vector) {
+                if (way[i] != Way::insert) d.a = 0;  // it reads local store itself
+                if (!keeps_place[size_t(first_of[i])]) keeps_place[size_t(first_of[i])] = changed = true;
+            }
+            if (keeps_place[i]) {
+                const spu::Demand place = spu::demand(in, spu::kPreferred);
+                d.a |= place.a;
+                d.b |= place.b;
+            }
+            n.of[in.ra()] |= d.a;
+            n.of[in.rb()] |= d.b;
+            n.of[in.rt()] |= d.t;
+            const RegSet operands = spu::reads(in);
+            const bool wide = way[i] == Way::usual && !load(in.op) && !spu::inserted_size(in.op);
+            const bool store = in.op == Op::stqd || in.op == Op::stqx || in.op == Op::stqa || in.op == Op::stqr;
+            const auto uses_vector = [&](size_t r, spu::Bytes used) {
+                if (used && operands[r]) n.vector.set(r);
+            };
+            if (store || (wide && !spu::may_leave(in.op))) uses_vector(in.rt(), d.t);
+            if (wide && pure(in) && !spu::counts_by_rb(in.op)) uses_vector(in.rb(), d.b);
+            if (way[i] == Way::insert) uses_vector(in.rb(), d.b);
+            if (wide && pure(in)) uses_vector(in.ra(), d.a);
+            if (n == needs[i]) continue;
+            needs[i] = n;
+            changed = true;
+        }
+    }
+    const auto load_call = [&](const RegSet& s, uint32_t i) {
+        RegSet whole, first;
+        for (size_t r = 0; r < 128; ++r)
+            if (s[r] && needs[i].of[r]) (only_first_word(needs[i].of[r]) ? first : whole).set(r);
+        return register_call("load", whole) + register_call("load_first", first);
     };
     // A register is loaded right before the first instruction that names it: all of them at the start
     // are more than the host has, and the compiler moves the rest to the stack and back. Where only
@@ -146,7 +282,7 @@ void write_block(std::ostream& o, const SpuCachedBlock& b, uint32_t words, size_
             const Insn in = spu::decode(load_be<uint32_t>(b.code.data() + 4 * i));
             load_before[i] = named(in) & ~always[i];
             // The same for one that the block writes back here, but changed on some of the ways only.
-            if (const RegSet both = (load_before[i] & sometimes[i]) | (dirty[i] & exits.leave[i] & ~(always[i] | named(in))); both.any()) {
+            if (const RegSet both = (load_before[i] & sometimes[i]) | (dirty[i] & read_later(exits.leave[i]) & ~(always[i] | named(in))); both.any()) {
                 early |= both;
                 again = true;
             }
@@ -154,7 +290,12 @@ void write_block(std::ostream& o, const SpuCachedBlock& b, uint32_t words, size_
         }
     }
     o << "SLY4_SPU_CC SpuStep " << name << "(uint8_t* __restrict ls, SPUContext& __restrict x, uint64_t n, uint32_t at) {\n    SpuStep st;\n"
-      << "    SpuBlockState c(x, ls);\n    " << register_call("load", early) << "\n";
+      << "    SpuBlockState c(x, ls);\n    " << load_call(early, 0) << "\n";
+    std::vector<uint32_t> place(words);
+    uint32_t places = 0;
+    for (uint32_t i = 0; i < words; ++i)
+        if (keeps_place[i]) place[i] = places++;
+    if (places) o << "    uint32_t place[" << places << "];\n";
     if (loops) {
         char line[128];
         std::snprintf(line, sizeof(line), "    SpuBlockGuard guard(x, at >> 12, (at + %u) >> 12);\n", 4 * words - 1);
@@ -168,9 +309,9 @@ void write_block(std::ostream& o, const SpuCachedBlock& b, uint32_t words, size_
         std::snprintf(line, sizeof(line), "    // %05X  %s\n", ip, spu::disasm(in, ip).c_str());
         if (labels.count(i)) o << "L_" << i << ":\n";
         o << line;
-        if (load_before[i].any()) o << "    " << register_call("load", load_before[i]) << "\n";
+        if (load_before[i].any()) o << "    " << load_call(load_before[i], i) << "\n";
         ++stats.instructions;
-        const std::string save = in.op == Op::invalid  ? go_back(dirty[i], RegSet().set())  // for the report
+        const std::string save = in.op == Op::invalid  ? go_back(dirty[i], Words().set())  // for the report
                                  : spu::may_leave(in.op) ? go_back(dirty[i], exits.leave[i])
                                                          : "";
         uint32_t to = 0;
@@ -187,9 +328,37 @@ void write_block(std::ostream& o, const SpuCachedBlock& b, uint32_t words, size_
             ended = true;
             break;
         }
-        char call[96];
-        std::snprintf(call, sizeof(call), "op<Op::%s>(c, Insn{Op::%s, 0x%08Xu})", spu::enum_name(in.op),
-                      spu::enum_name(in.op), in.w);
+        const char* const op = spu::enum_name(in.op);
+        if (keeps_place[i]) {
+            if (reads_pc(in.op)) o << "    c.pc = at + " << ip << "u;\n";
+            std::snprintf(line, sizeof(line), "    place[%u] = place_of<Op::%s>(c, Insn{Op::%s, 0x%08Xu});\n", place[i], op, op, in.w);
+            o << line;
+        }
+        if (way[i] == Way::none) {
+            ++stats.narrow;
+            continue;
+        }
+        char call[120];
+        const uint32_t at_place = first_of[i] >= 0 ? place[size_t(first_of[i])] : 0;
+        switch (way[i]) {
+            case Way::first:
+                if (spu::narrow(in.op) == spu::Narrow::moved) std::snprintf(call, sizeof(call), "first_moved<%d>(c, Insn{Op::%s, 0x%08Xu})", from_word[i], op, in.w);
+                else std::snprintf(call, sizeof(call), "first<Op::%s>(c, Insn{Op::%s, 0x%08Xu})", op, op, in.w); break;
+            case Way::word:
+                std::snprintf(call, sizeof(call), "load_word<Op::%s, %d>(c, Insn{Op::%s, 0x%08Xu})", op,
+                              std::countr_zero(words_with(result[i])), op, in.w);
+                break;
+            case Way::insert:
+                std::snprintf(call, sizeof(call), "insert<%d>(c, Insn{Op::%s, 0x%08Xu}, place[%u])",
+                              spu::inserted_size(code[size_t(first_of[i])].op), op, in.w, at_place);
+                break;
+            case Way::rotated: case Way::rotated_vector:
+                std::snprintf(call, sizeof(call), "load_rotated<%d, %s>(c, Insn{Op::%s, 0x%08Xu}, place[%u])",
+                              !(result[i] & ~0x8) ? 1 : !(result[i] & ~0xC) ? 2 : 4, way[i] == Way::rotated ? "false" : "true", op, in.w, at_place);
+                break;
+            default: std::snprintf(call, sizeof(call), "op<Op::%s>(c, Insn{Op::%s, 0x%08Xu})", op, op, in.w);
+        }
+        stats.narrow += way[i] != Way::usual;
         if (spu::ends_block(in.op)) {
             if (stays) {
                 std::snprintf(line, sizeof(line), "    c.pc = at + 0x%Xu;\n    st = %s;\n", ip, call);

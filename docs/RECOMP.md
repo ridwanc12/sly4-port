@@ -53,7 +53,7 @@ Two builds prove this:
 | Build | A store that is left out | Use |
 |---|---|---|
 | `SLY4_GEN_BUDGET=ON` | is done all the same | `sly4_gendiff` compares all registers with the interpreter |
-| `SLY4_GEN_POISON=ON` | writes a wrong value | the game must run as before, or a register was left out that something reads |
+| `SLY4_GEN_POISON=ON` | writes a wrong value | the game must run as before, or a register was left out that something reads. This also covers the SPU code |
 
 ### Loops that wait
 

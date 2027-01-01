@@ -84,15 +84,17 @@ void interpret(Run& r, const Run& gen) {
     else if (r.st == SpuStep::Ok) r.st = SpuStep::Branch;  // what a cut block returns
 }
 
-// A block leaves out registers that nothing reads after it: those keep the value from before. That it leaves
+// A block leaves out words of registers that nothing reads after it: those keep the value from before. That it leaves
 // out none too many is the work of a build with SLY4_GEN_POISON.
 size_t g_left_out = 0;
 bool same_registers(const Run& start, const Run& ref, const Run& gen) {
-    for (int r = 0; r < 128; ++r) {
-        if (std::memcmp(&ref.c.gpr[r], &gen.c.gpr[r], 16) == 0) continue;
-        if (std::memcmp(&start.c.gpr[r], &gen.c.gpr[r], 16) != 0) return false;
-        ++g_left_out;
-    }
+    for (int r = 0; r < 128; ++r)
+        for (int w = 0; w < 4; ++w) {
+            const uint32_t now = gen.c.gpr[r].u32(w);
+            if (now == ref.c.gpr[r].u32(w)) continue;
+            if (now != start.c.gpr[r].u32(w)) return false;
+            ++g_left_out;
+        }
     return true;
 }
 
@@ -189,7 +191,7 @@ int blocks(int argc, char** argv) {
     SLY4_INFO("%zu compiled blocks; %zu left out (DMA or decrementer)", count, skipped_blocks);
     SLY4_INFO("%zu cases compared: %zu equal, %zu different; %zu cases where the block rewrote itself", compared,
               equal, different, skipped_cases);
-    SLY4_INFO("%.1f registers left out in each case", double(g_left_out) / double(std::max<size_t>(compared, 1)));
+    SLY4_INFO("%.1f words of registers left out in each case", double(g_left_out) / double(std::max<size_t>(compared, 1)));
     return different ? 1 : 0;
 }
 
