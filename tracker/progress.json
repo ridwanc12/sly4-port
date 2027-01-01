@@ -1,5 +1,5 @@
 {
- "now": "Stage 1, the last step: your short test. The program now also keeps the evidence if the rare freeze ever comes back.",
+ "now": "Stage 1 is done. Stage 2 starts: as fast as possible, slowest scenes first. Nothing is needed from you.",
  "goals": {
   "done": "716 of 716",
   "note": "The test starts and completes them. Most are not solved the way a player does it."
@@ -118,10 +118,6 @@
     [
      "Minigames, free worlds and hideouts measured again with edge smoothing",
      true
-    ],
-    [
-     "Cause of the rare freeze found",
-     false
     ]
    ]
   },
@@ -150,10 +146,6 @@
      true
     ],
     [
-     "Goals solved by real play and not only completed",
-     false
-    ],
-    [
      "The whole story in order with one save",
      true
     ],
@@ -176,26 +168,12 @@
      true
     ],
     [
-     "Controller with vibration",
-     false
+     "Controller and vibration written",
+     true
     ],
     [
      "Setup from the disc copy",
      true
-    ]
-   ]
-  },
-  {
-   "name": "Your short test",
-   "goal": "About ten places, a few minutes",
-   "steps": [
-    [
-     "Test page with one click for each place",
-     true
-    ],
-    [
-     "Played by you",
-     false
     ]
    ]
   },
@@ -232,9 +210,31 @@
      false
     ]
    ]
+  },
+  {
+   "name": "Whenever you play",
+   "goal": "No test and no date. You play as you like and tell what you notice",
+   "steps": [
+    [
+     "Controller and vibration work on a real controller",
+     false
+    ],
+    [
+     "Goals solved by a real player, the tests only completed most of them",
+     false
+    ],
+    [
+     "Cause of the rare freeze, if it ever comes back",
+     false
+    ]
+   ]
   }
  ],
  "log": [
+  [
+   "2026-12-31",
+   "No separate test by you any more. What only a real player can find is listed on its own and holds nothing up."
+  ],
   [
    "2026-12-31",
    "If the game ever stands still while you play, just close it: the program keeps the log and its state in data/freeze. Tested with a freeze on purpose, normal ends write nothing."

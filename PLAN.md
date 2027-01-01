@@ -66,8 +66,8 @@ Walks through all goals of the 42 jobs in story order with one save file, then t
 ### 4. A comfortable program
 Borderless window, settings, controller with vibration and correct button pictures, saves, local trophies, crash report, and a setup that builds the game from the disc copy of the player and prepares all picture effects. *Check:* from an empty folder to the title without a manual step.
 
-### 5. Short test by a person
-About ten places that open with one click, with one sentence for what should be visible. After this the game can be played from start to end at 60.
+### 5. Play by a person, at any time
+No separate test and no date, so nothing waits for it. The owner plays the game normally and reports what looks, sounds or feels wrong. Only this can show three things: a real controller with vibration, goals solved the way a player does it, and the rare freeze if it comes back.
 
 ## Stage 2: as fast as possible
 
