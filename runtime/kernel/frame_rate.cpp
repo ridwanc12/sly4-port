@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <iterator>
+#include <unordered_set>
 #include <utility>
 
 #include "core/log.h"
@@ -166,6 +167,29 @@ void coast(PPUContext& c, GuestMemory& m) {
         if (was[i] != 0 && m.read<float>(game + kSpeeds[i]) == was[i] * 0.9f) m.write<float>(game + kSpeeds[i], was[i] * std::pow(0.9f, part));
 }
 
+// Moves the body of a character. The first step after a launch has no gravity, and a longer first step makes a higher jump. A little more speed at the
+// launch gives the curve of 60: 2.02 m instead of 1.98 m at 120.
+constexpr uint32_t kMoveBody = 0x00269860;  // (step, body)
+constexpr uint32_t kBodyState = 0x1A0;      // bits 28 to 30: 2 in the air, bit 23: takes a new speed
+constexpr uint32_t kNewSpeedUp = 0x2A4, kBodyGravity = 0x294, kBodyGravityPart = 0xC0, kGravityScale = 0x01057358;
+rt::GenFn g_move_body = nullptr;
+
+void move_body(PPUContext& c, GuestMemory& m) {
+    static std::unordered_set<uint32_t> launched;  // in the last step, because some moves set the speed in each step
+    const float step = float(c.f(1));
+    const uint32_t body = uint32_t(c.gpr[3]);
+    if (vblank_hz() > 60 && step > 0 && step < 1.0f / 60) {
+        const uint32_t state = m.read<uint32_t>(body + kBodyState);
+        const float up = m.read<float>(body + kNewSpeedUp);
+        if ((state >> 28 & 7) != 2 || !(state >> 23 & 1) || !(up > 0)) launched.erase(body);
+        else if (launched.insert(body).second) {
+            const float gravity = m.read<float>(body + kBodyGravity) * m.read<float>(kGravityScale) * m.read<float>(body + kBodyGravityPart);
+            m.write<float>(body + kNewSpeedUp, up - gravity * (1.0f / 60 - step) / 2);
+        }
+    }
+    g_move_body(c, m);
+}
+
 }  // namespace
 
 float smoothing_kept(GuestMemory& m, float kept, float seconds, bool swapped) {
@@ -191,6 +215,7 @@ void install_frame_rate() {
     g_turn = replace(kTurn, turn);
     g_coast = rt::replace_function(kCoast, coast);
     g_pull_eye = rt::replace_function(kPullEye, pull_eye);
+    g_move_body = rt::replace_function(kMoveBody, move_body);
 }
 
 void frame_rate_tick(GuestMemory& m) {

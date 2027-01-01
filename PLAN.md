@@ -90,7 +90,7 @@ The results come from other games and other PCs. They do not add up. Killzone we
 
 ## A higher speed must not change the game
 
-The game was made for at most 60 frames per second, and it ran at 30 to 60 on the PS3. Its logic takes the real length of a frame almost everywhere. The places that do not were found by reading the code and by running the same key presses at 30, 60, 120 and without a cap. All corrections are in `runtime/kernel/frame_rate.cpp` and do nothing at 60:
+The game was made for at most 60 frames per second, and it ran at 30 to 60 on the PS3. Its logic takes the real length of a frame almost everywhere. The places that do not were found in three ways: by reading each formula that makes a new value from the old one and a constant, by running the same key presses at 30, 60, 120 and without a cap, and by a search of the whole memory in all 68 jobs for values that grow with the number of frames (`--rate-scan`, `tools/play/ratescan.py`). All corrections are in `runtime/kernel/frame_rate.cpp` and do nothing at 60:
 
 | What counted frames | Effect at 120 | Now |
 |---|---|---|
@@ -98,8 +98,15 @@ The game was made for at most 60 frames per second, and it ran at 30 to 60 on th
 | The smoothing helpers count every frame as at least 1/60 s (101 calls: cameras, steering in the air, turning) | twice as much steering in the air, a faster camera | the part for the real length of the frame |
 | Steps in ping-pong, turn of the costume viewer | double speed | scaled with the length of the frame |
 | A fixed number makes up for the damping of the camera body, right for 60 only | the camera turned 6 % too fast | the number for the real length of the frame |
+| Code without a step at hand advances the state machine of an object by 0.0167 s (59 of 88 calls, four of them in the main loop) | these objects ran at double speed | the real step, if it is shorter |
+| A value keeps a fixed part in each frame: memory of touched walls, direction and ground of large enemies, objects on a path, shakes and brakes in minigames (11 constants) | the value settled in half the time | the same part for each 1/60 s |
+| A turn by a part of the way in each frame, with the part stored in the object | twice as fast | the same part for each 1/60 s |
+| Fixed steps of 1/60 s: legs of large enemies, menus while the game stands still, particles after a collision | double speed | scaled with the length of the frame |
+| The progress of a roller uses a target that is one step away | 41 % longer | the step of a frame at 60, used in part |
 
-What stays different is small: a jump is 2 % lower at 120 than at 60 (1.98 and 2.02 m), because the game moves for the complete frame and adds gravity only after that. At 30 it is 2.10 m, so the PS3 had the larger difference in its own range.
+The random generator was checked too: 256 draws in 168 functions. In play, the functions that draw once in each frame are emitters that multiply with the length of the frame, the noise of lamps and picture filters, and a choice from a list. No event of the game has a fixed chance in each frame that matters, the largest difference is a wait of two frames before a choice.
+
+The height of a jump depended on the length of the first frame too, because the game moves first and adds gravity after that: 2.10 m at 30, 2.02 m at 60, 1.98 m at 120. Above 60 a launch now gets a little more speed, so that the curve is the one of 60 (2.02 m at 120 and without a cap).
 
 A speed above 60 is offered only if all these checks pass. Until then it stays off in the program. `tools/play/motion.sh` compares the movement, `tools/play/goaltimes.py` the scenes and goals.
 
