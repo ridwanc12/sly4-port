@@ -456,6 +456,20 @@ void name_host_thread(const std::string& name) {
     g_host_threads[name] = GetCurrentThreadId();
 }
 
+double host_threads_time(const std::string& prefix) {
+    std::lock_guard<std::mutex> g(g_prof_lock);
+    double ms = 0;
+    for (const auto& [name, tid] : g_host_threads) {
+        if (!name.starts_with(prefix)) continue;
+        const HANDLE h = OpenThread(THREAD_QUERY_LIMITED_INFORMATION, FALSE, tid);
+        FILETIME created, exited, kernel_time, user;
+        if (h && GetThreadTimes(h, &created, &exited, &kernel_time, &user))
+            for (const FILETIME& f : {kernel_time, user}) ms += double(uint64_t(f.dwHighDateTime) << 32 | f.dwLowDateTime) * 1e-4;
+        if (h) CloseHandle(h);
+    }
+    return ms;
+}
+
 void Kernel::ppu_profile_start(const std::string& names) {
     for (size_t first = 0; first < names.size();) {
         const size_t end = std::min(names.find(',', first), names.size());

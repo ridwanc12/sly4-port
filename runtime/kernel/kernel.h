@@ -185,6 +185,8 @@ public:
 Kernel& kernel();  // the running process (set by the Kernel constructor)
 // Names the calling host thread for --ppu-profile (threads that are not PPU threads: RSX).
 void name_host_thread(const std::string& name);
+// Processor time in ms that the host threads with names of this start have used so far.
+double host_threads_time(const std::string& prefix);
 
 // System time in microseconds since the process started (sys_time_get_system_time,
 // timer expiries).

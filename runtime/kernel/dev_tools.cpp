@@ -263,6 +263,7 @@ struct Place {
     int loads = 0;         // loading screens, for example after the player is caught
     float worst_play = 0;  // longest frame outside them
     double others = 0;  // time_of_others when it began
+    double spus = 0;    // processor time of the SPU threads when it began
 } g_place;
 constexpr double kPlaceSettles = 3;
 std::shared_ptr<PpuThread> g_loading;  // only the main thread of the game uses these two
@@ -272,8 +273,9 @@ void place_done() {
     g_place_since = -1;
     if (!g_place.name.empty() && g_place.ms.empty()) SLY4_INFO("place %s: no frames", g_place.name.c_str());
     else if (!g_place.name.empty())
-        SLY4_INFO("place %s: %s, %d late, %d at 30 fps by the game, %d loading screens, %.2f ms worst outside them, %" PRIu64 " pictures, other programs used %.1f cores",
+        SLY4_INFO("place %s: %s, %d late, %d at 30 fps by the game, %d loading screens, %.2f ms worst outside them, %" PRIu64 " pictures, SPUs %.2f ms for each frame, other programs used %.1f cores",
                   g_place.name.c_str(), frame_stats(g_place.ms).c_str(), g_place.late, g_place.half_rate, g_place.loads, g_place.worst_play, rsx::flip_count() - g_place.flips,
+                  (host_threads_time("SPU") - g_place.spus) / double(g_place.ms.size()),
                   (time_of_others() - g_place.others) / std::max(now() - g_place.from, 0.001));
     g_place = {};
 }
@@ -303,6 +305,7 @@ void place_frame(double t, float ms, uint32_t refreshes) {
             g_place.flips = rsx::flip_count() - 1;
             g_place_since = g_place.from = t;
             g_place.others = time_of_others();
+            g_place.spus = host_threads_time("SPU");
         }
         g_place.ms.push_back(ms);
         const int n = std::max(1, int(refreshes));
