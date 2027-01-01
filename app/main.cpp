@@ -54,7 +54,7 @@
 //   sly4.exe ... --timeline AFTER,SECONDS,FILE   what each thread does (core/timeline.h, tools/play/timeline.py)
 //   sly4.exe ... --goal-walk FIRST[:GOAL],LAST[,UPDATES[,SCENES[,STORY[,PARTS]]]] with --goal-trace FILE   goes through the goals of jobs (kernel/goal_trace.h)
 //   sly4.exe ... --cover FILE        which blocks of the game's code ran (build option SLY4_GEN_COVER, tools/play/cover.py)
-//   sly4.exe ... --goal-log, --goal-events, --player-trace, --player-calls, --boss-trace, --motion-log FILE   records for the tests in tools/play
+//   sly4.exe ... --goal-log, --goal-events, --player-trace, --player-calls, --boss-trace, --motion-log FILE, --rate-scan FILE   records for the tests in tools/play
 #ifdef _WIN32
 #undef _WIN32_WINNT
 #define _WIN32_WINNT 0x0A00  // SetProcessInformation
@@ -83,6 +83,7 @@
 #include "kernel/boss_trace.h"
 #include "kernel/edge_smoothing.h"
 #include "kernel/frame_rate.h"
+#include "kernel/rate_scan.h"
 #include "kernel/game_fixes.h"
 #include "kernel/goal_trace.h"
 #include "kernel/player_trace.h"
@@ -244,6 +245,9 @@ bool parse_args(int argc, char** argv, Args& out) {
         } else if (std::strcmp(argv[i], "--motion-log") == 0) {
             std::string file;
             ok = value(file) && sly4::dev_motion_log(file);
+        } else if (std::strcmp(argv[i], "--rate-scan") == 0) {
+            std::string file;
+            ok = value(file) && sly4::rate_scan(file);
         } else if (std::strcmp(argv[i], "--goal-log") == 0) {
             sly4::dev_goal_log(true);
         } else if (std::strcmp(argv[i], "--no-window") == 0) {

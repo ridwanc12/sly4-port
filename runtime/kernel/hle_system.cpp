@@ -13,6 +13,7 @@
 #include "kernel/player_trace.h"
 #include "kernel/dev_tools.h"
 #include "kernel/frame_rate.h"
+#include "kernel/rate_scan.h"
 #include "core/log.h"
 #include "kernel/hle.h"
 #include "kernel/kernel.h"
@@ -77,6 +78,7 @@ void cellSysutilCheckCallback(PPUContext& c, GuestMemory& m) {
     message_tick(c, m);
     frame_rate_tick(m);
     dev_tick(c, m);
+    rate_scan_tick(m);
     boss_trace_tick(c, m);
     goal_trace_tick(c, m);
     player_trace_tick(c, m);
