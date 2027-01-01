@@ -22,8 +22,8 @@ Two of the slowest places, the start of job 14 and the fourth goal of job 1, at 
 
 What this means:
 
-- **Without a cap, all 42 jobs run above 120** (103 places in normal play, median of each, measured on 2027-01-01): 26 places at 135 to 165 fps and 77 above 165. The slowest 1 % of the frames in the 18 slowest places take 8 to 11 ms.
-- **On 2026-12-31 the slowest place ran at 78 fps, now at 135.** The steps since then are better SPU code and the build that is tuned with counts from play.
+- **Without a cap, all 42 jobs run above 120** (104 places in normal play, median of each, measured on 2027-01-01 with the correct game speed): 25 places at 130 to 165 fps and 79 above 165. The slowest 1 % of the frames in the 18 slowest places take 8 to 11 ms.
+- **On 2026-12-31 the slowest place ran at 78 fps, now at 130.** The steps since then are better SPU code and the build that is tuned with counts from play.
 - **No part alone fills a frame.** The main thread waits for the SPUs and the graphics thread in many short steps. More speed needs shorter chains between the threads, not only faster code.
 - **The program still holds 60**, because the game is not yet proven to play the same above it.
 
@@ -90,7 +90,18 @@ The results come from other games and other PCs. They do not add up. Killzone we
 
 ## A higher speed must not change the game
 
-The game was made for at most 60 frames per second. Code that counts frames and not time runs too fast above that. Summaries of the RPCS3 wiki name wrong button inputs and softlocks above 60, but this is not confirmed here. A speed above 60 is reached only if all these checks pass. Until then it stays off in the program.
+The game was made for at most 60 frames per second, and it ran at 30 to 60 on the PS3. Its logic takes the real length of a frame almost everywhere. The places that do not were found by reading the code and by running the same key presses at 30, 60, 120 and without a cap. All corrections are in `runtime/kernel/frame_rate.cpp` and do nothing at 60:
+
+| What counted frames | Effect at 120 | Now |
+|---|---|---|
+| The shortest step of the game logic is 1/60 s | the whole game ran at double speed | the limit is lifted |
+| The smoothing helpers count every frame as at least 1/60 s (101 calls: cameras, steering in the air, turning) | twice as much steering in the air, a faster camera | the part for the real length of the frame |
+| Steps in ping-pong, turn of the costume viewer | double speed | scaled with the length of the frame |
+| A fixed number makes up for the damping of the camera body, right for 60 only | the camera turned 6 % too fast | the number for the real length of the frame |
+
+What stays different is small: a jump is 2 % lower at 120 than at 60 (1.98 and 2.02 m), because the game moves for the complete frame and adds gravity only after that. At 30 it is 2.10 m, so the PS3 had the larger difference in its own range.
+
+A speed above 60 is offered only if all these checks pass. Until then it stays off in the program. `tools/play/motion.sh` compares the movement, `tools/play/goaltimes.py` the scenes and goals.
 
 | What can break | Check against 60 |
 |---|---|

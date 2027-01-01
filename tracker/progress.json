@@ -1,14 +1,14 @@
 {
- "now": "The speed is there: every job runs above 120 fps without the cap. Next comes the proof that the game plays the same above 60.",
+ "now": "Every job runs above 120 fps without the cap. Now comes the proof that the game plays the same above 60. Five faults are found and repaired so far.",
  "goals": {
   "done": "716 of 716",
   "note": "The test starts and completes them. Most are not solved the way a player does it."
  },
  "speed": {
-  "fps": 135,
-  "where": "Slowest of 103 places in all 42 jobs, 1920x1080, player moving, no cap",
+  "fps": 130,
+  "where": "Slowest of 104 places in all 42 jobs, 1920x1080, player moving, no cap",
   "date": "2027-01-01",
-  "note": "77 of the 103 places run above 165 fps. The program of 31 December and the one of today, run in turns at four slow places: 38 % less time for a frame."
+  "note": "79 of the 104 places run above 165 fps. Measured again after the game speed above 60 was corrected."
  },
  "frame": {
   "where": "Start of job 14, the slowest place, at 1920x1080 on 2027-01-01. The card is from another heavy scene on 2026-12-28",
@@ -213,6 +213,10 @@
   }
  ],
  "log": [
+  [
+   "2027-01-01",
+   "Above 60 fps the game ran too fast, steering in the air was twice as strong and the camera turned 6 % too fast. All of this is repaired, and nothing changes at 60. The speed of all jobs was measured again: 130 fps in the slowest place, before it was 135 with the wrong game speed."
+  ],
   [
    "2027-01-01",
    "All 42 jobs run above 120 fps without the cap. The slowest place went from 78 to 135 fps. The program still holds 60 until it is proven that the game plays the same above it."

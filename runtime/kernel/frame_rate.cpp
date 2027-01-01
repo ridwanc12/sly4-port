@@ -17,11 +17,19 @@ constexpr uint32_t kRefreshRate = 0x010C5A34;  // float: the game divides the VB
 constexpr uint32_t kHighestRate = 0x010B7AA4;  // integer, 60: the step of the game logic is never shorter than 1 / this
 constexpr uint32_t kFrameTime = 0x011DE098;    // float, seconds: the step of the current frame
 
-// Values that the game adds once in each frame.
+// A number of the game that is right for 60 only.
 struct PerFrame {
     uint32_t at;
     float original = 0, written = 0;
+
+    void scale(GuestMemory& m, float factor) {
+        const float now = m.read<float>(at);
+        if (now != written) original = now;
+        m.write<float>(at, written = original * factor);
+    }
 };
+
+// Values that the game adds once in each frame.
 PerFrame g_per_frame[] = {
     {0x01088838},  // turn of the costume in the hideout
     {0x003CD288},  // ping-pong: step of the player
@@ -68,6 +76,18 @@ void smoothing(PPUContext& c, GuestMemory& m) {
     }
 }
 
+// The eye of the camera is a body that turns to its place within one frame. The physics then takes damping * step of the turn away, and the game
+// multiplies the turn by a fixed number that makes up for this at 60.
+constexpr uint32_t kPullEye = 0x00104508;  // (camera, step)
+constexpr float kEyeDamping = 7;           // per second
+PerFrame g_eye_turn{0x010355A0};
+rt::GenFn g_pull_eye = nullptr;
+
+void pull_eye(PPUContext& c, GuestMemory& m) {
+    if (vblank_hz() > 60) g_eye_turn.scale(m, (1 - kEyeDamping / 60) / (1 - kEyeDamping * std::min(float(c.f(1)), 1.0f / 60)));
+    g_pull_eye(c, m);
+}
+
 }  // namespace
 
 float smoothing_kept(GuestMemory& m, float kept, float seconds, bool swapped) {
@@ -87,6 +107,7 @@ void install_frame_rate() {
         if (!rt::has_direct_call(kSmoothing[i])) SLY4_WARN("frame rate: the game code was translated by an older version, run tools/setup.sh again");
         g_smoothing[i] = rt::replace_function(kSmoothing[i], kWith[i]);
     }
+    g_pull_eye = rt::replace_function(kPullEye, pull_eye);
 }
 
 void frame_rate_tick(GuestMemory& m) {
@@ -99,11 +120,7 @@ void frame_rate_tick(GuestMemory& m) {
     if (!std::exchange(open, true))
         for (const PerFrame& v : g_per_frame) m.protect(v.at & ~0xFFFu, 0x1000, Protection::ReadWrite);
     const float part = part_of_60(m.read<float>(kFrameTime));
-    for (PerFrame& v : g_per_frame) {
-        const float now = m.read<float>(v.at);
-        if (now != v.written) v.original = now;
-        m.write<float>(v.at, v.written = v.original * part);
-    }
+    for (PerFrame& v : g_per_frame) v.scale(m, part);
 }
 
 }  // namespace sly4
