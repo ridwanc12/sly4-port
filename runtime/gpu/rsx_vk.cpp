@@ -33,6 +33,7 @@
 #include "gpu/effect_list.h"
 #include "gpu/shader_store.h"
 #include "gpu/smaa.h"
+#include "gpu/vertex_mirror.h"
 #include "gpu/spirv.h"
 #include "rsx/rsx.h"
 #include "memory/write_watch.h"
@@ -45,6 +46,10 @@ using namespace sly4::vk;
 using namespace nv4097;
 
 constexpr VkDeviceSize kRingSize = 128ull << 20;
+// The mirror of the video memory follows the ring in the same buffer, behind the slack for the last uniform block.
+constexpr VkDeviceSize kMirrorAt = kRingSize + (1ull << 20);
+// Behind the mirror, the indices of draws that stay the same, in the byte order of the card.
+constexpr VkDeviceSize kIndicesAt = kMirrorAt + VertexMirror::kSize, kIndicesSize = 24ull << 20;
 // The PS3 holds less than this at a time. Cards may allow only 4096 allocations.
 constexpr size_t kMostTextures = 2400, kMostFragmentCode = 1000;
 constexpr VkDeviceSize kMostTextureBytes = 1ull << 30;
@@ -75,6 +80,9 @@ struct Image {
     VkImageLayout layout = VK_IMAGE_LAYOUT_UNDEFINED;
     uint64_t hash = 0;          // textures: hash of the guest bytes uploaded
     uint64_t watched = 0;  // textures: WriteWatch stamp of the last check
+    uint64_t rests_since = 0;    // textures: RestWatch time from which its pages rest, 0 if they do not
+    uint16_t alike = 0;          // textures: checks without a change before that
+    uint8_t touched = 0;         // textures: times a write ended the rest
     uint64_t hashed_flip = ~0ull;  // textures: the frame the bytes were last hashed in
     uint64_t used_flip = 0;        // textures: the frame of the last use
     VkDeviceSize bytes = 0;        // on the card
@@ -346,6 +354,23 @@ private:
     uint8_t* ring_map_ = nullptr;
     uint64_t ring_head_ = 0, ring_tail_ = 0;  // bytes ever taken and given back
     uint64_t ring_epoch_ = 1;                 // changes when earlier allocations may no longer be used
+    VertexMirror mirror_;
+    bool mirror_started_ = false;
+    RestWatch rest_;
+    void apply_touches() {
+        if (const auto& pages = rest_.refresh(); !pages.empty()) mirror_.written(pages, submitted_ + 1);
+    }
+    // Indices kept behind the mirror, by where they came from. Valid while their pages rest.
+    struct KeptIndices {
+        GuestAddr ea = 0;
+        uint32_t count = 0;
+        bool wide = false, marks = false, restarts = false;
+        uint32_t lo = 0, hi = 0;
+        uint64_t since = 0;
+        VkDeviceSize at = 0;
+    };
+    std::vector<KeptIndices> kept_indices_ = std::vector<KeptIndices>(1u << 14);
+    VkDeviceSize kept_indices_end_ = 0;
     VkBuffer convert_ = VK_NULL_HANDLE;  // depth -> color conversions, on the GPU
     VkDeviceMemory convert_memory_ = VK_NULL_HANDLE;
     VkDeviceSize convert_size_ = 0;
@@ -465,6 +490,7 @@ private:
         uint64_t raster = 0;  // version of the registers
         VkPrimitiveTopology topology{};
         const Image* depth = nullptr;
+        VkIndexType index_type = VK_INDEX_TYPE_MAX_ENUM;  // the whole ring is bound
     } bound_;
 
     // Current render targets.
@@ -515,6 +541,7 @@ private:
     uint64_t smoothed_ = 0;
 
     VkCommandBuffer cmd();
+    uint64_t work_done() const { return in_flight_.empty() ? submitted_ : in_flight_.front().number - 1; }
     void submit();
     void wait(uint64_t number);
     void reclaim(uint64_t done);
@@ -765,7 +792,8 @@ bool Renderer::init() {
     if (ctx_.features().wideLines) widest_line_ = props.limits.lineWidthRange[1];
 
     // The slack lets a uniform block that starts near the end be bound with its full range.
-    if (!make_buffer(kRingSize + kFsConstantsRange,
+    static_assert(kMirrorAt >= kRingSize + kFsConstantsRange);
+    if (!make_buffer(kIndicesAt + kIndicesSize,
                      VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT |
                          VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
                      ring_, ring_memory_, &ring_map_))
@@ -1850,9 +1878,25 @@ Image* Renderer::texture(GuestMemory& mem, const Texture& t, uint32_t dims) {
     // RSX's own writes clear hashed_flip (invalidate).
     if (slot && slot->hashed_flip == flips_) return slot.get();
     if (other_buttons) slot->hash = 0;
+    uint64_t rests_since = 0;
+    if (slot && !other_buttons) {
+        apply_touches();
+        if (slot->rests_since) {
+            if (rest_.untouched(ea, size, slot->rests_since)) {
+                slot->hashed_flip = flips_;
+                return slot.get();
+            }
+            slot->rests_since = 0;
+            slot->alike = 0;
+            if (slot->touched < 8) ++slot->touched;
+        }
+        // Its pages rest first, so that no write comes between this check and the rest.
+        if (++slot->alike >= 8u << slot->touched && rest_pages(ea, size)) rests_since = rest_.now();
+    }
     uint64_t stamp = slot ? slot->watched : 0;
     if (!write_watch_.written_since(mem, ea, size, stamp) && slot && !other_buttons) {
         slot->watched = stamp;
+        slot->rests_since = rests_since;
         slot->hashed_flip = flips_;
         return slot.get();
     }
@@ -1860,6 +1904,7 @@ Image* Renderer::texture(GuestMemory& mem, const Texture& t, uint32_t dims) {
     hashed_bytes_ += size;
     if (slot && slot->hash == hash) {
         slot->watched = stamp;
+        slot->alike = 0;  // written with the same again: no rest for it
         slot->hashed_flip = flips_;
         return slot.get();
     }
@@ -1890,6 +1935,7 @@ Image* Renderer::texture(GuestMemory& mem, const Texture& t, uint32_t dims) {
     vkCmdCopyBufferToImage(cmd(), ring_, slot->image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, data.levels, copies);
     transition(*slot, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
     slot->hash = hash;
+    slot->alike = 0;
     slot->buttons = buttons, slot->new_buttons = new_buttons;
     slot->watched = stamp;
     slot->hashed_flip = flips_;
@@ -2136,15 +2182,42 @@ bool Renderer::gather_indices(GuestMemory& mem, const State& s, const DrawComman
     g.indexed = true;
     if (indexed && as_is && fits && (!restart || restart_index == all_ones || restart_index > all_ones)) {
         const bool marks = restart && restart_index == all_ones;
-        g.index_at = ring_alloc(VkDeviceSize(total) * width, 4);
+        const auto convert = [&](const uint8_t* src, uint32_t count, uint8_t* out, IndexRange& r) {
+            if (width == 2) swap_indices(src, count, marks, reinterpret_cast<uint16_t*>(out), r);
+            else swap_indices(src, count, marks, reinterpret_cast<uint32_t*>(out), r);
+        };
         IndexRange r;
-        uint32_t at = 0;
-        for (uint32_t i = 0; i < n; ++i) {
-            const uint8_t* src = mem.host(ib + ranges[i].first * width);
-            uint8_t* out = ring_map_ + g.index_at + VkDeviceSize(at) * width;
-            if (width == 2) swap_indices(src, ranges[i].second, marks, reinterpret_cast<uint16_t*>(out), r);
-            else swap_indices(src, ranges[i].second, marks, reinterpret_cast<uint32_t*>(out), r);
-            at += ranges[i].second;
+        const GuestAddr ea = ib + ranges[0].first * width;
+        KeptIndices& kept = kept_indices_[(ea / 2 * 0x9E3779B1u ^ total * 0x85EBCA77u) >> 18];
+        if (n == 1 && kept.ea == ea && kept.count == total && kept.wide == (width == 4) && kept.marks == marks &&
+            rest_.untouched(ea, total * width, kept.since)) {
+            g.index_at = kept.at;
+            r = {kept.lo, kept.hi, kept.restarts};
+        } else {
+            g.index_at = ring_alloc(VkDeviceSize(total) * width, 4);
+            uint32_t at = 0;
+            for (uint32_t i = 0; i < n; ++i) {
+                convert(mem.host(ib + ranges[i].first * width), ranges[i].second, ring_map_ + g.index_at + VkDeviceSize(at) * width, r);
+                at += ranges[i].second;
+            }
+            if (n == 1 && mirror_.holds(ea, total * width)) {
+                const VkDeviceSize bytes = (VkDeviceSize(total) * width + 3) & ~3ull;
+                if (kept_indices_end_ + bytes > kIndicesSize) {  // full, for example after many levels: start again
+                    submit_and_wait();
+                    ++ring_epoch_;
+                    std::fill(kept_indices_.begin(), kept_indices_.end(), KeptIndices{});
+                    kept_indices_end_ = 0;
+                }
+                if (bytes <= kIndicesSize) {
+                    IndexRange same;
+                    kept = {ea, total, width == 4, marks, false, 0, 0, rest_.now(), kIndicesAt + kept_indices_end_};
+                    convert(mem.host(ea), total, ring_map_ + kept.at, same);
+                    kept.lo = same.lo, kept.hi = same.hi, kept.restarts = same.restarts;
+                    kept_indices_end_ += bytes;
+                }
+            } else if (n == 1) {
+                mirror_.used(ea, total * width, flips_, work_done());
+            }
         }
         if (!r.restarts || strip) {
             g.index_type = width == 2 ? VK_INDEX_TYPE_UINT16 : VK_INDEX_TYPE_UINT32;
@@ -2195,6 +2268,11 @@ bool Renderer::gather(GuestMemory& mem, const State& s, const DrawCommand& d, co
                       VkPrimitiveTopology topology, Geometry& g) {
     const VertexArray(&arrays)[kVertexAttributes] = vertex_stage_.array;
     g.formats = vertex_stage_.formats;
+    if (!mirror_started_) {
+        mirror_.start(mem, ring_map_ + kMirrorAt);
+        mirror_started_ = true;
+    }
+    apply_touches();
     uint32_t attr[16][4] = {};
     for (uint32_t i = 0; i < 16; ++i)
         if (!g.formats.code[i]) std::memcpy(attr[i], &s.vertex_data[i * 4], 16);
@@ -2251,9 +2329,15 @@ bool Renderer::gather(GuestMemory& mem, const State& s, const DrawCommand& d, co
             const Span& p = spans[k];
             const GuestAddr from = (p.from + first * p.stride) & ~3u;
             const uint32_t bytes = (p.to + first * p.stride - from) + (count - 1) * p.stride;
-            const VkDeviceSize at = ring_alloc(VkDeviceSize(bytes) + 16, 16);
-            std::memcpy(ring_map_ + at, mem.host(from), bytes);
-            vertex_bytes_ += bytes;
+            VkDeviceSize at;
+            if (mirror_.holds(from, bytes)) {
+                at = kMirrorAt + (from - kLocalBase);
+            } else {
+                at = ring_alloc(VkDeviceSize(bytes) + 16, 16);
+                std::memcpy(ring_map_ + at, mem.host(from), bytes);
+                vertex_bytes_ += bytes;
+                mirror_.used(from, bytes, flips_, work_done());
+            }
             for (uint32_t i = 0; i < 16; ++i) {
                 if (!(p.inputs & (1u << i))) continue;
                 attr[i][0] = uint32_t(at) + (bases[i] + first * p.stride - from) - numbered_from * p.stride;
@@ -2539,8 +2623,8 @@ void Renderer::draw(GuestMemory& mem, const State& s, const DrawCommand& d) {
         vkCmdBindDescriptorSets(c, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline_layout_, 1, 1,
                                 &(bound_.textures = texture_descriptors), 0, nullptr);
     if (g.indexed) {
-        vkCmdBindIndexBuffer(c, ring_, g.index_at, g.index_type);
-        vkCmdDrawIndexed(c, g.count, 1, 0, 0, 0);
+        if (bound_.index_type != g.index_type) vkCmdBindIndexBuffer(c, ring_, 0, bound_.index_type = g.index_type);
+        vkCmdDrawIndexed(c, g.count, 1, uint32_t(g.index_at >> (g.index_type == VK_INDEX_TYPE_UINT16 ? 1 : 2)), 0, 0);
     } else {
         vkCmdDraw(c, g.count, 1, 0, 0);
     }
@@ -2689,6 +2773,7 @@ void Renderer::summary() {
               cpu_overwrites_, double(hashed_bytes_) / double(1u << 30), double(vertex_bytes_) / double(1u << 30));
     SLY4_INFO("RSX/Vulkan: at most %zu textures and %.0f MiB of them on the card at a time, %" PRIu64 " old ones removed; at most %zu fragment programs", most_textures_,
               double(most_texture_bytes_) / double(1u << 20), textures_dropped_, most_fragment_code_);
+    SLY4_INFO("RSX/Vulkan: %u pages of vertices in the copy of the video memory, %" PRIu64 " left it after a write", mirror_.pages(), mirror_.dropped());
     SLY4_INFO("RSX/Vulkan: %s", store_->summary().c_str());
     if (smoothed_) SLY4_INFO("RSX/Vulkan: edges smoothed in %" PRIu64 " pictures", smoothed_);
     store_->save_driver_cache();

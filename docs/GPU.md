@@ -36,7 +36,15 @@ On the PS3 the graphics chip and the processors share memory. Here a picture is 
 - Textures stay on the card for the next use. With more than 2400 of them or more than 1 GiB, the ones that rested longest go. The summary in the log shows the highest numbers.
 - A texture is decoded again only if Windows says that its pages were written and its checksum changed (`memory/write_watch.h`).
 
-Vertices are decoded on the card. The data is copied for each frame.
+## Vertices that stay the same
+
+Vertices are decoded on the card, which needs a copy of their data. In the scene with the most objects that was 21 MB for each frame, and 19 MB of it was the same as before. So the card also has a mirror of the PS3's video memory (`gpu/vertex_mirror.h`):
+
+- A page of 4 KB comes into the mirror when it stayed the same for four frames in which it was drawn. From then on draws use the mirror and nothing is copied.
+- Such a page rests (`rest_pages` in `memory/guest_memory.h`): it is write protected, so the first write to it, by any thread, is noticed before it lands. The page then leaves the mirror. A page that changes often needs more frames each time.
+- A page comes back only when the card is done with its old contents.
+- Indices of resting pages are kept in the byte order of the card, together with their smallest and largest value.
+- Textures rest too. A texture at rest needs no question to Windows in each frame.
 
 ## Larger pictures
 

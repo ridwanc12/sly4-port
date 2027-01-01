@@ -15,6 +15,8 @@
 #include "gpu/effect_list.h"
 #include "gpu/rsx_shaders.h"
 #include "gpu/rsx_texture.h"
+#include "gpu/vertex_mirror.h"
+#include "memory/write_watch.h"
 #include "rsx/rsx_state.h"
 
 using namespace sly4;
@@ -303,4 +305,51 @@ TEST(rsx_game_shaders_translate) {
     CHECK_EQ(vps, 326);
     CHECK_EQ(fps, 215);
     CHECK_EQ(failed, 0);
+}
+
+// A page comes into the mirror after some frames alike, a write takes it out at once, and it returns only when the card is
+// done with the old contents.
+TEST(rsx_vertex_mirror) {
+    static GuestMemory mem;
+    CHECK(mem.reserve());
+    CHECK(mem.commit(kLocalBase, 0x10000, Protection::ReadWrite));
+    install_guest_fault_handler(mem);
+    std::vector<uint8_t> copy(VertexMirror::kSize);
+    VertexMirror m;
+    RestWatch watch;
+    watch.refresh();
+    m.start(mem, copy.data());
+    const GuestAddr ea = kLocalBase + 0x1F00;  // parts of two pages
+    for (uint32_t i = 0; i < 0x200; ++i) *mem.host(ea + i) = uint8_t(i * 7);
+    uint64_t frame = 0;
+    const auto frames = [&](uint32_t n, uint64_t done) {
+        for (uint32_t i = 0; i < n; ++i) {
+            m.written(watch.refresh(), 10);
+            m.used(ea, 0x200, ++frame, done);
+            m.used(ea, 0x200, frame, done);  // twice in a frame counts once
+        }
+    };
+    frames(3, 0);
+    CHECK(!m.holds(ea, 0x200));
+    frames(1, 0);
+    CHECK(m.holds(ea, 0x200));
+    CHECK(!m.holds(ea, 0x2000));
+    CHECK(!m.holds(kLocalBase + VertexMirror::kSize - 4, 8));
+    CHECK(std::memcmp(&copy[0x1F00], mem.host(ea), 0x200) == 0);
+    mem.write<uint32_t>(ea, 0x12345678);
+    m.written(watch.refresh(), 10);
+    CHECK(!m.holds(ea, 0x200));
+    CHECK(m.holds(ea + 0x100, 0x100));
+    frames(20, 9);  // the card still works on number 10
+    CHECK(!m.holds(ea, 0x200));
+    frames(1, 10);
+    CHECK(m.holds(ea, 0x200));
+    CHECK(std::memcmp(&copy[0x1F00], mem.host(ea), 0x200) == 0);
+    // What changes in every frame never comes in.
+    for (uint32_t i = 0; i < 200; ++i) {
+        mem.write<uint32_t>(ea + 0x100, i);
+        frames(1, 10);
+        CHECK(!m.holds(ea + 0x100, 4) || mem.read<uint32_t>(ea + 0x100) == load_be<uint32_t>(&copy[0x2000]));
+    }
+    CHECK(!m.holds(ea + 0x100, 4));
 }

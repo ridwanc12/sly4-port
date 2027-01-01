@@ -6,6 +6,7 @@ add_library(sly4_runtime STATIC
     gpu/rsx_texture.cpp
     gpu/rsx_vp.cpp
     gpu/spirv.cpp
+    gpu/vertex_mirror.cpp
     gpu/vk_functions.cpp
     gpu/vulkan_context.cpp
     core/host_sleep.cpp
