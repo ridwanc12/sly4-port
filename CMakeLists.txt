@@ -100,6 +100,10 @@ if(EXISTS "${SLY4_SPU_GEN_DIR}/sources.cmake")
     # SLY4_SNAN_FLAG: without it GCC turns x * 1.0 into x when the 1.0 is a constant of
     # the block (ilhu), and the multiply that zeroes a denormal operand (DAZ) disappears.
     target_compile_options(sly4_gen_spu PRIVATE -O2 -frounding-math -fno-fast-math -ffp-contract=off ${SLY4_SNAN_FLAG} -mfma -mavx2)
+    # Without vzeroupper: see SLY4_SPU_RARE in runtime/cpu/spu_semantics.h. Vectors of 16 bytes: a load of two
+    # registers at once has to wait when the block before it stored them one by one.
+    target_compile_options(sly4_gen_spu PRIVATE -mno-vzeroupper -mprefer-vector-width=128)
+    target_compile_definitions(sly4_gen_spu PRIVATE SLY4_SPU_BLOCKS)
     # With the semantics forced inline each file needs a few GiB to compile: at most 4 at
     # a time (Ninja pool), or the compiler runs out of the container's memory.
     set_property(GLOBAL APPEND PROPERTY JOB_POOLS sly4_spu_gen=10)

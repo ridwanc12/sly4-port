@@ -69,22 +69,22 @@ inline __m256d spu_numbers(__m128i v) {  // exponent 255 is one more power of tw
     const __m128i high = _mm_or_si128(sign, _mm_blendv_epi8(_mm_or_si128(vset(0x7F800000u), fraction), most, far));
     return _mm_blendv_epi8(r, _mm_blendv_epi8(_mm_castps_si128(_mm256_cvtpd_ps(v)), high, over), lanes);
 }
-[[gnu::cold, gnu::noinline]] inline __m128i fa_rare(__m128 a, __m128 b) {
+SLY4_SPU_RARE __m128i fa_rare(__m128 a, __m128 b) {
     return with_largest(vfnan(_mm_add_ps(a, b)), _mm_castps_si128(a), vset(0x3F800000u), _mm_castps_si128(b), 1, 1);
 }
-[[gnu::cold, gnu::noinline]] inline __m128i fs_rare(__m128 a, __m128 b) {
+SLY4_SPU_RARE __m128i fs_rare(__m128 a, __m128 b) {
     return with_largest(vfnan(_mm_sub_ps(a, b)), _mm_castps_si128(a), vset(0x3F800000u), _mm_castps_si128(b), 1, -1);
 }
-[[gnu::cold, gnu::noinline]] inline __m128i fm_rare(__m128i a, __m128i b) {
+SLY4_SPU_RARE __m128i fm_rare(__m128i a, __m128i b) {
     return with_largest(vfnan(_mm_mul_ps(nz(a, b), nz(b, a))), a, b, _mm_setzero_si128(), 1, 0);
 }
-[[gnu::cold, gnu::noinline]] inline __m128i fma_rare(__m128i a, __m128i b, __m128 t) {
+SLY4_SPU_RARE __m128i fma_rare(__m128i a, __m128i b, __m128 t) {
     return with_largest(vfnan(_mm_fmadd_ps(nz(a, b), nz(b, a), t)), a, b, _mm_castps_si128(t), 1, 1);
 }
-[[gnu::cold, gnu::noinline]] inline __m128i fms_rare(__m128i a, __m128i b, __m128 t) {
+SLY4_SPU_RARE __m128i fms_rare(__m128i a, __m128i b, __m128 t) {
     return with_largest(vfnan(_mm_fmsub_ps(nz(a, b), nz(b, a), t)), a, b, _mm_castps_si128(t), 1, -1);
 }
-[[gnu::cold, gnu::noinline]] inline __m128i fnms_rare(__m128i a, __m128i b, __m128 t) {
+SLY4_SPU_RARE __m128i fnms_rare(__m128i a, __m128i b, __m128 t) {
     return with_largest(vfnan(_mm_xor_ps(_mm_fmsub_ps(nz(a, b), nz(b, a), t), _mm_castsi128_ps(vset(0x80000000u)))), a, b,
                         _mm_castps_si128(t), -1, 1);
 }
@@ -208,8 +208,8 @@ SLY4_SPU_INLINE __m128i xf_key(__m128i v) {
     const __m128i s = _mm_srai_epi32(v, 31);
     return _mm_sub_epi32(_mm_xor_si128(xf_mag(v), s), s);
 }
-[[gnu::cold, gnu::noinline]] inline __m128i fceq_rare(__m128i a, __m128i b) { return _mm_cmpeq_epi32(xf_key(a), xf_key(b)); }
-[[gnu::cold, gnu::noinline]] inline __m128i fcgt_rare(__m128i a, __m128i b) { return _mm_cmpgt_epi32(xf_key(a), xf_key(b)); }
+SLY4_SPU_RARE __m128i fceq_rare(__m128i a, __m128i b) { return _mm_cmpeq_epi32(xf_key(a), xf_key(b)); }
+SLY4_SPU_RARE __m128i fcgt_rare(__m128i a, __m128i b) { return _mm_cmpgt_epi32(xf_key(a), xf_key(b)); }
 SLY4_SPU_INLINE bool any_nan(__m128 a, __m128 b) { return __builtin_expect(_mm_movemask_ps(_mm_cmpunord_ps(a, b)), 0) != 0; }
 SLY4_SPU_INLINE __m128i vfceq(__m128 a, __m128 b) {
     return any_nan(a, b) ? fceq_rare(_mm_castps_si128(a), _mm_castps_si128(b)) : _mm_castps_si128(_mm_cmpeq_ps(a, b));

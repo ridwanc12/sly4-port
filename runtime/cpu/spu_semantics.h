@@ -49,6 +49,14 @@ enum class SpuStep : uint8_t {
 // instruction then compiles with its fields as constants. Left to itself GCC called them
 // out of line in the big blocks, and those calls were 44% of an SPU thread in the menu.
 #define SLY4_SPU_INLINE inline __attribute__((always_inline))
+// Rare cases out of line. For the blocks they save every register they use, so that the blocks can keep
+// theirs. That only holds without vzeroupper, which would clear the upper halves of the saved ones, so
+// these files are compiled without it (CMakeLists.txt) and have their own copies.
+#ifdef SLY4_SPU_BLOCKS
+#define SLY4_SPU_RARE [[maybe_unused]] static __attribute__((preserve_all, noinline, cold))
+#else
+#define SLY4_SPU_RARE [[gnu::cold, gnu::noinline]] inline
+#endif
 
 namespace spusem {
 
