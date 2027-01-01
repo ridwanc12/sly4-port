@@ -1,36 +1,36 @@
 {
- "now": "Stage 2 is running: as fast as possible, slowest scenes first.",
+ "now": "The speed is there: every job runs above 120 fps without the cap. Next comes the proof that the game plays the same above 60.",
  "goals": {
   "done": "716 of 716",
   "note": "The test starts and completes them. Most are not solved the way a player does it."
  },
  "speed": {
-  "fps": 89,
-  "where": "First job of episode 2, 1920x1080, player at rest",
-  "date": "2026-12-28",
-  "note": "Mean of five runs with the new translation method, from 76 to 98. The old method gave 87 in the same five pairs."
+  "fps": 135,
+  "where": "Slowest of 103 places in all 42 jobs, 1920x1080, player moving, no cap",
+  "date": "2027-01-01",
+  "note": "77 of the 103 places run above 165 fps. The program of 31 December and the one of today, run in turns at four slow places: 38 % less time for a frame."
  },
  "frame": {
-  "where": "Same scene. Complete frame and card at 1920x1080 on 2026-12-28, the other parts on 2026-12-26",
+  "where": "Start of job 14, the slowest place, at 1920x1080 on 2027-01-01. The card is from another heavy scene on 2026-12-28",
   "parts": [
    {
     "name": "Complete frame",
-    "ms": 11.3,
-    "note": "The main thread works about 6.5 ms and waits about 4 ms for SPU jobs"
+    "ms": 7.3,
+    "note": "The main thread works about 4 ms and waits about 3.5 ms for other parts"
    },
    {
-    "name": "SPU work, for each of 6 threads",
-    "ms": 6.7,
-    "note": "40 ms for all threads together, if it is spread evenly"
+    "name": "SPU work, busiest of 6 threads",
+    "ms": 5.5,
+    "note": "28 ms for all threads together"
    },
    {
     "name": "Main thread, own work",
-    "ms": 6.5,
+    "ms": 3.8,
     "note": "The logic of the game. Spread over hundreds of functions"
    },
    {
     "name": "Graphics thread",
-    "ms": 5.6,
+    "ms": 3.9,
     "note": "Prepares the draws for the card"
    },
    {
@@ -203,7 +203,7 @@
     ],
     [
      "Slowest scenes made faster",
-     false
+     true
     ],
     [
      "Automatic play finishes every goal at the higher speed",
@@ -213,6 +213,18 @@
   }
  ],
  "log": [
+  [
+   "2027-01-01",
+   "All 42 jobs run above 120 fps without the cap. The slowest place went from 78 to 135 fps. The program still holds 60 until it is proven that the game plays the same above it."
+  ],
+  [
+   "2027-01-01",
+   "The program is now tuned with a recording of real play: 10 % less time for a frame."
+  ],
+  [
+   "2027-01-01",
+   "A fault in the translated SPU code is fixed: after a copy from main memory it could keep using old values. It was found by reading, never seen in the game. The comparison now covers this code too."
+  ],
   [
    "2026-12-31",
    "All 42 jobs are measured without the 60 fps cap: no place in normal play is below 60. 5 of 102 places run at 78 to 90 fps, 39 at 90 to 120, 58 above 120."

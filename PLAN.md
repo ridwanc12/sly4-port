@@ -9,23 +9,23 @@ The work has two stages (decided on 2026-12-28):
 
 ## Where the time goes
 
-A heavy scene of episode 2, player at rest, without a cap. Parts measured on 2026-12-26, the complete frame and the card on 2026-12-28:
+Two of the slowest places, the start of job 14 and the fourth goal of job 1, at 1080p without a cap and with a moving player. Measured on 2027-01-01 with the tuned program. The time of the card is from another heavy scene on 2026-12-28:
 
-| Part of a frame | Time | Limit at 60: 16.7 ms | Limit at 90: 11.1 ms | Limit at 120: 8.3 ms |
+| Part of a frame | Time | Limit at 60: 16.7 ms | Limit at 120: 8.3 ms | Limit at 165: 6.1 ms |
 |---|---|---|---|---|
-| Complete frame | about 11.2 ms (five runs, 76 to 98 fps) | fits | at the limit | too much |
-| Main thread, own work | 6.5 ms | fits | fits | fits |
-| Main thread, wait for a chain of SPU jobs | 4 ms | fits | at the limit together with its own work | too much on top of its own work |
-| SPU work, all threads together | 40 ms, 6.7 ms for each of 6 threads | fits | fits | fits only if it is spread well |
-| Graphics thread | 5.6 ms | fits | fits | fits |
-| Graphics card, 1920x1080 | 4.1 to 4.2 ms, 3.3 to 3.6 ms at 1280x720 | fits | fits | fits |
+| Complete frame | 7.3 and 6.8 ms | fits | fits | too much |
+| Main thread, own work | about 4 and 5 ms | fits | fits | fits |
+| Main thread, waits | about 3.5 and 1.8 ms | fits | fits | too much on top of its own work |
+| SPU work, all threads together | 28 and 25 ms, at most 5.5 ms for one thread | fits | fits | at the limit |
+| Graphics thread, draws and copies | 3.9 and 3.7 ms | fits | fits | fits |
+| Graphics card, 1920x1080 | 4.1 to 4.2 ms | fits | fits | fits |
 
 What this means:
 
-- **60 has room in this scene.** All 42 jobs, all minigames, the free worlds and the hideouts hold 60 at 1080p.
-- **Without a cap, all 42 jobs run above 60** (102 places in normal play, measured on 2026-12-28 and 2026-12-31): 5 places at 78 to 90 fps, 39 at 90 to 120, 33 at 120 to 165 and 25 above 165.
-- **1080p costs almost nothing here.** Two runs of each size overlap (87 to 90 fps at 720p, 85 to 91 at 1080p). So all steps are measured at 1080p.
-- **120 is not proven.** In some scenes the main thread alone needs about 9 ms, and 120 leaves 8.3 ms for the complete frame.
+- **Without a cap, all 42 jobs run above 120** (103 places in normal play, median of each, measured on 2027-01-01): 26 places at 135 to 165 fps and 77 above 165. The slowest 1 % of the frames in the 18 slowest places take 8 to 11 ms.
+- **On 2026-12-31 the slowest place ran at 78 fps, now at 135.** The steps since then are better SPU code and the build that is tuned with counts from play.
+- **No part alone fills a frame.** The main thread waits for the SPUs and the graphics thread in many short steps. More speed needs shorter chains between the threads, not only faster code.
+- **The program still holds 60**, because the game is not yet proven to play the same above it.
 
 ## The translation method
 
@@ -84,7 +84,7 @@ One change at a time, old and new program in turn. A change stays only if it is 
 | 4 | Keep vertices that do not change on the card, skip repeated state | Killzone: 13 to 15 % less graphics thread time |
 | 5 | Hot functions of the main thread as C++ | Drakengard 3: 72 to 114 fps with 250 functions |
 | 6 | Geometry work on the graphics card and fewer draw calls | inFAMOUS 2: 27 to 56 % more, on an i5-13600K |
-| 7 | A build tuned with a recorded play session | Killzone: 94 to 98 fps together with registers in local variables |
+| 7 | A build tuned with a recorded play session | Killzone: 94 to 98 fps together with registers in local variables. Done here with `tools/tune.sh`, 10 % less time for a frame |
 
 The results come from other games and other PCs. They do not add up. Killzone went from 108 to 129 fps when the processor stopped waiting for the graphics card at each frame. This program already works that way, so that gain is not open here. Picture effects that run on the SPUs, such as MLAA, move to the graphics card where a scene needs it.
 
