@@ -553,6 +553,17 @@ void tell_failure() {
 #endif
 }
 
+std::string g_freeze_dir;  // gets a copy of the log at the end
+
+// The summary at the end then also writes what shows why the game stands still. It holds parts of the game, so it is only for this PC.
+void keep_freeze(const std::string& dir) {
+    std::error_code ec;
+    std::filesystem::create_directories(dir, ec);
+    g_dump_mem = "0xF00000,0x400000," + dir + "/low.bin;0x30000000,0x10000000," + dir + "/heap.bin";
+    g_kernel->set_dump_spu_ls(dir);
+    g_freeze_dir = dir;
+}
+
 [[noreturn]] void stop_with_summary(int code) {
     if (g_kernel) g_kernel->print_summary();
     sly4::spu_native_summary();
@@ -564,6 +575,9 @@ void tell_failure() {
             dump_range(g_dump_mem.substr(at, end - at));
         }
     std::fflush(stderr);
+    std::error_code ec;
+    if (!g_freeze_dir.empty() && !g_log_file.empty())
+        std::filesystem::copy_file(g_log_file, g_freeze_dir + "/log.txt", std::filesystem::copy_options::overwrite_existing, ec);
     if (code) tell_failure();
     std::_Exit(code);
 }
@@ -767,10 +781,7 @@ int run(int argc, char** argv) {
             if (const uint64_t n = sly4::rsx::flip_count(); n != flips) flips = n, last_flip = time;
             if (time - last_flip < std::chrono::seconds(30)) continue;
             SLY4_ERROR("frozen: no picture for 30 s, memory goes to %s", args.freeze_dir.c_str());
-            std::error_code ec;
-            std::filesystem::create_directories(args.freeze_dir, ec);
-            g_dump_mem = "0xF00000,0x400000," + args.freeze_dir + "/low.bin;0x30000000,0x10000000," + args.freeze_dir + "/heap.bin";
-            g_kernel->set_dump_spu_ls(args.freeze_dir);
+            keep_freeze(args.freeze_dir);
             stop_with_summary(3);
         }
         if (!game_over()) SLY4_INFO("time is up (%ld s): the game still runs; stopping", args.seconds);
@@ -810,6 +821,9 @@ int run(int argc, char** argv) {
     auto shown_at = start;
     // In the log: the average over the 10 s (the title shows the last half second).
     uint64_t log_flips = 0;
+    uint64_t still_flips = 0;
+    double still = 0;  // seconds without a new picture of the game, without the time the PC slept
+    auto still_at = start;
     while (running) {
         SDL_Event ev;
         while (SDL_PollEvent(&ev)) {
@@ -844,6 +858,9 @@ int run(int argc, char** argv) {
         if (game) {
             const uint64_t flips = sly4::rsx::flip_count();
             const auto now = std::chrono::steady_clock::now();
+            still = flips == still_flips ? still + std::min(std::chrono::duration<double>(now - still_at).count(), 0.5) : 0;
+            still_flips = flips;
+            still_at = now;
             if (flips == shown_flips && now - shown_at < std::chrono::milliseconds(menu.takes_input() ? 16 : 100)) {
                 sly4::host_sleep_us(1000);
                 continue;
@@ -895,6 +912,11 @@ int run(int argc, char** argv) {
 
     // Guest threads (and the RSX thread drawing with the device) cannot be interrupted:
     // leave without waiting for them.
+    constexpr double kFrozen = 6;
+    if (game && still > kFrozen) {
+        SLY4_ERROR("frozen: closed after %.0f s without a picture, memory goes to %s/freeze", still, data_dir_of(args).c_str());
+        keep_freeze(data_dir_of(args) + "/freeze");
+    }
     if (game) stop_with_summary(ok ? game_status() : 1);
     menu.shutdown();
     gpu.shutdown();

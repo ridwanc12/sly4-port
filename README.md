@@ -84,7 +84,7 @@ Saves and trophies stay on your PC, in the `data` folder. You can have several s
 
 ## Known problems
 
-- The game froze once in episode 2 during a test. It hasn't happened again, and the cause isn't certain.
+- The game froze once in episode 2 during a test. It hasn't happened again, and the cause isn't certain. If it freezes for you, close the game and open an issue with the file `data/freeze/log.txt`. The other files in that folder contain parts of the game, so keep them to yourself.
 - A new visual effect can cause a very short pause the first time it shows up. After that it's stored.
 - So far it has only run on one PC with an NVIDIA card. AMD and Intel cards should work too, but nobody has tried one yet.
 
