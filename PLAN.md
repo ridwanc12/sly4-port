@@ -66,15 +66,12 @@ Walks through all goals of the 42 jobs in story order with one save file, then t
 ### 4. A comfortable program
 Borderless window, settings, controller with vibration and correct button pictures, saves, local trophies, crash report, and a setup that builds the game from the disc copy of the player and prepares all picture effects. *Check:* from an empty folder to the title without a manual step.
 
-### 5. Play by a person, at any time
-No separate test and no date, so nothing waits for it. The owner plays the game normally and reports what looks, sounds or feels wrong. Only this can show three things: a real controller with vibration, goals solved the way a player does it, and the rare freeze if it comes back.
-
 ## Stage 2: as fast as possible
 
-### 6. The same game at any speed
+### 5. The same game at any speed
 See "A higher speed must not change the game" below. This comes before the work on speed. *Check:* the automatic play finishes every goal at the higher speed, and all checks against 60 pass.
 
-### 7. Faster, slowest scenes first
+### 6. Faster, slowest scenes first
 Measure all jobs without a cap and record where the time goes in the slowest scenes. That decides which method comes first, not the order in the table. Repeat until the methods that are left gain almost nothing. Report the slowest 1 % and the longest frame, not only the mean. Generated frames between real ones are an option at the end, they cost some input delay.
 
 One change at a time, old and new program in turn. A change stays only if it is faster and all checks show 0 different.
