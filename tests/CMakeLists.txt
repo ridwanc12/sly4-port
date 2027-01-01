@@ -8,6 +8,7 @@ add_executable(sly4_tests
     test_interpreter.cpp
     test_kernel.cpp
     test_spu.cpp
+    test_spu_flow.cpp
     test_spu_semantics.cpp
     test_spu_thread.cpp
     test_rsx.cpp

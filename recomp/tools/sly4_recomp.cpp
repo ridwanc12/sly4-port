@@ -378,6 +378,7 @@ int cmd_spu_emit(int argc, char** argv) {
     }
     if (out_dir.empty() || (cache.empty() && elfs.empty())) return usage();
     std::vector<sly4::SpuCachedBlock> recorded, blocks;
+    sly4::recomp::SpuFlow flow;
     if (!cache.empty()) {
         if (!sly4::spu_cache_read(cache, recorded)) return 3;
         SLY4_INFO("%s: %zu blocks", cache.c_str(), recorded.size());
@@ -386,7 +387,7 @@ int cmd_spu_emit(int argc, char** argv) {
         std::vector<uint8_t> file;
         if (!read_file(path, file)) return 3;
         const size_t before = blocks.size();
-        sly4::recomp::spu_blocks_in_file(file, recorded, blocks);
+        sly4::recomp::spu_blocks_in_file(file, recorded, blocks, flow);
         SLY4_INFO("%s: %zu blocks found in the programs seen so far", path.c_str(), blocks.size() - before);
     }
     auto ls = std::make_unique<sly4::SpuLocalStore>();
@@ -405,18 +406,21 @@ int cmd_spu_emit(int argc, char** argv) {
         for (const sly4::SpuSegment& s : img.segments)
             if (s.executable()) code.emplace_back(s.vaddr, s.vaddr + s.file_size);
         const size_t before = blocks.size();
-        sly4::recomp::spu_static_blocks(ls->data, code, img.entry, blocks);
+        sly4::recomp::spu_static_blocks(ls->data, code, img.entry, blocks, flow);
         SLY4_INFO("%s: %zu blocks found in the code", path.c_str(), blocks.size() - before);
     }
     blocks.insert(blocks.end(), recorded.begin(), recorded.end());
+    flow.solve();
     sly4::recomp::SpuEmitStats stats;
     std::string error;
-    if (!sly4::recomp::emit_spu_blocks(blocks, out_dir, stats, error)) {
+    if (!sly4::recomp::emit_spu_blocks(blocks, out_dir, flow, stats, error)) {
         SLY4_ERROR("%s", error.c_str());
         return 3;
     }
     SLY4_INFO("%zu blocks (%zu instructions) in %zu files in %s", stats.blocks, stats.instructions, stats.files,
               out_dir.c_str());
+    SLY4_INFO("registers at the ways out: %zu stored, %zu left out because nothing reads them; %zu blocks in no program", stats.stored,
+              stats.left_out, stats.unknown);
     return 0;
 }
 

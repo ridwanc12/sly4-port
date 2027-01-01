@@ -4,6 +4,7 @@
 // third source.
 #pragma once
 
+#include <bitset>
 #include <cstdint>
 #include <string>
 
@@ -75,6 +76,11 @@ bool may_leave(Op op);
 bool ends_block(Op op);
 // Direct branch target (relative or absolute), or false for other instructions.
 bool direct_target(const Insn& in, uint32_t ip, uint32_t& target);
+
+// The registers an instruction reads (at least) and the one it always writes whole.
+using RegSet = std::bitset<128>;
+RegSet reads(const Insn& in);
+RegSet writes(const Insn& in);
 
 // Text in the format of spu-elf-objdump: "mnemonic\toperands" plus "\t# hex" when the
 // last immediate is above 16, or ".long 0x..." for words that are not instructions.

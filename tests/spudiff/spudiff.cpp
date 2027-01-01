@@ -5,10 +5,11 @@
 //       Every compiled block runs from random states (all 128 registers and the local
 //       store random, the block's code at a random address) once in the interpreter and once
 //       compiled; registers, local store, PC, channel state and the instruction count
-//       must match. Blocks that start DMA or use the decrementer (which depends on the
+//       must match, except for registers that the block leaves out. Blocks that start DMA or use the decrementer (which depends on the
 //       clock) are set aside, as are cases where a store overwrites the block itself.
 //   sly4_spudiff --oracle --spu-elf <EDGE zlib .elf> --psarc <Sly4.psarc> [--blocks 200]
 //       The game's inflate (sly4_recomp spu-oracle) run with the compiled blocks.
+#include <algorithm>
 #include <cinttypes>
 #include <cstdio>
 #include <cstdlib>
@@ -83,11 +84,23 @@ void interpret(Run& r, const Run& gen) {
     else if (r.st == SpuStep::Ok) r.st = SpuStep::Branch;  // what a cut block returns
 }
 
-const char* diff(const Run& a, const Run& b) {
+// A block leaves out registers that nothing reads after it: those keep the value from before. That it leaves
+// out none too many is the work of a build with SLY4_GEN_POISON.
+size_t g_left_out = 0;
+bool same_registers(const Run& start, const Run& ref, const Run& gen) {
+    for (int r = 0; r < 128; ++r) {
+        if (std::memcmp(&ref.c.gpr[r], &gen.c.gpr[r], 16) == 0) continue;
+        if (std::memcmp(&start.c.gpr[r], &gen.c.gpr[r], 16) != 0) return false;
+        ++g_left_out;
+    }
+    return true;
+}
+
+const char* diff(const Run& start, const Run& a, const Run& b) {
     if (a.st != b.st) return "result";
     if (a.n != b.n) return "instruction count";
     if (a.c.pc != b.c.pc) return "pc";
-    if (std::memcmp(a.c.gpr, b.c.gpr, sizeof(a.c.gpr)) != 0) return "registers";
+    if (!same_registers(start, a, b)) return "registers";
     if (std::memcmp(a.ls->data, b.ls->data, kSpuLsSize) != 0) return "local store";
     if (a.c.stop_code != b.c.stop_code || a.c.srr0 != b.c.srr0) return "stop/srr0";
     if (std::memcmp(a.c.fpscr, b.c.fpscr, sizeof(a.c.fpscr)) != 0) return "fpscr";
@@ -147,7 +160,7 @@ int blocks(int argc, char** argv) {
                 continue;
             }
             ++compared;
-            if (const char* what = diff(ref, gen)) {
+            if (const char* what = diff(start, ref, gen)) {
                 ++different;
                 if (shown_blocks.insert(b).second && shown++ < 40) {  // the first case of each block
                     SLY4_ERROR("block %zu at 0x%05X (%u bytes), case %d: %s different (interpreter: pc 0x%05X, %" PRIu64
@@ -176,6 +189,7 @@ int blocks(int argc, char** argv) {
     SLY4_INFO("%zu compiled blocks; %zu left out (DMA or decrementer)", count, skipped_blocks);
     SLY4_INFO("%zu cases compared: %zu equal, %zu different; %zu cases where the block rewrote itself", compared,
               equal, different, skipped_cases);
+    SLY4_INFO("%.1f registers left out in each case", double(g_left_out) / double(std::max<size_t>(compared, 1)));
     return different ? 1 : 0;
 }
 

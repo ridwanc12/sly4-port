@@ -23,9 +23,21 @@ The code of the PPU is fixed, but programs of an SPU are copied into its memory 
 
 A block that was found stays in a small cache for each SPU. It is valid until the page of the local store changes.
 
+## Registers that nobody reads again
+
+A block keeps the registers of the SPU in registers of the PC, and has to write them back when it ends. The compilers for the SPU spread their values over all 128 registers, so most of what a block has changed is never read again. `recomp/emit/spu_flow.cpp` follows each program from block to block and finds the registers that are still read after each way out. The block stores only these.
+
+- The code is taken as it is, also where it does not follow the calling convention.
+- A jump or a call to an address from a register can read everything.
+- A caller that is not known reads the results and the registers that a function has to keep.
+- If the same block is in more than one program, a register counts as soon as one of them reads it.
+- A block that is in none of the programs stores everything.
+
+A build with `SLY4_GEN_POISON=ON` writes a wrong value into each register that is left out. The game must run as before.
+
 ## What an instruction does
 
-`runtime/cpu/spu_semantics.h` has one inline function for each instruction, for the interpreter and for the translated blocks. The unpacker of the game proves the interpreter: 2,000 packed blocks from `Sly4.psarc` come out equal to a normal zlib. `sly4_spudiff` compares each translated block with the interpreter from random states.
+`runtime/cpu/spu_semantics.h` has one inline function for each instruction, for the interpreter and for the translated blocks. The unpacker of the game proves the interpreter: 2,000 packed blocks from `Sly4.psarc` come out equal to a normal zlib. `sly4_spudiff` compares each translated block with the interpreter from random states. A register may differ only if the block left it as it was.
 
 The numbers of an SPU are special, and the game depends on it:
 
@@ -44,7 +56,7 @@ The numbers of an SPU are special, and the game depends on it:
 
 ## Loops written by hand
 
-The hottest loops of the geometry code (skin, normals, projection and culling) also exist as AVX2 code in `runtime/cpu/spu_native_edge.cpp`, and the two loops that find the outline of a body for its shadow in `spu_native_shadow.cpp`. They are 2.5 to 13 times as fast as the translated code. `spu_native_list.inl` has the address, the size and a checksum of the original code and the registers that are still needed after it. The loop is used only if the checksum is right. It gives a case back to the translated code (`SPU_NATIVE_DECLINE`) if the input is not what it was written for.
+The hottest loops of the geometry code (skin, normals, projection and culling) also exist as AVX2 code in `runtime/cpu/spu_native_edge.cpp`, and the two loops that find the outline of a body for its shadow in `spu_native_shadow.cpp`, and the loop that looks for objects behind something large in `spu_native_occlusion.cpp`. They are 2.5 to 13 times as fast as the translated code. `spu_native_list.inl` has the address, the size and a checksum of the original code and the registers that are still needed after it. The loop is used only if the checksum is right. It gives a case back to the translated code (`SPU_NATIVE_DECLINE`) if the input is not what it was written for.
 
 The result must be equal in the whole local store and in these registers:
 

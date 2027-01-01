@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <array>
-#include <bitset>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
@@ -13,6 +12,7 @@
 #include <unordered_map>
 
 #include "core/endian.h"
+#include "loader/spu_elf.h"
 #include "spu/spu_decoder.h"
 
 namespace sly4::recomp {
@@ -39,7 +39,7 @@ bool relative_target(const Insn& in, uint32_t word, int64_t& target) {
 // Instructions that read c.pc besides the ones that may leave the block.
 bool reads_pc(Op op) { return op == Op::lqr || op == Op::stqr; }
 
-using RegSet = std::bitset<128>;
+using spu::RegSet;
 
 // The registers an instruction names (some may be bits of an immediate: loading one too many
 // costs nothing, the compiler drops it).
@@ -48,20 +48,6 @@ RegSet named(const Insn& in) {
     s.set(in.rt()).set(in.ra()).set(in.rb());
     if (spu::form(in.op) == spu::Form::RRR) s.set(in.rc());
     return s;
-}
-// The register an instruction may write.
-RegSet written(const Insn& in) {
-    RegSet s;
-    switch (in.op) {
-        case Op::stqd: case Op::stqx: case Op::stqa: case Op::stqr:
-        case Op::br: case Op::bra: case Op::brz: case Op::brnz: case Op::brhz: case Op::brhnz:
-        case Op::bi: case Op::iret: case Op::biz: case Op::binz: case Op::bihz: case Op::bihnz:
-        case Op::hbr: case Op::hbra: case Op::hbrr: case Op::nop: case Op::lnop: case Op::sync: case Op::dsync:
-        case Op::stop: case Op::stopd: case Op::wrch: case Op::mtspr: case Op::fscrwr: case Op::invalid:
-        case Op::heq: case Op::heqi: case Op::hgt: case Op::hgti: case Op::hlgt: case Op::hlgti:
-            return s;
-        default: return s.set(spu::form(in.op) == spu::Form::RRR ? in.rc() : in.rt());
-    }
 }
 bool indirect_branch(Op op) {
     return op == Op::biz || op == Op::binz || op == Op::bihz || op == Op::bihnz || op == Op::bisl || op == Op::bisled;
@@ -77,7 +63,7 @@ std::string register_call(const char* what, const RegSet& s) {
 
 // The function runs the first `words` words; the entry checks the whole code, so that the rest of a
 // cut block, a block of its own, is there too.
-void write_block(std::ostream& o, const SpuCachedBlock& b, uint32_t words, size_t index, SpuEmitStats& stats) {
+void write_block(std::ostream& o, const SpuCachedBlock& b, uint32_t words, size_t index, const SpuFlow& flow, SpuEmitStats& stats) {
     const std::string name = block_name(index);
     o << "alignas(16) const uint8_t c" << name.substr(1) << "[] = {";
     for (size_t i = 0; i < b.code.size(); ++i) {
@@ -113,7 +99,7 @@ void write_block(std::ostream& o, const SpuCachedBlock& b, uint32_t words, size_
         changed = false;
         for (uint32_t i = 0, j; i < words; ++i) {
             const Insn in = spu::decode(load_be<uint32_t>(b.code.data() + 4 * i));
-            dirty[i] = before[i] | written(in);
+            dirty[i] = before[i] | spu::writes(in);
             if (inside(in, i, j) && (before[j] | dirty[i]) != before[j]) {
                 before[j] |= dirty[i];
                 changed |= j <= i;
@@ -122,6 +108,15 @@ void write_block(std::ostream& o, const SpuCachedBlock& b, uint32_t words, size_
             before[i + 1] |= dirty[i];
         }
     }
+    // Only what somebody reads after the block goes back to the context.
+    const SpuFlow::Exits exits = flow.exits(b.code, words);
+    stats.unknown += !exits.known;
+    const auto go_back = [&](const RegSet& changed, const RegSet& read) {
+        const RegSet live = changed & read, dead = changed & ~read;
+        stats.stored += live.count();
+        stats.left_out += dead.count();
+        return register_call("save", live) + (live.any() && dead.any() ? " " : "") + register_call("dead", dead);
+    };
     // A register is loaded right before the first instruction that names it: all of them at the start
     // are more than the host has, and the compiler moves the rest to the stack and back. Where only
     // some of the ways to an instruction have loaded it, it is loaded at the start.
@@ -151,7 +146,7 @@ void write_block(std::ostream& o, const SpuCachedBlock& b, uint32_t words, size_
             const Insn in = spu::decode(load_be<uint32_t>(b.code.data() + 4 * i));
             load_before[i] = named(in) & ~always[i];
             // The same for one that the block writes back here, but changed on some of the ways only.
-            if (const RegSet both = (load_before[i] & sometimes[i]) | (dirty[i] & ~(always[i] | named(in))); both.any()) {
+            if (const RegSet both = (load_before[i] & sometimes[i]) | (dirty[i] & exits.leave[i] & ~(always[i] | named(in))); both.any()) {
                 early |= both;
                 again = true;
             }
@@ -175,7 +170,9 @@ void write_block(std::ostream& o, const SpuCachedBlock& b, uint32_t words, size_
         o << line;
         if (load_before[i].any()) o << "    " << register_call("load", load_before[i]) << "\n";
         ++stats.instructions;
-        const std::string save = register_call("save", dirty[i]);
+        const std::string save = in.op == Op::invalid  ? go_back(dirty[i], RegSet().set())  // for the report
+                                 : spu::may_leave(in.op) ? go_back(dirty[i], exits.leave[i])
+                                                         : "";
         uint32_t to = 0;
         const bool stays = inside(in, i, to);
         std::string stay;
@@ -226,7 +223,7 @@ void write_block(std::ostream& o, const SpuCachedBlock& b, uint32_t words, size_
     }
     if (!ended) {  // the block was cut (size limit or end of local store): go on from there
         char line[128];
-        o << "    " << register_call("save", dirty[words - 1]) << "\n";
+        o << "    " << go_back(dirty[words - 1], exits.next) << "\n";
         std::snprintf(line, sizeof(line), "    c.pc = (at + 0x%Xu) & kSpuLsMask;\n    SLY4_SPU_LEAVE(SpuStep::Branch, %u);\n",
                       4 * words, words - 1);
         o << line;
@@ -236,8 +233,8 @@ void write_block(std::ostream& o, const SpuCachedBlock& b, uint32_t words, size_
 
 }  // namespace
 
-bool emit_spu_blocks(const std::vector<SpuCachedBlock>& in_blocks, const std::string& out_dir, SpuEmitStats& stats,
-                     std::string& error) {
+bool emit_spu_blocks(const std::vector<SpuCachedBlock>& in_blocks, const std::string& out_dir, const SpuFlow& flow,
+                     SpuEmitStats& stats, std::string& error) {
     namespace fs = std::filesystem;
     std::error_code ec;
     fs::create_directories(out_dir, ec);
@@ -295,7 +292,7 @@ bool emit_spu_blocks(const std::vector<SpuCachedBlock>& in_blocks, const std::st
              "distribution.\n#include \"cpu/spu_blocks.h\"\n\nnamespace sly4::spugen {\n\nusing namespace sly4;\n"
              "using namespace sly4::spusem;\n\nnamespace {\n\n";
         const size_t last = std::min(blocks.size(), first + kBlocksPerFile);
-        for (size_t i = first; i < last; ++i) write_block(o, blocks[i], run_words[i], i, stats);
+        for (size_t i = first; i < last; ++i) write_block(o, blocks[i], run_words[i], i, flow, stats);
         o << "const SpuBlockEntry kBlocks[] = {\n";
         for (size_t i = first; i < last; ++i) {
             const std::string bn = block_name(i);
@@ -326,7 +323,7 @@ bool emit_spu_blocks(const std::vector<SpuCachedBlock>& in_blocks, const std::st
 }
 
 void spu_static_blocks(const uint8_t* ls, const std::vector<std::pair<uint32_t, uint32_t>>& code_ranges,
-                       uint32_t entry, std::vector<SpuCachedBlock>& out) {
+                       uint32_t entry, std::vector<SpuCachedBlock>& out, SpuFlow& flow) {
     auto in_code = [&](uint32_t a) {
         for (const auto& [lo, hi] : code_ranges)
             if (a >= lo && a < hi) return true;
@@ -345,6 +342,7 @@ void spu_static_blocks(const uint8_t* ls, const std::vector<std::pair<uint32_t, 
                 entries.insert(ip + 4);
         }
     }
+    flow.add(std::vector<uint8_t>(ls, ls + kSpuLsSize), std::vector<uint32_t>(entries.begin(), entries.end()));
     for (uint32_t pc : entries) {
         SpuCachedBlock b;
         b.pc = pc;
@@ -354,7 +352,7 @@ void spu_static_blocks(const uint8_t* ls, const std::vector<std::pair<uint32_t, 
 }
 
 void spu_blocks_in_file(const std::vector<uint8_t>& file, const std::vector<SpuCachedBlock>& known,
-                        std::vector<SpuCachedBlock>& out) {
+                        std::vector<SpuCachedBlock>& out, SpuFlow& flow) {
     constexpr size_t kKey = 16, kGap = 2048;
     const size_t end = file.size() & ~size_t(3);
     const auto start_of = [](const uint8_t* p) { return std::string_view(reinterpret_cast<const char*>(p), kKey); };
@@ -373,6 +371,7 @@ void spu_blocks_in_file(const std::vector<uint8_t>& file, const std::vector<SpuC
         }
     }
     const auto decode = [&](size_t at) { return spu::decode(load_be<uint32_t>(file.data() + at)); };
+    std::vector<uint32_t> starts;
     for (const auto& [lo, hi] : programs) {
         std::set<size_t> entries;
         const auto padding = [&](size_t at) { return decode(at).op == Op::lnop || decode(at).op == Op::nop; };
@@ -397,6 +396,7 @@ void spu_blocks_in_file(const std::vector<uint8_t>& file, const std::vector<SpuC
         }
         for (size_t at : entries) {
             if (decode(at).op == Op::invalid) continue;
+            starts.push_back(uint32_t(at));
             size_t to = at;
             while (to < end && to - at < kSpuMaxBlockWords * 4) {
                 to += 4;
@@ -407,6 +407,25 @@ void spu_blocks_in_file(const std::vector<uint8_t>& file, const std::vector<SpuC
             out.push_back(std::move(b));
         }
     }
+    // The parts of a complete program have other distances in the file than in local store.
+    constexpr uint8_t kElf[] = {0x7F, 'E', 'L', 'F', 1, 2, 1};
+    for (auto at = file.begin() + 1; (at = std::search(at, file.end(), std::begin(kElf), std::end(kElf))) != file.end(); ++at) {
+        const uint32_t base = uint32_t(at - file.begin());
+        SpuImage img;
+        std::string error;
+        if (!parse_spu_elf(file.data() + base, file.size() - base, img, error)) continue;
+        std::vector<uint8_t> ls(kSpuLsSize);
+        load_spu_segments(file.data() + base, img, ls.data());
+        std::vector<uint32_t> inside;
+        const auto move = [&](uint32_t start) {
+            for (const SpuSegment& s : img.segments)
+                if (start - base - s.offset < s.file_size) return inside.push_back(start - base - s.offset + s.vaddr), true;
+            return false;
+        };
+        starts.erase(std::remove_if(starts.begin(), starts.end(), move), starts.end());
+        flow.add(ls, inside);
+    }
+    flow.add(file, starts);
 }
 
 }  // namespace sly4::recomp

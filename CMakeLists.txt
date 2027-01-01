@@ -94,6 +94,9 @@ if(EXISTS "${SLY4_SPU_GEN_DIR}/sources.cmake")
     include("${SLY4_SPU_GEN_DIR}/sources.cmake")
     add_library(sly4_gen_spu STATIC ${SLY4_GEN_SOURCES})
     target_link_libraries(sly4_gen_spu PUBLIC sly4_cpu)
+    if(SLY4_GEN_POISON)
+        target_compile_definitions(sly4_gen_spu PRIVATE SLY4_GEN_POISON)
+    endif()
     # SLY4_SNAN_FLAG: without it GCC turns x * 1.0 into x when the 1.0 is a constant of
     # the block (ilhu), and the multiply that zeroes a denormal operand (DAZ) disappears.
     target_compile_options(sly4_gen_spu PRIVATE -O2 -frounding-math -fno-fast-math -ffp-contract=off ${SLY4_SNAN_FLAG} -mfma -mavx2)

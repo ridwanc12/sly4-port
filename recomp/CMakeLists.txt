@@ -11,7 +11,7 @@ target_include_directories(sly4_ppu PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 # Control-flow analysis of the executable (functions, blocks, jump tables) and the
 # PPU -> C++ emitter.
 add_library(sly4_analysis STATIC analysis/program.cpp emit/ppu_emitter.cpp
-    emit/register_flow.cpp emit/spu_emitter.cpp)
+    emit/register_flow.cpp emit/spu_emitter.cpp emit/spu_flow.cpp)
 target_link_libraries(sly4_analysis PUBLIC sly4_ppu sly4_runtime sly4_cpu)
 
 add_executable(sly4_recomp tools/sly4_recomp.cpp tools/oracle.cpp tools/spu_oracle.cpp)

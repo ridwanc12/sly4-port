@@ -77,6 +77,13 @@ struct SpuBlockState {
     SLY4_SPU_INLINE void load() { ((gpr[R] = ctx.gpr[R]), ...); }
     template <int... R>
     SLY4_SPU_INLINE void save() const { ((ctx.gpr[R] = gpr[R]), ...); }
+    // Changed, but nothing reads them after the block (recomp/emit/spu_flow.h).
+    template <int... R>
+    SLY4_SPU_INLINE void dead() const {
+#ifdef SLY4_GEN_POISON
+        ((ctx.gpr[R].d[0] = ctx.gpr[R].d[1] = 0x7FDEAD017FDEAD01ull), ...);
+#endif
+    }
 
     SLY4_SPU_INLINE void read_quad(uint32_t a, SpuReg& r) const { ls_read_quad(ls, a, r); }
     SLY4_SPU_INLINE void write_quad(uint32_t a, const SpuReg& r) {

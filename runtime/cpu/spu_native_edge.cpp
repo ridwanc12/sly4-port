@@ -495,7 +495,7 @@ SLY4_SPU_INLINE I8 twice(const SpuReg& r) { return _mm256_broadcastsi128_si256(_
 SLY4_SPU_CC SpuStep cull_indices(uint8_t* ls, SPUContext& x, uint64_t n, uint32_t at) {
     const auto r = [&](int i) { return x.gpr[i].pref(); };
     const IndexList l{r(50), r(24), r(27), r(26) - 2, r(57), {r(56), x.gpr[56].u32(1)}, r(58), r(53), r(55), r(54)};
-    if (!good(l) || r(49) != l.in + 16 || r(39) || r(31) || r(19) || r(42) || !holds(x.gpr[29], 15, 15, 0, 0) || !holds(x.gpr[36], 15) ||
+    if (!good(l) || r(49) != l.in + 16 || r(39) || r(31) || r(19) || r(42) || !holds(x.gpr[29], 15, 15, 0, 0) || !holds(x.gpr[32], 0) ||
         !holds(x.gpr[5], 0) || !either(x.gpr[52]))
         SPU_NATIVE_DECLINE;
     const uint32_t left = cull<false>(ls, l, {_mm256_setzero_ps(), twice(x.gpr[47]), twice(x.gpr[52])});

@@ -111,6 +111,43 @@ bool direct_target(const Insn& in, uint32_t ip, uint32_t& target) {
     }
 }
 
+RegSet reads(const Insn& in) {
+    RegSet s;
+    const Info& inf = of(in.op);
+    for (int i = 0; i < inf.nargs; ++i) {
+        if (inf.args[i] == Arg::T) s.set(in.rt());
+        if (inf.args[i] == Arg::A) s.set(in.ra());
+        if (inf.args[i] == Arg::B) s.set(in.rb());
+    }
+    switch (in.op) {  // these also read what they write
+        case Op::iohl: case Op::addx: case Op::sfx: case Op::cgx: case Op::bgx: case Op::mpyhha: case Op::mpyhhau:
+        case Op::dfma: case Op::dfms: case Op::dfnms: case Op::dfnma:
+            return s;
+        case Op::nop: case Op::hbr: return {};
+        default: break;
+    }
+    if (writes(in).any() && inf.form != Form::RRR) {
+        s.reset(in.rt());
+        for (int i = 0; i < inf.nargs; ++i)
+            if ((inf.args[i] == Arg::A && in.ra() == in.rt()) || (inf.args[i] == Arg::B && in.rb() == in.rt())) s.set(in.rt());
+    }
+    return s;
+}
+
+RegSet writes(const Insn& in) {
+    RegSet s;
+    switch (in.op) {
+        case Op::stqd: case Op::stqx: case Op::stqa: case Op::stqr:
+        case Op::br: case Op::bra: case Op::brz: case Op::brnz: case Op::brhz: case Op::brhnz:
+        case Op::bi: case Op::iret: case Op::biz: case Op::binz: case Op::bihz: case Op::bihnz:
+        case Op::hbr: case Op::hbra: case Op::hbrr: case Op::nop: case Op::lnop: case Op::sync: case Op::dsync:
+        case Op::stop: case Op::stopd: case Op::wrch: case Op::mtspr: case Op::fscrwr: case Op::invalid:
+        case Op::heq: case Op::heqi: case Op::hgt: case Op::hgti: case Op::hlgt: case Op::hlgti:
+            return s;
+        default: return s.set(form(in.op) == Form::RRR ? in.rc() : in.rt());
+    }
+}
+
 std::string disasm(const Insn& in, uint32_t ip) {
     char buf[64];
     if (in.op == Op::invalid) {
