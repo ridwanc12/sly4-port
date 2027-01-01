@@ -99,10 +99,8 @@ void write_block(std::ostream& o, const SpuCachedBlock& b, uint32_t words, size_
         return true;
     };
     bool loops = false;
-    RegSet used;
     for (uint32_t i = 0, j; i < words; ++i) {
         const Insn in = spu::decode(load_be<uint32_t>(b.code.data() + 4 * i));
-        used |= named(in);
         if (inside(in, i, j)) {
             labels.insert(j);
             loops |= j <= i;
@@ -124,8 +122,44 @@ void write_block(std::ostream& o, const SpuCachedBlock& b, uint32_t words, size_
             before[i + 1] |= dirty[i];
         }
     }
+    // A register is loaded right before the first instruction that names it: all of them at the start
+    // are more than the host has, and the compiler moves the rest to the stack and back. Where only
+    // some of the ways to an instruction have loaded it, it is loaded at the start.
+    RegSet early;
+    std::vector<RegSet> load_before(words);
+    for (bool again = true; again;) {
+        again = false;
+        std::vector<RegSet> always(words + 1, RegSet().set()), sometimes(words + 1);  // loaded on all ways, on some way
+        always[0] = sometimes[0] = early;
+        for (bool changed = true; changed;) {
+            changed = false;
+            const auto arrive = [&](uint32_t at, const RegSet& have, const RegSet& may) {
+                const RegSet a = always[at] & have, m = sometimes[at] | may;
+                changed |= a != always[at] || m != sometimes[at];
+                always[at] = a;
+                sometimes[at] = m;
+            };
+            for (uint32_t i = 0, j; i < words; ++i) {
+                const Insn in = spu::decode(load_be<uint32_t>(b.code.data() + 4 * i));
+                const RegSet have = always[i] | named(in), may = sometimes[i] | named(in);
+                if (inside(in, i, j)) arrive(j, have, may);
+                if (spu::ends_block(in.op)) break;
+                arrive(i + 1, have, may);
+            }
+        }
+        for (uint32_t i = 0; i < words; ++i) {
+            const Insn in = spu::decode(load_be<uint32_t>(b.code.data() + 4 * i));
+            load_before[i] = named(in) & ~always[i];
+            // The same for one that the block writes back here, but changed on some of the ways only.
+            if (const RegSet both = (load_before[i] & sometimes[i]) | (dirty[i] & ~(always[i] | named(in))); both.any()) {
+                early |= both;
+                again = true;
+            }
+            if (spu::ends_block(in.op)) break;
+        }
+    }
     o << "SLY4_SPU_CC SpuStep " << name << "(uint8_t* __restrict ls, SPUContext& __restrict x, uint64_t n, uint32_t at) {\n    SpuStep st;\n"
-      << "    SpuBlockState c(x, ls);\n    " << register_call("load", used) << "\n";
+      << "    SpuBlockState c(x, ls);\n    " << register_call("load", early) << "\n";
     if (loops) {
         char line[128];
         std::snprintf(line, sizeof(line), "    SpuBlockGuard guard(x, at >> 12, (at + %u) >> 12);\n", 4 * words - 1);
@@ -139,6 +173,7 @@ void write_block(std::ostream& o, const SpuCachedBlock& b, uint32_t words, size_
         std::snprintf(line, sizeof(line), "    // %05X  %s\n", ip, spu::disasm(in, ip).c_str());
         if (labels.count(i)) o << "L_" << i << ":\n";
         o << line;
+        if (load_before[i].any()) o << "    " << register_call("load", load_before[i]) << "\n";
         ++stats.instructions;
         const std::string save = register_call("save", dirty[i]);
         uint32_t to = 0;
