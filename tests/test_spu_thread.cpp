@@ -56,7 +56,7 @@ TEST(spu_thread_mailboxes_and_exit) {
     g.started = true;
     g.running = 1;
     std::thread runner([t] { t->run(); });
-    std::this_thread::sleep_for(std::chrono::milliseconds(5));  // the SPU waits on the mailbox
+    for (int ms = 0; ms < 5000 && !t->waiting.load(); ++ms) std::this_thread::sleep_for(std::chrono::milliseconds(1));
     CHECK(t->running.load());
     t->push_in_mbox(0xC0FFEE);
     runner.join();
