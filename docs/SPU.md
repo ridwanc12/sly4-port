@@ -63,7 +63,7 @@ The numbers of an SPU are special, and the game depends on it:
 - `putllc` writes only the bytes that the SPU changed. The PPU may write other bytes of the same line with normal stores at the same time. Without this, the task queue of the physics lost entries and the game stopped.
 - A copy goes in steps of 16 bytes, so that no other thread sees half of a command.
 - An SPU that waits for a change of a line sleeps until somebody writes to it.
-- A block tells the compiler that only it uses the local store, so that values stay in registers. This is not true at a channel instruction, which can start a copy. There `share_ls` finishes all stores and makes the block load again.
+- A block tells the compiler that only it uses the local store, so that values stay in registers. This is not true at a channel instruction, which can start a copy, and on each new turn of a loop, which can wait for another thread. There `share_ls` finishes all stores and makes the block load again.
 
 `runtime/kernel/spu_thread.cpp` has the threads and groups, `runtime/cpu/spu_channels.cpp` the copies, mailboxes, signals, timers and interrupts.
 

@@ -319,7 +319,8 @@ void write_block(std::ostream& o, const SpuCachedBlock& b, uint32_t words, size_
         std::string stay;
         if (stays) {
             char text[128];
-            std::snprintf(text, sizeof(text), "{ n += uint64_t(int64_t(%d)); goto L_%u; }", int(i) + 1 - int(to), to);
+            // Each turn of a loop sees what other threads wrote: it can be a wait for one of them.
+            std::snprintf(text, sizeof(text), "{ %sn += uint64_t(int64_t(%d)); goto L_%u; }", to <= i ? "c.share_ls(); " : "", int(i) + 1 - int(to), to);
             stay = to <= i ? std::string("if (guard.again(x)) ") + text : std::string(text);
         }
         if (in.op == Op::invalid) {
