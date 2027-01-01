@@ -34,7 +34,7 @@ On 2026-12-28 each part was compared with the other PS3 ports and toolkits: the 
 | Part | Best method | Result for us |
 |---|---|---|
 | Main processor code (PPU) | Registers in local variables, as the other ports do, plus an analysis of the whole program that leaves out stores nobody reads | Changed. 36 busy functions need about 0.65 of the time before. That is as fast as ps3recomp, which leaves out some exact float rules that we keep. The whole game gains only about 4 % in the heavy scene: 7 pairs of runs, 5 of them faster, and single runs differ by more than that |
-| SPU code | Translated blocks that jump directly to each other | Kept. As fast as whole functions (87.5 and 90 microseconds for the same work) |
+| SPU code | Translated blocks that jump directly to each other | Kept. As fast as whole functions (87.5 and 90 microseconds for the same work). Loops with all their blocks in one function made a frame 3 % slower |
 | SPU floats | Round toward zero, as the console does | Changed. It was to the nearest number, as in RPCS3 |
 | Memory access | Direct, without a check at each access | Kept. The others check each access |
 | Graphics | Own Vulkan renderer | Kept |

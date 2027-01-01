@@ -1,13 +1,14 @@
 // sly4_spudiff: differential test of the recompiled SPU blocks (sly4_recomp spu-emit)
 // against the SPU interpreter (docs/SPU.md).
 //
-//   sly4_spudiff [--cases 16] [--seed 1]
+//   sly4_spudiff [--cases 16] [--seed 1] [--part 1/4]
 //       Every compiled block runs from random states (all 128 registers and the local
 //       store random, the block's code at a random address) once in the interpreter and once
 //       compiled; registers, local store, PC, channel state and the instruction count
 //       must match, except for registers that the block leaves out. Copies go to a device
 //       of the test, which uses the whole local store. Blocks that use the decrementer (which
 //       depends on the clock) are set aside, as are cases where a store overwrites the block itself.
+//       --part 1/4 takes only a quarter of the blocks, to run several at the same time.
 //   sly4_spudiff --oracle --spu-elf <EDGE zlib .elf> --psarc <Sly4.psarc> [--blocks 200]
 //       The game's inflate (sly4_recomp spu-oracle) run with the compiled blocks.
 #include <algorithm>
@@ -145,18 +146,21 @@ const char* diff(const Run& start, const Run& a, const Run& b) {
 int blocks(int argc, char** argv) {
     int cases = 16;
     uint64_t seed = 1;
+    size_t part = 1, parts = 1;
     for (int i = 1; i + 1 < argc; i += 2) {
         if (!std::strcmp(argv[i], "--cases")) cases = std::atoi(argv[i + 1]);
         else if (!std::strcmp(argv[i], "--seed")) seed = std::strtoull(argv[i + 1], nullptr, 0);
+        else if (!std::strcmp(argv[i], "--part") && (std::sscanf(argv[i + 1], "%zu/%zu", &part, &parts) != 2 || !part || part > parts)) return 2;
     }
     size_t count = 0;
     const SpuBlockEntry* table = spu_block_table(count);
-    std::mt19937_64 rng(seed);
+    std::mt19937_64 rng(seed * 1000 + part);
     Run start, ref, gen;
     size_t compared = 0, equal = 0, different = 0, skipped_blocks = 0, skipped_cases = 0, shown = 0;
     std::set<size_t> shown_blocks;
     for (size_t b = 0; b < count; ++b) {
         const SpuBlockEntry& e = table[b];
+        if (b % parts != part - 1) continue;
         if (!comparable(e)) {
             ++skipped_blocks;
             continue;
