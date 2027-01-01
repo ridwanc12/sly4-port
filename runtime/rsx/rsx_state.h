@@ -53,6 +53,39 @@ struct Texture {
     bool cubemap = false;
 };
 
+// Registers that belong together. A group's version changes with every new value in it, so a reader can keep
+// what it made of the group.
+enum class Group : uint8_t { Other, Surface, Arrays, Fragment, Pipeline, Raster, Texture0, Count = Texture0 + kTextureUnits };
+
+constexpr std::array<Group, 0x10000 / 4> register_groups() {
+    using namespace nv4097;
+    std::array<Group, 0x10000 / 4> g{};
+    const auto put = [&](Group to, uint32_t first, uint32_t count = 1) {
+        for (uint32_t i = 0; i < count; ++i) g[first / 4 + i] = to;
+    };
+    for (uint32_t r : {SetContextDmaColorA, SetContextDmaColorB, SetContextDmaColorC, SetContextDmaColorD, SetContextDmaZeta, SetSurfacePitchC,
+                       SetSurfacePitchD, SetSurfaceColorCOffset, SetSurfaceColorDOffset})
+        put(Group::Surface, r);
+    put(Group::Surface, SetSurfaceClipHorizontal, (SetSurfacePitchZ - SetSurfaceClipHorizontal) / 4 + 1);
+    put(Group::Arrays, SetVertexDataArrayOffset, kVertexAttributes);
+    put(Group::Arrays, SetVertexDataArrayFormat, kVertexAttributes);
+    put(Group::Arrays, SetVertexDataBaseOffset);
+    for (uint32_t r : {SetShaderControl, SetAlphaTestEnable, SetAlphaFunc}) put(Group::Fragment, r);
+    for (uint32_t r : {SetBlendEnable, SetBlendFuncSfactor, SetBlendFuncDfactor, SetBlendEquation, SetColorMask, SetDepthTestEnable, SetDepthMask,
+                       SetDepthFunc, SetStencilTestEnable, SetStencilFunc, SetStencilFuncMask, SetStencilMask, SetStencilOpFail,
+                       SetStencilOpZfail, SetStencilOpZpass, SetCullFaceEnable, SetCullFace, SetFrontFace})
+        put(Group::Pipeline, r);
+    for (uint32_t r : {SetScissorHorizontal, SetScissorVertical, SetBlendColor, SetStencilFuncRef, SetPolyOffsetFillEnable, SetPolygonOffsetBias,
+                       SetPolygonOffsetScaleFactor, SetLineWidth, SetDepthBoundsTestEnable, SetDepthBoundsMin, SetDepthBoundsMax})
+        put(Group::Raster, r);
+    for (uint32_t t = 0; t < kTextureUnits; ++t) {
+        put(Group(uint32_t(Group::Texture0) + t), SetTextureOffset + 0x20 * t, 8);
+        put(Group(uint32_t(Group::Texture0) + t), SetTextureControl3 + 4 * t);
+    }
+    return g;
+}
+inline constexpr std::array<Group, 0x10000 / 4> kRegisterGroups = register_groups();
+
 class State {
 public:
     uint32_t reg(uint32_t method) const { return regs_[(method & 0xFFFF) >> 2]; }
@@ -61,7 +94,13 @@ public:
         std::memcpy(&f, &regs_[(method & 0xFFFF) >> 2], 4);
         return f;
     }
-    void set(uint32_t method, uint32_t v) { regs_[(method & 0xFFFF) >> 2] = v; }
+    void set(uint32_t method, uint32_t v) {
+        const uint32_t i = (method & 0xFFFF) >> 2;
+        versions_[size_t(kRegisterGroups[i])] += regs_[i] != v;
+        regs_[i] = v;
+    }
+    uint64_t version(Group g) const { return versions_[size_t(g)]; }
+    uint64_t texture_version(uint32_t unit) const { return versions_[size_t(Group::Texture0) + unit]; }
 
     // Memories written through registers.
     std::array<uint32_t, kTransformProgramSize * 4> transform_program{};
@@ -83,6 +122,11 @@ public:
 
 private:
     std::array<uint32_t, 0x10000 / 4> regs_{};
+    std::array<uint64_t, size_t(Group::Count)> versions_ = [] {
+        std::array<uint64_t, size_t(Group::Count)> v;
+        v.fill(1);  // 0 = never read
+        return v;
+    }();
 };
 
 // Location of a context DMA handle (SET_CONTEXT_DMA_*): local or main memory.

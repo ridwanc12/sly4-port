@@ -59,6 +59,8 @@ struct Counters {
     std::atomic<uint64_t> t_idle{0}, t_self{0}, t_acquire{0}, t_draw{0}, t_flip{0}, t_clear{0}, t_blit{0};
 };
 Counters g_count;
+// Only the RSX thread changes them.
+void add(std::atomic<uint64_t>& c, uint64_t n = 1) { c.store(c.load(std::memory_order_relaxed) + n, std::memory_order_relaxed); }
 void (*g_flip_hook)() = nullptr;
 bool g_timeline = false;  // --rsx-timeline: log long waits and flips with the absolute time
 double steady_ms() {
@@ -73,7 +75,7 @@ struct Span {
     uint64_t tsc0 = __rdtsc();
     ~Span() {
         if (work != ~0u) timeline::event(timeline::Kind::RsxWork, work, tsc0);
-        acc.fetch_add(__rdtsc() - tsc0, std::memory_order_relaxed);
+        add(acc, __rdtsc() - tsc0);
     }
 };
 double g_start_ms = 0;  // steady_ms and the time stamp counter when the RSX started
@@ -130,7 +132,7 @@ private:
     uint32_t call_return_ = 0;
     bool in_call_ = false;
     struct Step {
-        double ms;
+        uint64_t tsc;
         uint32_t ea, cmd, next;
         bool waited;
     };
@@ -286,7 +288,7 @@ void Processor::method(uint32_t reg, uint32_t arg, uint32_t index) {
             }
             break;
         case ClearSurface:
-            g_count.clears.fetch_add(1, std::memory_order_relaxed);
+            add(g_count.clears);
             if (g_backend) {
                 Span sp{g_count.t_clear, 1};
                 g_backend->clear(m_, s_, arg);
@@ -351,9 +353,8 @@ void Processor::end_draw() {
     draw_.index_offset = s_.reg(SetIndexArrayAddress);
     draw_.index_location = s_.reg(SetIndexArrayDma) & 0xF;
     draw_.index_16bit = ((s_.reg(SetIndexArrayDma) >> 4) & 0xF) == 1;
-    g_count.draws.fetch_add(1, std::memory_order_relaxed);
-    g_count.vertices.fetch_add(draw_.kind == DrawCommand::Kind::Inline ? draw_.inline_data.size() : draw_.vertex_count(),
-                               std::memory_order_relaxed);
+    add(g_count.draws);
+    add(g_count.vertices, draw_.kind == DrawCommand::Kind::Inline ? draw_.inline_data.size() : draw_.vertex_count());
     static const bool no_draw = std::getenv("SLY4_SKIP_DRAWS") != nullptr;
     if (g_backend && !no_draw) {
         Span sp{g_count.t_draw, 0};
@@ -415,7 +416,7 @@ void Processor::copy_buffer() {
     for (uint32_t l = 0; l < lines; ++l)
         std::memmove(m_.host(out + uint32_t(int32_t(l) * pitch_out)), m_.host(in + uint32_t(int32_t(l) * pitch_in)), len);
     if (g_backend) g_backend->invalidate(out, lines > 1 ? uint32_t((lines - 1) * uint32_t(pitch_out)) + len : len);
-    g_count.copies.fetch_add(1, std::memory_order_relaxed);
+    add(g_count.copies);
 }
 
 uint32_t transfer_dest_bpp(uint32_t format) { return format == 4 ? 2 : 4; }  // R5G6B5, else A8R8G8B8/Y32
@@ -462,7 +463,7 @@ void capture_image(const char* what, GuestMemory& m, GuestAddr ea, uint32_t pitc
 // same pixel size on both sides.
 void Processor::scaled_blit() {
     using namespace nv3089;
-    g_count.blits.fetch_add(1, std::memory_order_relaxed);
+    add(g_count.blits);
     static const bool no_blit = std::getenv("SLY4_SKIP_COPIES") != nullptr;
     if (no_blit) return;
     const uint32_t in_fmt = s_.reg(ImageInFormat);
@@ -521,9 +522,10 @@ void Processor::scaled_blit() {
 // Where the FIFO came from, when it ends in memory that holds no commands.
 void Processor::report_path() {
     const size_t n = std::min<size_t>(path_count_, kPath);
+    const double tick = (steady_ms() - g_start_ms) / double(__rdtsc() - g_start_tsc);
     for (size_t i = path_count_ - n; i < path_count_; ++i) {
         const Step& p = path_[i % kPath];
-        std::fprintf(stderr, "  %10.3f ms at 0x%08X: 0x%08X -> offset 0x%08X%s\n", p.ms, p.ea, p.cmd, p.next,
+        std::fprintf(stderr, "  %10.3f ms at 0x%08X: 0x%08X -> offset 0x%08X%s\n", g_start_ms + double(p.tsc - g_start_tsc) * tick, p.ea, p.cmd, p.next,
                      p.waited ? " (after a wait)" : "");
     }
     if (!n) return;
@@ -569,7 +571,7 @@ void Processor::run() {
             }
             bad_jump_retries = 0;
             if (next == get) {  // a jump to itself: the PPU will rewrite it, wait instead of spinning
-                g_count.self_jumps.fetch_add(1, std::memory_order_relaxed);
+                add(g_count.self_jumps);
                 waited_here = true;
                 if (g_timeline) ++g_self_jump_at[ea];  // where (guest address): who rewrites it, see --watch-line
                 if (!waiting_since) waiting_since = steady_ms();
@@ -585,7 +587,7 @@ void Processor::run() {
             }
             waiting_since = 0;
         }
-        g_count.commands.fetch_add(1, std::memory_order_relaxed);
+        add(g_count.commands);
         if ((cmd & kOldJumpMask) == kOldJump || (cmd & 3) == kNewJump) {
             // next set above
         } else if ((cmd & 3) == kCall) {
@@ -609,7 +611,7 @@ void Processor::run() {
             linear = true;
         }
         if (waited_here || (!linear && next != get + 4)) {
-            path_[path_count_++ % kPath] = {steady_ms(), ea, cmd, next, waited_here};
+            path_[path_count_++ % kPath] = {__rdtsc(), ea, cmd, next, waited_here};
             waited_here = false;
         }
         m_.write<uint32_t>(g_control + 4, next);

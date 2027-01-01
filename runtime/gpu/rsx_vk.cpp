@@ -8,6 +8,7 @@
 #include <immintrin.h>
 
 #include <algorithm>
+#include <bit>
 #include <array>
 #include <chrono>
 #include <cinttypes>
@@ -366,6 +367,7 @@ private:
     static constexpr uint32_t kFrames = 3;
     Frame frames_[kFrames];
     uint32_t frame_ = 0;
+    uint64_t frames_begun_ = 0;
 
     std::map<GuestAddr, std::unique_ptr<Image>> surfaces_;
     std::unordered_map<TextureKey, std::unique_ptr<Image>, TextureKeyHash> textures_;
@@ -399,11 +401,38 @@ private:
     // it changes with anything that could make texture() return something else.
     struct Unit {
         Texture regs{};
+        uint64_t version = 0;  // of the registers
+        uint32_t dims = 0;
+        bool shadow = false;
         uint64_t epoch = 0;
         VkDescriptorImageInfo info{};
         uint64_t image_id = 0;
     };
     Unit units_[kTextureUnits];
+
+    // What the last draw made of groups of registers, valid while their versions stay the same.
+    struct VertexStage {
+        uint64_t arrays = 0, program = 0;
+        uint32_t start = 0;
+        bool inlined = false;
+        VertexArray array[kVertexAttributes];
+        VertexFormats formats;
+        VkShaderModule module = VK_NULL_HANDLE;
+    } vertex_stage_;
+    struct FragmentStage {
+        uint64_t program = 0;
+        FragmentProgramKey key{};
+        VkShaderModule module = VK_NULL_HANDLE;
+    } fragment_stage_;
+    struct TextureSet {
+        uint64_t key[2 * kTextureUnits];
+        uint32_t bytes = 0, used = 0;
+        uint64_t frame = 0;  // frames_begun_ when it was made
+        VkDescriptorSet set = VK_NULL_HANDLE;
+    } texture_set_;
+    PipelineKey pipeline_key_;
+    uint64_t pipeline_version_ = 0;
+    VkPipeline pipeline_ = VK_NULL_HANDLE;
     uint64_t texture_epoch_ = 1;
     uint64_t textures_dropped_ = 0;
     size_t most_textures_ = 0, most_fragment_code_ = 0;
@@ -433,10 +462,14 @@ private:
         VkRect2D scissor{};
         uint32_t blend = 0, stencil = 0;
         Rules rules;
+        uint64_t raster = 0;  // version of the registers
+        VkPrimitiveTopology topology{};
+        const Image* depth = nullptr;
     } bound_;
 
     // Current render targets.
     Surface surface_regs_{};      // the registers color_ and depth_ were found with
+    uint64_t surface_version_ = 0;
     uint64_t surface_epoch_ = 1;  // changes with surfaces_ and their cpu_dirty
     uint64_t targets_epoch_ = 0;
     Image* color_ = nullptr;
@@ -518,14 +551,13 @@ private:
         VkIndexType index_type = VK_INDEX_TYPE_UINT16;
         VkDeviceSize index_at = 0, constants_at = 0, draw_at = 0;
     };
-    static VertexFormats vertex_formats(const State& s, const DrawCommand& d, uint32_t inputs);
+    static VertexFormats vertex_formats(const VertexArray (&arrays)[kVertexAttributes], uint32_t base, bool inlined, uint32_t inputs);
     bool gather(GuestMemory& mem, const State& s, const DrawCommand& d, const VertexProgramInfo& vpi,
                 VkPrimitiveTopology topology, Geometry& g);
     bool gather_indices(GuestMemory& mem, const State& s, const DrawCommand& d, VkPrimitiveTopology topology, Geometry& g,
                         uint32_t& lo, uint32_t& hi);
     const FragmentCode& fragment_code(GuestAddr ea, const uint8_t* bytes);
-    VkDescriptorSet texture_set(const uint64_t (&ids)[kTextureUnits], const VkDescriptorImageInfo (&infos)[kTextureUnits],
-                                uint32_t used);
+    VkDescriptorSet texture_set(uint32_t used);  // of the units
 
     VkShaderModule module(uint64_t key, const std::vector<uint32_t>& spirv, const std::string& recipe = {});
     Image* texture(GuestMemory& mem, const Texture& t, uint32_t dims);
@@ -918,6 +950,7 @@ void Renderer::next_frame() {
     submit();
     frames_[frame_].last = submitted_;
     frame_ = (frame_ + 1) % kFrames;
+    ++frames_begun_;
     Frame& f = frames_[frame_];
     wait(f.last);
     if (!f.sets.empty()) vkResetDescriptorPool(dev_, f.pool, 0);
@@ -1028,8 +1061,12 @@ Image* Renderer::resize_surface(GuestMemory& mem, GuestAddr ea, uint32_t w, uint
 
 bool Renderer::bind_targets(GuestMemory& mem, const State& s) {
     apply_cpu_writes();
+    if (targets_epoch_ == surface_epoch_ && surface_version_ == s.version(Group::Surface)) return true;
     const Surface sf = s.surface();
-    if (targets_epoch_ == surface_epoch_ && std::memcmp(&sf, &surface_regs_, sizeof(sf)) == 0) return true;
+    if (targets_epoch_ == surface_epoch_ && std::memcmp(&sf, &surface_regs_, sizeof(sf)) == 0) {
+        surface_version_ = s.version(Group::Surface);
+        return true;
+    }
     const uint32_t w = sf.x + sf.width, h = sf.y + sf.height;
     if (!w || !h || w > 4096 || h > 4096) return false;
     Image* color = nullptr;
@@ -1093,6 +1130,7 @@ bool Renderer::bind_targets(GuestMemory& mem, const State& s) {
     color_ = color;
     depth_ = depth;
     surface_regs_ = sf;
+    surface_version_ = s.version(Group::Surface);
     targets_epoch_ = surface_epoch_;
     target_w_ = w;
     target_h_ = h;
@@ -2007,17 +2045,28 @@ const Renderer::FragmentCode& Renderer::fragment_code(GuestAddr ea, const uint8_
     return f;
 }
 
-VkDescriptorSet Renderer::texture_set(const uint64_t (&ids)[kTextureUnits], const VkDescriptorImageInfo (&infos)[kTextureUnits],
-                                      uint32_t used) {
+VkDescriptorSet Renderer::texture_set(uint32_t used) {
     uint64_t key[2 * kTextureUnits];
     uint32_t n = 0;
-    for (uint32_t t = 0; t < kTextureUnits; ++t) {
-        if (!(used & (1u << t))) continue;
-        key[n++] = ids[t];
-        key[n++] = reinterpret_cast<uint64_t>(infos[t].sampler);
+    for (uint32_t left = used; left; left &= left - 1) {
+        const Unit& unit = units_[std::countr_zero(left)];
+        key[n++] = unit.image_id;
+        key[n++] = reinterpret_cast<uint64_t>(unit.info.sampler);
     }
+    TextureSet& before = texture_set_;
+    const uint32_t bytes = n * uint32_t(sizeof(key[0]));
+    if (before.set && before.used == used && before.frame == frames_begun_ && before.bytes == bytes &&
+        std::memcmp(before.key, key, bytes) == 0)
+        return before.set;
+    const auto keep = [&](VkDescriptorSet set) {
+        std::memcpy(before.key, key, bytes);
+        before.bytes = bytes;
+        before.used = used;
+        before.frame = frames_begun_;
+        return before.set = set;
+    };
     const uint64_t hash = hash_bytes(key, n * sizeof(key[0]), used);
-    if (auto it = frames_[frame_].sets.find(hash); it != frames_[frame_].sets.end()) return it->second;
+    if (auto it = frames_[frame_].sets.find(hash); it != frames_[frame_].sets.end()) return keep(it->second);
     if (frames_[frame_].sets.size() >= kMaxSets) next_frame();
     VkDescriptorSetAllocateInfo ai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
     ai.descriptorPool = frames_[frame_].pool;
@@ -2027,29 +2076,28 @@ VkDescriptorSet Renderer::texture_set(const uint64_t (&ids)[kTextureUnits], cons
     if (!ok(vkAllocateDescriptorSets(dev_, &ai, &set), "vkAllocateDescriptorSets")) return VK_NULL_HANDLE;
     VkWriteDescriptorSet writes[kTextureUnits]{};
     uint32_t nw = 0;
-    for (uint32_t t = 0; t < kTextureUnits; ++t) {
-        if (!(used & (1u << t))) continue;
+    for (uint32_t left = used; left; left &= left - 1) {
+        const uint32_t t = uint32_t(std::countr_zero(left));
         VkWriteDescriptorSet& w = writes[nw++];
         w.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
         w.dstSet = set;
         w.dstBinding = t;
         w.descriptorCount = 1;
         w.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-        w.pImageInfo = &infos[t];
+        w.pImageInfo = &units_[t].info;
     }
     vkUpdateDescriptorSets(dev_, nw, writes, 0, nullptr);
     frames_[frame_].sets[hash] = set;
-    return set;
+    return keep(set);
 }
 
-VertexFormats Renderer::vertex_formats(const State& s, const DrawCommand& d, uint32_t inputs) {
+VertexFormats Renderer::vertex_formats(const VertexArray (&arrays)[kVertexAttributes], uint32_t base, bool inlined, uint32_t inputs) {
     VertexFormats f;
-    const uint32_t base = s.reg(SetVertexDataBaseOffset);
     for (uint32_t i = 0; i < 16; ++i) {
-        const VertexArray a = s.vertex_array(i);
+        const VertexArray& a = arrays[i];
         if (!(inputs & (1u << i)) || !a.size) continue;
         const uint32_t type = uint32_t(a.type) < 8 ? uint32_t(a.type) : 0;
-        const bool unaligned = d.kind != DrawCommand::Kind::Inline && (((a.offset + base) | a.stride) & 3);
+        const bool unaligned = !inlined && (((a.offset + base) | a.stride) & 3);
         f.code[i] = VertexFormats::make(type, std::min(a.size, 4u), unaligned);
     }
     return f;
@@ -2145,7 +2193,8 @@ bool Renderer::gather_indices(GuestMemory& mem, const State& s, const DrawComman
 
 bool Renderer::gather(GuestMemory& mem, const State& s, const DrawCommand& d, const VertexProgramInfo& vpi,
                       VkPrimitiveTopology topology, Geometry& g) {
-    g.formats = vertex_formats(s, d, vpi.inputs);
+    const VertexArray(&arrays)[kVertexAttributes] = vertex_stage_.array;
+    g.formats = vertex_stage_.formats;
     uint32_t attr[16][4] = {};
     for (uint32_t i = 0; i < 16; ++i)
         if (!g.formats.code[i]) std::memcpy(attr[i], &s.vertex_data[i * 4], 16);
@@ -2154,7 +2203,7 @@ bool Renderer::gather(GuestMemory& mem, const State& s, const DrawCommand& d, co
         // The enabled arrays' formats, interleaved, from the FIFO data.
         uint32_t stride = 0;
         for (uint32_t i = 0; i < 16; ++i) {
-            const VertexArray a = s.vertex_array(i);
+            const VertexArray& a = arrays[i];
             attr[i][0] = g.formats.code[i] ? stride : attr[i][0];
             if (a.size) stride += (attribute_bytes(a) + 3) & ~3u;
         }
@@ -2186,7 +2235,7 @@ bool Renderer::gather(GuestMemory& mem, const State& s, const DrawCommand& d, co
         uint32_t n = 0;
         for (uint32_t i = 0; i < 16; ++i) {
             if (!g.formats.code[i]) continue;
-            const VertexArray a = s.vertex_array(i);
+            const VertexArray& a = arrays[i];
             const GuestAddr base = bases[i] = location_address(a.location, a.offset + s.reg(SetVertexDataBaseOffset));
             if (!base) return false;
             const GuestAddr end = base + attribute_bytes(a);
@@ -2267,22 +2316,32 @@ void Renderer::draw(GuestMemory& mem, const State& s, const DrawCommand& d) {
         vp_start_ = vp_start;
     }
     const VertexProgramInfo& vpi = vp_info_;
-    const VertexFormats formats = vertex_formats(s, d, vpi.inputs);
-    const uint64_t vs_key = hash_bytes(&formats, sizeof(formats), vpi.hash ^ 0x5653);
-    if (failed_.count(vs_key)) return skip();
-    VkShaderModule vs = VK_NULL_HANDLE;
-    if (auto it = modules_.find(vs_key); it != modules_.end()) {
-        vs = it->second;
-    } else {
-        const ShaderResult r = translate_vertex_program(s.transform_program.data(), vp_start, formats);
-        if (!r.ok) {
-            SLY4_WARN("RSX: %s", r.error.c_str());
-            failed_.insert(vs_key);
-            return skip();
+    VertexStage& vx = vertex_stage_;
+    const bool inlined = d.kind == DrawCommand::Kind::Inline;
+    if (!vx.module || vx.arrays != s.version(Group::Arrays) || vx.program != vp_version_ || vx.start != vp_start || vx.inlined != inlined) {
+        vx.module = VK_NULL_HANDLE;
+        for (uint32_t i = 0; i < kVertexAttributes; ++i) vx.array[i] = s.vertex_array(i);
+        vx.formats = vertex_formats(vx.array, s.reg(SetVertexDataBaseOffset), inlined, vpi.inputs);
+        const uint64_t vs_key = hash_bytes(&vx.formats, sizeof(vx.formats), vpi.hash ^ 0x5653);
+        if (failed_.count(vs_key)) return skip();
+        if (auto it = modules_.find(vs_key); it != modules_.end()) {
+            vx.module = it->second;
+        } else {
+            const ShaderResult r = translate_vertex_program(s.transform_program.data(), vp_start, vx.formats);
+            if (!r.ok) {
+                SLY4_WARN("RSX: %s", r.error.c_str());
+                failed_.insert(vs_key);
+                return skip();
+            }
+            vx.module = module(vs_key, r.spirv, effect_recipe(vpi.hash, vx.formats));
         }
-        vs = module(vs_key, r.spirv, effect_recipe(vpi.hash, formats));
+        if (!vx.module) return skip();
+        vx.arrays = s.version(Group::Arrays);
+        vx.program = vp_version_;
+        vx.start = vp_start;
+        vx.inlined = inlined;
     }
-    if (!vs) return skip();
+    const VkShaderModule vs = vx.module;
 
     // Fragment program (compared with guest memory every draw: its constants change in place).
     const GuestAddr fp_ea = location_address(s.fragment_program_location(), s.fragment_program_offset());
@@ -2292,61 +2351,67 @@ void Renderer::draw(GuestMemory& mem, const State& s, const DrawCommand& d) {
     FragmentProgramKey fk{};
     fk.shader_control = s.reg(SetShaderControl);
     if (s.reg(SetAlphaTestEnable)) fk.alpha_func = s.reg(SetAlphaFunc);
-    Texture textures[kTextureUnits];
-    for (uint32_t t = 0; t < kTextureUnits; ++t)
-        if (fpi.textures & (1u << t)) {
-            const Texture& tex = textures[t] = s.texture(t);
-            fk.texture_dims[t] = tex.cubemap ? 6 : tex.dimension == 3 ? 3 : 2;
-            if (fk.texture_dims[t] == 2 && shadow_texture(tex)) fk.shadow |= 1u << t;
+    for (uint32_t left = fpi.textures; left; left &= left - 1) {
+        const uint32_t t = uint32_t(std::countr_zero(left));
+        Unit& unit = units_[t];
+        if (unit.version != s.texture_version(t)) {
+            unit.version = s.texture_version(t);
+            const Texture tex = s.texture(t);
+            if (std::memcmp(&unit.regs, &tex, sizeof(tex)) != 0) {
+                unit.regs = tex;
+                unit.epoch = 0;
+            }
+            unit.dims = tex.cubemap ? 6 : tex.dimension == 3 ? 3 : 2;
+            unit.shadow = unit.dims == 2 && shadow_texture(tex);
         }
-    uint64_t fs_key = hash_bytes(&fk, sizeof(fk), fpi.hash);
-    if (fpi.position) fs_key = hash_bytes("scaled", 6, fs_key);  // stored programs from before --scale do not know the size of a pixel
-    if (failed_.count(fs_key)) return skip();
-    VkShaderModule fs = VK_NULL_HANDLE;
-    if (auto it = modules_.find(fs_key); it != modules_.end()) {
-        fs = it->second;
-    } else {
-        const ShaderResult r = translate_fragment_program(fp, fpi, fk);
-        if (!r.ok) {
-            SLY4_WARN("RSX: %s", r.error.c_str());
-            failed_.insert(fs_key);
-            return skip();
-        }
-        fs = module(fs_key, r.spirv, effect_recipe(fpi.hash, fk));
+        fk.texture_dims[t] = uint8_t(unit.dims);
+        if (unit.shadow) fk.shadow |= 1u << t;
     }
-    if (!fs) return skip();
+    FragmentStage& fr = fragment_stage_;
+    if (!fr.module || fr.program != fpi.hash || std::memcmp(&fr.key, &fk, sizeof(fk)) != 0) {
+        fr.module = VK_NULL_HANDLE;
+        uint64_t fs_key = hash_bytes(&fk, sizeof(fk), fpi.hash);
+        if (fpi.position) fs_key = hash_bytes("scaled", 6, fs_key);  // stored programs from before --scale do not know the size of a pixel
+        if (failed_.count(fs_key)) return skip();
+        if (auto it = modules_.find(fs_key); it != modules_.end()) {
+            fr.module = it->second;
+        } else {
+            const ShaderResult r = translate_fragment_program(fp, fpi, fk);
+            if (!r.ok) {
+                SLY4_WARN("RSX: %s", r.error.c_str());
+                failed_.insert(fs_key);
+                return skip();
+            }
+            fr.module = module(fs_key, r.spirv, effect_recipe(fpi.hash, fk));
+        }
+        if (!fr.module) return skip();
+        fr.program = fpi.hash;
+        std::memcpy(&fr.key, &fk, sizeof(fk));
+    }
+    const VkShaderModule fs = fr.module;
 
     // Textures (uploads happen outside of rendering).
-    VkDescriptorImageInfo infos[kTextureUnits]{};
-    uint64_t ids[kTextureUnits] = {};
     apply_cpu_writes();
-    for (uint32_t t = 0; t < kTextureUnits; ++t) {
-        if (!(fpi.textures & (1u << t))) continue;
-        const Texture& tex = textures[t];
+    for (uint32_t left = fpi.textures; left; left &= left - 1) {
+        const uint32_t t = uint32_t(std::countr_zero(left));
         Unit& unit = units_[t];
-        if (unit.epoch != texture_epoch_ || std::memcmp(&unit.regs, &tex, sizeof(tex)) != 0) {
-            Image* img;
-            from_memory_ = false;
-            if ((fk.shadow >> t) & 1) {
-                img = depth_texture(tex);
-                if (!img) img = dummy_depth_.get();
-            } else {
-                img = texture(mem, tex, fk.texture_dims[t]);
-                if (!img)
-                    img = fk.texture_dims[t] == 6   ? dummy_cube_.get()
-                          : fk.texture_dims[t] == 3 ? dummy3d_.get()
-                                                    : dummy2d_.get();
-            }
-            img->used_flip = flips_;
-            unit.regs = tex;
-            unit.image_id = img->id;
-            unit.info = {sampler(tex), img->view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
-            unit.epoch = from_memory_ ? texture_epoch_ : 0;
+        if (unit.epoch == texture_epoch_) continue;
+        const Texture& tex = unit.regs;
+        Image* img;
+        from_memory_ = false;
+        if (unit.shadow) {
+            img = depth_texture(tex);
+            if (!img) img = dummy_depth_.get();
+        } else {
+            img = texture(mem, tex, unit.dims);
+            if (!img) img = unit.dims == 6 ? dummy_cube_.get() : unit.dims == 3 ? dummy3d_.get() : dummy2d_.get();
         }
-        infos[t] = unit.info;
-        ids[t] = unit.image_id;
+        img->used_flip = flips_;
+        unit.image_id = img->id;
+        unit.info = {sampler(tex), img->view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+        unit.epoch = from_memory_ ? texture_epoch_ : 0;
     }
-    const VkDescriptorSet texture_descriptors = fpi.textures ? texture_set(ids, infos, fpi.textures) : VK_NULL_HANDLE;
+    const VkDescriptorSet texture_descriptors = fpi.textures ? texture_set(fpi.textures) : VK_NULL_HANDLE;
 
     // Vertices and constants. If the ring was full, what was gathered before may be gone.
     Geometry g;
@@ -2382,47 +2447,53 @@ void Renderer::draw(GuestMemory& mem, const State& s, const DrawCommand& d) {
     std::memcpy(fc + (nconst ? nconst : 1) * 4, alpha, sizeof(alpha));
 
     // Pipeline.
-    PipelineKey k;
-    std::memset(&k, 0, sizeof(k));  // compared and hashed as bytes, padding included
-    k.vs = vs;
-    k.fs = fs;
-    k.topology = topology;
-    k.color = color_ ? color_->format : VK_FORMAT_UNDEFINED;
-    k.depth = depth_ ? depth_->format : VK_FORMAT_UNDEFINED;
-    k.blend_enable = s.reg(SetBlendEnable) & 1;
-    if (k.blend_enable) {
-        k.blend_sf = s.reg(SetBlendFuncSfactor);
-        k.blend_df = s.reg(SetBlendFuncDfactor);
-        k.blend_eq = s.reg(SetBlendEquation);
-    }
-    k.color_mask = s.reg(SetColorMask);
-    k.depth_test = s.reg(SetDepthTestEnable) & 1;
-    k.depth_write = s.reg(SetDepthMask) & 1;
-    k.depth_func = s.reg(SetDepthFunc);
-    k.stencil[0] = s.reg(SetStencilTestEnable) & 1;
-    if (k.stencil[0]) {
-        k.stencil[1] = s.reg(SetStencilFunc);
-        k.stencil[2] = s.reg(SetStencilFuncMask);
-        k.stencil[3] = s.reg(SetStencilMask);
-        k.stencil[4] = s.reg(SetStencilOpFail);
-        k.stencil[5] = s.reg(SetStencilOpZfail);
-        k.stencil[6] = s.reg(SetStencilOpZpass);
-    }
-    k.restart = g.restart;
-    if (s.reg(SetCullFaceEnable) & 1) {
-        switch (s.reg(SetCullFace)) {
-            case 0x404: k.cull = VK_CULL_MODE_FRONT_BIT; break;           // GL_FRONT
-            case 0x405: k.cull = VK_CULL_MODE_BACK_BIT; break;            // GL_BACK
-            case 0x408: k.cull = VK_CULL_MODE_FRONT_AND_BACK; break;      // GL_FRONT_AND_BACK
-            default: break;
+    PipelineKey& k = pipeline_key_;
+    const VkFormat color_format = color_ ? color_->format : VK_FORMAT_UNDEFINED, depth_format = depth_ ? depth_->format : VK_FORMAT_UNDEFINED;
+    if (!pipeline_ || pipeline_version_ != s.version(Group::Pipeline) || k.vs != vs || k.fs != fs || k.topology != topology ||
+        k.color != color_format || k.depth != depth_format || bool(k.restart) != g.restart) {
+        std::memset(&k, 0, sizeof(k));  // compared and hashed as bytes, padding included
+        k.vs = vs;
+        k.fs = fs;
+        k.topology = topology;
+        k.color = color_format;
+        k.depth = depth_format;
+        k.blend_enable = s.reg(SetBlendEnable) & 1;
+        if (k.blend_enable) {
+            k.blend_sf = s.reg(SetBlendFuncSfactor);
+            k.blend_df = s.reg(SetBlendFuncDfactor);
+            k.blend_eq = s.reg(SetBlendEquation);
         }
+        k.color_mask = s.reg(SetColorMask);
+        k.depth_test = s.reg(SetDepthTestEnable) & 1;
+        k.depth_write = s.reg(SetDepthMask) & 1;
+        k.depth_func = s.reg(SetDepthFunc);
+        k.stencil[0] = s.reg(SetStencilTestEnable) & 1;
+        if (k.stencil[0]) {
+            k.stencil[1] = s.reg(SetStencilFunc);
+            k.stencil[2] = s.reg(SetStencilFuncMask);
+            k.stencil[3] = s.reg(SetStencilMask);
+            k.stencil[4] = s.reg(SetStencilOpFail);
+            k.stencil[5] = s.reg(SetStencilOpZfail);
+            k.stencil[6] = s.reg(SetStencilOpZpass);
+        }
+        k.restart = g.restart;
+        if (s.reg(SetCullFaceEnable) & 1) {
+            switch (s.reg(SetCullFace)) {
+                case 0x404: k.cull = VK_CULL_MODE_FRONT_BIT; break;           // GL_FRONT
+                case 0x405: k.cull = VK_CULL_MODE_BACK_BIT; break;            // GL_BACK
+                case 0x408: k.cull = VK_CULL_MODE_FRONT_AND_BACK; break;      // GL_FRONT_AND_BACK
+                default: break;
+            }
+        }
+        // SET_FRONT_FACE: 0x900 GL_CW, 0x901 GL_CCW, in window coordinates with y up (GL). Our
+        // window y grows downwards (the VP's viewport transform), which mirrors the winding.
+        k.front_face = (s.reg(SetFrontFace) == 0x900) != kMirroredWinding ? VK_FRONT_FACE_CLOCKWISE
+                                                                          : VK_FRONT_FACE_COUNTER_CLOCKWISE;
+        pipeline_ = pipeline(k);
+        if (!pipeline_) return skip();
+        pipeline_version_ = s.version(Group::Pipeline);
     }
-    // SET_FRONT_FACE: 0x900 GL_CW, 0x901 GL_CCW, in window coordinates with y up (GL). Our
-    // window y grows downwards (the VP's viewport transform), which mirrors the winding.
-    k.front_face = (s.reg(SetFrontFace) == 0x900) != kMirroredWinding ? VK_FRONT_FACE_CLOCKWISE
-                                                                      : VK_FRONT_FACE_COUNTER_CLOCKWISE;
-    const VkPipeline p = pipeline(k);
-    if (!p) return skip();
+    const VkPipeline p = pipeline_;
 
     // Record. Depth counts as drawn only when written: the menu samples its depth buffer
     // (as A8R8G8B8) while it stays bound, and each read would otherwise read it back again.
@@ -2433,28 +2504,34 @@ void Renderer::draw(GuestMemory& mem, const State& s, const DrawCommand& d) {
     }
     VkCommandBuffer c = cmd();
     if (bound_.pipeline != p) vkCmdBindPipeline(c, VK_PIPELINE_BIND_POINT_GRAPHICS, bound_.pipeline = p);
-    if (!bound_.any || bound_.width != target_w_ || bound_.height != target_h_) {
-        const VkViewport viewport{0, 0, float(px(target_w_)), float(px(target_h_)), 0.0f, 1.0f};
-        vkCmdSetViewport(c, 0, 1, &viewport);
-        bound_.width = target_w_;
-        bound_.height = target_h_;
+    if (!bound_.any || bound_.raster != s.version(Group::Raster) || bound_.topology != topology || bound_.depth != depth_ ||
+        bound_.width != target_w_ || bound_.height != target_h_) {
+        bound_.raster = s.version(Group::Raster);
+        bound_.topology = topology;
+        bound_.depth = depth_;
+        if (!bound_.any || bound_.width != target_w_ || bound_.height != target_h_) {
+            const VkViewport viewport{0, 0, float(px(target_w_)), float(px(target_h_)), 0.0f, 1.0f};
+            vkCmdSetViewport(c, 0, 1, &viewport);
+            bound_.width = target_w_;
+            bound_.height = target_h_;
+        }
+        const VkRect2D scissor = scissor_of(s);
+        if (!bound_.any || std::memcmp(&bound_.scissor, &scissor, sizeof(scissor)) != 0) {
+            vkCmdSetScissor(c, 0, 1, &scissor);
+            bound_.scissor = scissor;
+        }
+        const uint32_t bc = s.reg(SetBlendColor);
+        if (!bound_.any || bound_.blend != bc) {
+            const float blend_constants[4] = {float((bc >> 16) & 0xFF) / 255.0f, float((bc >> 8) & 0xFF) / 255.0f,
+                                              float(bc & 0xFF) / 255.0f, float(bc >> 24) / 255.0f};
+            vkCmdSetBlendConstants(c, blend_constants);
+            bound_.blend = bc;
+        }
+        const uint32_t stencil = s.reg(SetStencilFuncRef) & 0xFF;
+        if (!bound_.any || bound_.stencil != stencil)
+            vkCmdSetStencilReference(c, VK_STENCIL_FACE_FRONT_AND_BACK, bound_.stencil = stencil);
+        set_rules(rules_of(s, topology));
     }
-    const VkRect2D scissor = scissor_of(s);
-    if (!bound_.any || std::memcmp(&bound_.scissor, &scissor, sizeof(scissor)) != 0) {
-        vkCmdSetScissor(c, 0, 1, &scissor);
-        bound_.scissor = scissor;
-    }
-    const uint32_t bc = s.reg(SetBlendColor);
-    if (!bound_.any || bound_.blend != bc) {
-        const float blend_constants[4] = {float((bc >> 16) & 0xFF) / 255.0f, float((bc >> 8) & 0xFF) / 255.0f,
-                                          float(bc & 0xFF) / 255.0f, float(bc >> 24) / 255.0f};
-        vkCmdSetBlendConstants(c, blend_constants);
-        bound_.blend = bc;
-    }
-    const uint32_t stencil = s.reg(SetStencilFuncRef) & 0xFF;
-    if (!bound_.any || bound_.stencil != stencil)
-        vkCmdSetStencilReference(c, VK_STENCIL_FACE_FRONT_AND_BACK, bound_.stencil = stencil);
-    set_rules(rules_of(s, k.topology));
     bound_.any = true;
     const uint32_t offsets[3] = {uint32_t(g.constants_at), uint32_t(fs_at), uint32_t(g.draw_at)};
     vkCmdBindDescriptorSets(c, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline_layout_, 0, 1, &buffer_set_, 3, offsets);
