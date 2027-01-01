@@ -195,7 +195,7 @@
     ],
     [
      "All jobs measured without a cap",
-     false
+     true
     ],
     [
      "Time of the slowest scenes recorded",
@@ -231,6 +231,10 @@
   }
  ],
  "log": [
+  [
+   "2026-12-31",
+   "All 42 jobs are measured without the 60 fps cap: no place in normal play is below 60. 5 of 102 places run at 78 to 90 fps, 39 at 90 to 120, 58 above 120."
+  ],
   [
    "2026-12-31",
    "No separate test by you any more. What only a real player can find is listed on its own and holds nothing up."

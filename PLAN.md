@@ -23,7 +23,7 @@ A heavy scene of episode 2, player at rest, without a cap. Parts measured on 202
 What this means:
 
 - **60 has room in this scene.** All 42 jobs, all minigames, the free worlds and the hideouts hold 60 at 1080p.
-- **The first 9 jobs run at 84 to 270 fps without a cap** (27 places, measured on 2026-12-28). The other 33 jobs are not measured without a cap yet.
+- **Without a cap, all 42 jobs run above 60** (102 places in normal play, measured on 2026-12-28 and 2026-12-31): 5 places at 78 to 90 fps, 39 at 90 to 120, 33 at 120 to 165 and 25 above 165.
 - **1080p costs almost nothing here.** Two runs of each size overlap (87 to 90 fps at 720p, 85 to 91 at 1080p). So all steps are measured at 1080p.
 - **120 is not proven.** In some scenes the main thread alone needs about 9 ms, and 120 leaves 8.3 ms for the complete frame.
 
