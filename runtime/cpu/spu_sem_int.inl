@@ -16,21 +16,37 @@ SPU_SEM(stqa, c.write_quad(u32(in.i16() * 4), RT))
 SPU_SEM(stqr, c.write_quad(c.pc + u32(in.i16() * 4), RT))
 
 // Insertion controls: the "identity" shuffle pattern for inserting into the quadword
-// with the element at (address & 15) replaced by the preferred-slot bytes.
-SLY4_SPU_INLINE void insertion_control(SpuReg& r, u32 addr, int size) {
-    for (int i = 0; i < 16; ++i) r.u8(i) = u8(0x10 + i);
-    const u32 at = addr & 15 & ~u32(size - 1);
-    const int first = size == 8 ? 0 : 4 - size;  // byte of the preferred slot the element starts at
-    for (int k = 0; k < size; ++k) r.u8(int(at) + k) = u8(first + k);
+// with the element at (address & 15) replaced by the preferred-slot bytes. One table for each
+// element size, because a store of the element and a load of the quadword after it wait for each other.
+template <int Size>
+struct alignas(16) InsertionControls {
+    u8 b[16 / Size][16];  // as in a register: reversed
+};
+template <int Size>
+consteval InsertionControls<Size> insertion_controls() {
+    InsertionControls<Size> t{};
+    for (int e = 0; e < 16 / Size; ++e) {
+        for (int i = 0; i < 16; ++i) t.b[e][15 - i] = u8(0x10 + i);
+        const int first = Size == 8 ? 0 : 4 - Size;  // byte of the preferred slot the element starts at
+        for (int k = 0; k < Size; ++k) t.b[e][15 - (e * Size + k)] = u8(first + k);
+    }
+    return t;
 }
-SPU_SEM(cbd, SpuReg r; insertion_control(r, RA.pref() + u32(in.i7()), 1); RT = r)
-SPU_SEM(chd, SpuReg r; insertion_control(r, RA.pref() + u32(in.i7()), 2); RT = r)
-SPU_SEM(cwd, SpuReg r; insertion_control(r, RA.pref() + u32(in.i7()), 4); RT = r)
-SPU_SEM(cdd, SpuReg r; insertion_control(r, RA.pref() + u32(in.i7()), 8); RT = r)
-SPU_SEM(cbx, SpuReg r; insertion_control(r, RA.pref() + RB.pref(), 1); RT = r)
-SPU_SEM(chx, SpuReg r; insertion_control(r, RA.pref() + RB.pref(), 2); RT = r)
-SPU_SEM(cwx, SpuReg r; insertion_control(r, RA.pref() + RB.pref(), 4); RT = r)
-SPU_SEM(cdx, SpuReg r; insertion_control(r, RA.pref() + RB.pref(), 8); RT = r)
+template <int Size>
+inline constexpr InsertionControls<Size> kInsertionControls = insertion_controls<Size>();
+template <int Size>
+SLY4_SPU_INLINE void insertion_control(SpuReg& r, u32 addr) {
+    const u8* table = kInsertionControls<Size>.b[0];
+    set_vq(r, _mm_load_si128(reinterpret_cast<const __m128i*>(table + (addr & (16 - Size)) * (16 / Size))));
+}
+SPU_SEM(cbd, insertion_control<1>(RT, RA.pref() + u32(in.i7())))
+SPU_SEM(chd, insertion_control<2>(RT, RA.pref() + u32(in.i7())))
+SPU_SEM(cwd, insertion_control<4>(RT, RA.pref() + u32(in.i7())))
+SPU_SEM(cdd, insertion_control<8>(RT, RA.pref() + u32(in.i7())))
+SPU_SEM(cbx, insertion_control<1>(RT, RA.pref() + RB.pref()))
+SPU_SEM(chx, insertion_control<2>(RT, RA.pref() + RB.pref()))
+SPU_SEM(cwx, insertion_control<4>(RT, RA.pref() + RB.pref()))
+SPU_SEM(cdx, insertion_control<8>(RT, RA.pref() + RB.pref()))
 
 // ---------------------------------------------------------------- immediates
 SPU_WORDS(il, u32(in.i16()))
@@ -93,12 +109,17 @@ SPU_SEM(xswd, SpuReg r; for (int i = 0; i < 2; ++i) r.u64(i) = u64(s64(s32(RA.u6
 
 // Form select masks from the low bits of the preferred word; gather the low bit of
 // each element into the preferred word.
-SPU_BYTES(fsmb, (RA.pref() >> (15 - i)) & 1 ? 0xFF : 0)
-SPU_HALVES(fsmh, (RA.pref() >> (7 - i)) & 1 ? 0xFFFF : 0)
-SPU_WORDS(fsm, (RA.pref() >> (3 - i)) & 1 ? 0xFFFFFFFFu : 0u)
-SPU_SEM(gbb, u32 v = 0; for (int i = 0; i < 16; ++i) v = (v << 1) | (RA.u8(i) & 1); SpuReg r{}; r.u32(0) = v; RT = r)
-SPU_SEM(gbh, u32 v = 0; for (int i = 0; i < 8; ++i) v = (v << 1) | (RA.u16(i) & 1); SpuReg r{}; r.u32(0) = v; RT = r)
-SPU_SEM(gb, u32 v = 0; for (int i = 0; i < 4; ++i) v = (v << 1) | (RA.u32(i) & 1); SpuReg r{}; r.u32(0) = v; RT = r)
+SLY4_SPU_INLINE __m128i bits_set(__m128i v, __m128i bit) { return _mm_cmpeq_epi32(_mm_and_si128(v, bit), bit); }
+SPU_SEM(fsmb, const __m128i bit = _mm_set1_epi64x(s64(0x8040201008040201ull));
+        const __m128i v = _mm_shuffle_epi8(vq(RA), _mm_setr_epi8(12, 12, 12, 12, 12, 12, 12, 12, 13, 13, 13, 13, 13, 13, 13, 13));
+        set_vq(RT, _mm_cmpeq_epi8(_mm_and_si128(v, bit), bit)))
+SPU_SEM(fsmh, const __m128i bit = _mm_setr_epi16(1, 2, 4, 8, 16, 32, 64, 128);
+        const __m128i v = _mm_shuffle_epi8(vq(RA), _mm_set1_epi16(0x0D0C)); set_vq(RT, _mm_cmpeq_epi16(_mm_and_si128(v, bit), bit)))
+SPU_SEM(fsm, set_vq(RT, bits_set(_mm_shuffle_epi32(vq(RA), 0xFF), _mm_setr_epi32(1, 2, 4, 8))))
+SLY4_SPU_INLINE __m128i only_pref(int v) { return _mm_slli_si128(_mm_cvtsi32_si128(v), 12); }
+SPU_SEM(gbb, set_vq(RT, only_pref(_mm_movemask_epi8(_mm_slli_epi16(vq(RA), 7)))))
+SPU_SEM(gbh, set_vq(RT, only_pref(_mm_movemask_epi8(_mm_packs_epi16(_mm_slli_epi16(vq(RA), 15), _mm_setzero_si128())))))
+SPU_SEM(gb, set_vq(RT, only_pref(_mm_movemask_ps(_mm_castsi128_ps(_mm_slli_epi32(vq(RA), 31))))))
 
 // ---------------------------------------------------------------- logical
 SLY4_SPU_INLINE __m128i vnot(__m128i v) { return _mm_xor_si128(v, _mm_set1_epi32(-1)); }
@@ -119,7 +140,8 @@ SPU_WORDS(ori, RA.u32(i) | u32(in.i10()))
 SPU_BYTES(xorbi, RA.u8(i) ^ u8(in.i10()))
 SPU_HALVES(xorhi, RA.u16(i) ^ u16(in.i10()))
 SPU_WORDS(xori, RA.u32(i) ^ u32(in.i10()))
-SPU_SEM(orx, SpuReg r{}; r.u32(0) = RA.u32(0) | RA.u32(1) | RA.u32(2) | RA.u32(3); RT = r)
+SPU_SEM(orx, const __m128i two = _mm_or_si128(vq(RA), _mm_srli_si128(vq(RA), 8));
+        set_vq(RT, _mm_slli_si128(_mm_or_si128(two, _mm_srli_si128(two, 4)), 12)))
 // RRR: C = (A & ~T) | (B & T).
 SPU_SEM(selb, SpuReg r; set_vq(r, _mm_or_si128(_mm_andnot_si128(vq(RT), vq(RA)), _mm_and_si128(vq(RB), vq(RT))));
         c.gpr[cc] = r)
@@ -177,59 +199,75 @@ SLY4_SPU_INLINE u16 sar_h(u16 x, u32 n) { return u16(s16(x) >> (n > 15 ? 15 : n)
 
 SPU_HALVES(shlh, shl_h(RA.u16(i), RB.u16(i) & 0x1F))
 SPU_HALVES(shlhi, shl_h(RA.u16(i), u32(in.i7()) & 0x1F))
-SPU_WORDS(shl, shl_w(RA.u32(i), RB.u32(i) & 0x3F))
 SPU_WORDS(shli, shl_w(RA.u32(i), u32(in.i7()) & 0x3F))
 SPU_HALVES(roth, rotl16(RA.u16(i), RB.u16(i) & 0xF))
 SPU_HALVES(rothi, rotl16(RA.u16(i), u32(in.i7()) & 0xF))
-SPU_WORDS(rot, rotl32(RA.u32(i), RB.u32(i) & 0x1F))
-SPU_WORDS(roti, rotl32(RA.u32(i), u32(in.i7()) & 0x1F))
+SPU_SEM(roti, const int n = in.i7() & 0x1F; set_vq(RT, _mm_or_si128(_mm_slli_epi32(vq(RA), n), _mm_srli_epi32(vq(RA), 32 - n))))
 SPU_HALVES(rothm, shr_h(RA.u16(i), (0u - RB.u16(i)) & 0x1F))
 SPU_HALVES(rothmi, shr_h(RA.u16(i), (0u - u32(in.i7())) & 0x1F))
-SPU_WORDS(rotm, shr_w(RA.u32(i), (0u - RB.u32(i)) & 0x3F))
 SPU_WORDS(rotmi, shr_w(RA.u32(i), (0u - u32(in.i7())) & 0x3F))
 SPU_HALVES(rotmah, sar_h(RA.u16(i), (0u - RB.u16(i)) & 0x1F))
 SPU_HALVES(rotmahi, sar_h(RA.u16(i), (0u - u32(in.i7())) & 0x1F))
-SPU_WORDS(rotma, sar_w(RA.u32(i), (0u - RB.u32(i)) & 0x3F))
 SPU_WORDS(rotmai, sar_w(RA.u32(i), (0u - u32(in.i7())) & 0x3F))
-
-// Quadword shifts by bits (0-7) or bytes (0-31, >= 16 clears) from the preferred word.
-SLY4_SPU_INLINE u128 qshl(u128 x, u32 bits) { return bits > 127 ? 0 : x << bits; }
-SLY4_SPU_INLINE u128 qshr(u128 x, u32 bits) { return bits > 127 ? 0 : x >> bits; }
-SPU_SEM(shlqbi, set_q(RT, qshl(q(RA), RB.pref() & 7)))
-SPU_SEM(shlqbii, set_q(RT, qshl(q(RA), u32(in.i7()) & 7)))
-// By bytes with pshufb: host byte k takes host byte k - n (left) or k + n (right); the
-// masks are windows into these tables, 0x80 giving zero.
-alignas(16) inline constexpr u8 kShiftWindow[48] = {
-    0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80,
-    0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15,
-    0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80};
-alignas(16) inline constexpr u8 kRotateWindow[32] = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15,
-                                                     0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15};
-SLY4_SPU_INLINE void shuffle_bytes(SpuReg& rt, const SpuReg& ra, const u8* mask) {
-#ifdef __SSSE3__
-    set_vq(rt, _mm_shuffle_epi8(vq(ra), _mm_loadu_si128(reinterpret_cast<const __m128i*>(mask))));
+#ifdef __AVX2__  // these shifts give 0, or the sign, for 32 and more
+SLY4_SPU_INLINE __m128i count6(__m128i n) { return _mm_and_si128(n, _mm_set1_epi32(0x3F)); }
+SLY4_SPU_INLINE __m128i count6_right(__m128i n) { return count6(_mm_sub_epi32(_mm_setzero_si128(), n)); }
+SPU_SEM(shl, set_vq(RT, _mm_sllv_epi32(vq(RA), count6(vq(RB)))))
+SPU_SEM(rotm, set_vq(RT, _mm_srlv_epi32(vq(RA), count6_right(vq(RB)))))
+SPU_SEM(rotma, set_vq(RT, _mm_srav_epi32(vq(RA), count6_right(vq(RB)))))
+SPU_SEM(rot, const __m128i n = _mm_and_si128(vq(RB), _mm_set1_epi32(0x1F));
+        set_vq(RT, _mm_or_si128(_mm_sllv_epi32(vq(RA), n), _mm_srlv_epi32(vq(RA), _mm_sub_epi32(_mm_set1_epi32(32), n)))))
 #else
-    SpuReg r;
-    for (int k = 0; k < 16; ++k) r.b[k] = (mask[k] & 0x80) ? 0 : ra.b[mask[k] & 15];
-    rt = r;
+SPU_WORDS(shl, shl_w(RA.u32(i), RB.u32(i) & 0x3F))
+SPU_WORDS(rotm, shr_w(RA.u32(i), (0u - RB.u32(i)) & 0x3F))
+SPU_WORDS(rotma, sar_w(RA.u32(i), (0u - RB.u32(i)) & 0x3F))
+SPU_WORDS(rot, rotl32(RA.u32(i), RB.u32(i) & 0x1F))
 #endif
+
+// Quadword shifts by bits (0-7) or bytes (0-31, >= 16 clears) from the preferred word. All of it stays
+// in the vector unit: the way through general registers took longer than the shift.
+SLY4_SPU_INLINE __m128i bit_count(__m128i n) { return _mm_and_si128(n, _mm_cvtsi32_si128(7)); }  // for the 64-bit shifts
+SLY4_SPU_INLINE __m128i pref_low(const SpuReg& r) { return _mm_srli_si128(vq(r), 12); }
+SLY4_SPU_INLINE __m128i rest_of(__m128i n) { return _mm_sub_epi32(_mm_cvtsi32_si128(64), n); }
+SLY4_SPU_INLINE __m128i qshl_bits(__m128i v, __m128i n) {
+    return _mm_or_si128(_mm_sll_epi64(v, n), _mm_srl_epi64(_mm_slli_si128(v, 8), rest_of(n)));
 }
-SLY4_SPU_INLINE void qshl_bytes(SpuReg& rt, const SpuReg& ra, u32 n) { shuffle_bytes(rt, ra, kShiftWindow + 16 - (n > 16 ? 16 : n)); }
-SLY4_SPU_INLINE void qshr_bytes(SpuReg& rt, const SpuReg& ra, u32 n) { shuffle_bytes(rt, ra, kShiftWindow + 16 + (n > 16 ? 16 : n)); }
-SLY4_SPU_INLINE void qrotl_bytes(SpuReg& rt, const SpuReg& ra, u32 n) { shuffle_bytes(rt, ra, kRotateWindow + 16 - (n & 15)); }
-SPU_SEM(shlqby, qshl_bytes(RT, RA, RB.pref() & 0x1F))
-SPU_SEM(shlqbyi, qshl_bytes(RT, RA, u32(in.i7()) & 0x1F))
-SPU_SEM(shlqbybi, qshl_bytes(RT, RA, (RB.pref() >> 3) & 0x1F))
-SPU_SEM(rotqbi, set_q(RT, rotl128(q(RA), RB.pref() & 7)))
-SPU_SEM(rotqbii, set_q(RT, rotl128(q(RA), u32(in.i7()) & 7)))
-SPU_SEM(rotqby, qrotl_bytes(RT, RA, RB.pref() & 0xF))
-SPU_SEM(rotqbyi, qrotl_bytes(RT, RA, u32(in.i7()) & 0xF))
-SPU_SEM(rotqbybi, qrotl_bytes(RT, RA, (RB.pref() >> 3) & 0xF))
-SPU_SEM(rotqmbi, set_q(RT, qshr(q(RA), (0u - RB.pref()) & 7)))
-SPU_SEM(rotqmbii, set_q(RT, qshr(q(RA), (0u - u32(in.i7())) & 7)))
-SPU_SEM(rotqmby, qshr_bytes(RT, RA, (0u - RB.pref()) & 0x1F))
-SPU_SEM(rotqmbyi, qshr_bytes(RT, RA, (0u - u32(in.i7())) & 0x1F))
-SPU_SEM(rotqmbybi, qshr_bytes(RT, RA, (0u - (RB.pref() >> 3)) & 0x1F))
+SLY4_SPU_INLINE __m128i qshr_bits(__m128i v, __m128i n) {
+    return _mm_or_si128(_mm_srl_epi64(v, n), _mm_sll_epi64(_mm_srli_si128(v, 8), rest_of(n)));
+}
+SLY4_SPU_INLINE __m128i qrotl_bits(__m128i v, __m128i n) {
+    return _mm_or_si128(_mm_sll_epi64(v, n), _mm_srl_epi64(_mm_shuffle_epi32(v, _MM_SHUFFLE(1, 0, 3, 2)), rest_of(n)));
+}
+SLY4_SPU_INLINE __m128i minus(__m128i n) { return _mm_sub_epi32(_mm_setzero_si128(), n); }
+SPU_SEM(shlqbi, set_vq(RT, qshl_bits(vq(RA), bit_count(pref_low(RB)))))
+SPU_SEM(shlqbii, set_vq(RT, qshl_bits(vq(RA), _mm_cvtsi32_si128(in.i7() & 7))))
+SPU_SEM(rotqbi, set_vq(RT, qrotl_bits(vq(RA), bit_count(pref_low(RB)))))
+SPU_SEM(rotqbii, set_vq(RT, qrotl_bits(vq(RA), _mm_cvtsi32_si128(in.i7() & 7))))
+SPU_SEM(rotqmbi, set_vq(RT, qshr_bits(vq(RA), bit_count(minus(pref_low(RB))))))
+SPU_SEM(rotqmbii, set_vq(RT, qshr_bits(vq(RA), _mm_cvtsi32_si128(-in.i7() & 7))))
+
+// By bytes with pshufb: host byte k takes host byte k - n (left) or k + n (right); an index with the
+// top bit set gives 0. `n` holds the count in all bytes.
+SLY4_SPU_INLINE __m128i in_all_bytes(__m128i v) { return _mm_shuffle_epi8(v, _mm_set1_epi8(12)); }  // low byte of the preferred word
+SLY4_SPU_INLINE __m128i host_bytes(int first) { return _mm_add_epi8(_mm_setr_epi8(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15), _mm_set1_epi8(char(first))); }
+SLY4_SPU_INLINE __m128i count5(__m128i n) { return _mm_and_si128(n, _mm_set1_epi8(0x1F)); }
+SLY4_SPU_INLINE __m128i qshl_bytes(const SpuReg& r, __m128i n) { return _mm_shuffle_epi8(vq(r), _mm_sub_epi8(host_bytes(0), count5(n))); }
+SLY4_SPU_INLINE __m128i qshr_bytes(const SpuReg& r, __m128i n) {  // 0x70 + 16 is the first index with the top bit
+    return _mm_shuffle_epi8(vq(r), _mm_add_epi8(host_bytes(0x70), count5(n)));
+}
+SLY4_SPU_INLINE __m128i qrotl_bytes(const SpuReg& r, __m128i n) {
+    return _mm_shuffle_epi8(vq(r), _mm_and_si128(_mm_sub_epi8(host_bytes(0), n), _mm_set1_epi8(0x0F)));
+}
+SLY4_SPU_INLINE __m128i minus_bytes(__m128i n) { return _mm_sub_epi8(_mm_setzero_si128(), n); }
+SPU_SEM(shlqby, set_vq(RT, qshl_bytes(RA, in_all_bytes(vq(RB)))))
+SPU_SEM(shlqbyi, set_vq(RT, qshl_bytes(RA, _mm_set1_epi8(char(in.i7())))))
+SPU_SEM(shlqbybi, set_vq(RT, qshl_bytes(RA, in_all_bytes(_mm_srli_epi32(vq(RB), 3)))))
+SPU_SEM(rotqby, set_vq(RT, qrotl_bytes(RA, in_all_bytes(vq(RB)))))
+SPU_SEM(rotqbyi, set_vq(RT, qrotl_bytes(RA, _mm_set1_epi8(char(in.i7())))))
+SPU_SEM(rotqbybi, set_vq(RT, qrotl_bytes(RA, in_all_bytes(_mm_srli_epi32(vq(RB), 3)))))
+SPU_SEM(rotqmby, set_vq(RT, qshr_bytes(RA, minus_bytes(in_all_bytes(vq(RB))))))
+SPU_SEM(rotqmbyi, set_vq(RT, qshr_bytes(RA, _mm_set1_epi8(char(-in.i7())))))
+SPU_SEM(rotqmbybi, set_vq(RT, qshr_bytes(RA, minus_bytes(in_all_bytes(_mm_srli_epi32(vq(RB), 3))))))
 
 // ---------------------------------------------------------------- compares
 #define SPU_MASK(c_) ((c_) ? ~0u : 0u)

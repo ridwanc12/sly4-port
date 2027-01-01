@@ -22,8 +22,8 @@ add_executable(sly4_tests
     ../app/pad_input.cpp
     ../app/settings.cpp
 )
-# The SPU semantics take their SSE4.1 forms with -mfma, as in sly4_cpu.
-target_compile_options(sly4_tests PRIVATE -mfma)
+# The SPU semantics take the same forms as in sly4_cpu.
+target_compile_options(sly4_tests PRIVATE -mfma -mavx2)
 target_link_libraries(sly4_tests PRIVATE sly4_runtime sly4_ppu sly4_analysis sly4_cpu sly4_kernel)
 target_link_options(sly4_tests PRIVATE -static -static-libgcc -static-libstdc++ -mconsole)
 set_target_properties(sly4_tests PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})
@@ -36,7 +36,7 @@ foreach(check ppu_float ppu_vector ppu_vector_translated spu_vector)
     if(check MATCHES "ppu_float|translated")
         target_compile_definitions(sly4_${check} PRIVATE SLY4_PPU_TRANSLATED)
     endif()
-    target_compile_options(sly4_${check} PRIVATE -frounding-math -fno-fast-math -ffp-contract=off -mfma)
+    target_compile_options(sly4_${check} PRIVATE -frounding-math -fno-fast-math -ffp-contract=off -mfma -mavx2)
     target_link_libraries(sly4_${check} PRIVATE sly4_cpu)
     target_link_options(sly4_${check} PRIVATE -static -static-libgcc -static-libstdc++ -mconsole)
     set_target_properties(sly4_${check} PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})

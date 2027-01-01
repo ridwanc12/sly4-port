@@ -44,26 +44,30 @@ SLY4_SPU_INLINE bool any_nan(__m128 f) { return __builtin_expect(_mm_movemask_ps
 // it, so it is a mask or a limit of the program, and the program counts on what the SPU makes of
 // it: EDGE joins two masks with fnms (c - a * ~0 is ~0 where either is set), and as a NaN they
 // lost the last bit, so that no triangle was ever culled. Such a lane is worked out in doubles.
-SLY4_SPU_INLINE bool spu_largest(u32 v) { return (v & 0x7FFFFFFFu) == 0x7FFFFFFFu; }
-inline double spu_number(u32 v) {
-    const int e = int(v >> 23 & 0xFF);
-    const double m = e ? double(0x800000u | (v & 0x7FFFFFu)) * pow2(e - 150) : 0.0;
-    return v >> 31 ? -m : m;
-}
-inline u32 spu_bits(double v) {
-    const double m = std::fabs(v);
-    if (m < 0x1p128) return std::bit_cast<u32>(ftz(float(v)));
-    return (v < 0 ? 0x80000000u : 0u) | (m >= 0x1p129 ? 0x7FFFFFFFu : 0x7F800000u | u32((m * 0x1p-128 - 1.0) * 0x1p23));
+inline __m256d spu_numbers(__m128i v) {  // exponent 255 is one more power of two, and DAZ makes exponent 0 a zero
+    const __m128i top = _mm_cmpeq_epi32(_mm_and_si128(v, vset(0x7F800000u)), vset(0x7F800000u));
+    const __m256d half = _mm256_cvtps_pd(_mm_castsi128_ps(_mm_sub_epi32(v, _mm_and_si128(top, vset(0x00800000u)))));
+    const __m256d twice = _mm256_castps_pd(_mm256_set_m128(_mm_castsi128_ps(_mm_unpackhi_epi32(top, top)), _mm_castsi128_ps(_mm_unpacklo_epi32(top, top))));
+    return _mm256_add_pd(half, _mm256_and_pd(half, twice));
 }
 // The lanes of r that are a NaN and come from the largest number: a * b * product + t * term.
 [[gnu::cold, gnu::noinline]] inline __m128i with_largest(__m128i r, __m128i a, __m128i b, __m128i t, double product, double term) {
-    alignas(16) u32 w[4][4];
-    const __m128i in[4] = {r, a, b, t};
-    for (int k = 0; k < 4; ++k) _mm_store_si128(reinterpret_cast<__m128i*>(w[k]), in[k]);
-    for (int i = 0; i < 4; ++i)
-        if (w[0][i] == 0x7FC00000u && (spu_largest(w[1][i]) || spu_largest(w[2][i]) || spu_largest(w[3][i])))
-            w[0][i] = spu_bits(spu_number(w[1][i]) * spu_number(w[2][i]) * product + spu_number(w[3][i]) * term);
-    return _mm_load_si128(reinterpret_cast<const __m128i*>(w[0]));
+    const __m128i most = vset(0x7FFFFFFFu);
+    const auto largest = [&](__m128i v) { return _mm_cmpeq_epi32(_mm_and_si128(v, most), most); };
+    const __m128i lanes = _mm_and_si128(_mm_cmpeq_epi32(r, vset(0x7FC00000u)), _mm_or_si128(_mm_or_si128(largest(a), largest(b)), largest(t)));
+    if (_mm_testz_si128(lanes, lanes)) return r;
+    const __m256d v = _mm256_add_pd(_mm256_mul_pd(_mm256_mul_pd(spu_numbers(a), spu_numbers(b)), _mm256_set1_pd(product)),
+                                    _mm256_mul_pd(spu_numbers(t), _mm256_set1_pd(term)));
+    const __m256d size = _mm256_andnot_pd(_mm256_set1_pd(-0.0), v);
+    const auto narrow = [](__m256d m) {
+        return _mm_castps_si128(_mm_shuffle_ps(_mm_castpd_ps(_mm256_castpd256_pd128(m)), _mm_castpd_ps(_mm256_extractf128_pd(m, 1)), _MM_SHUFFLE(2, 0, 2, 0)));
+    };
+    const __m128i over = narrow(_mm256_cmp_pd(size, _mm256_set1_pd(0x1p128), _CMP_GE_OQ));
+    const __m128i far = narrow(_mm256_cmp_pd(size, _mm256_set1_pd(0x1p129), _CMP_GE_OQ));
+    const __m128i sign = _mm_and_si128(narrow(_mm256_cmp_pd(v, _mm256_setzero_pd(), _CMP_LT_OQ)), vset(0x80000000u));
+    const __m128i fraction = _mm256_cvttpd_epi32(_mm256_mul_pd(_mm256_sub_pd(_mm256_mul_pd(size, _mm256_set1_pd(0x1p-128)), _mm256_set1_pd(1.0)), _mm256_set1_pd(0x1p23)));
+    const __m128i high = _mm_or_si128(sign, _mm_blendv_epi8(_mm_or_si128(vset(0x7F800000u), fraction), most, far));
+    return _mm_blendv_epi8(r, _mm_blendv_epi8(_mm_castps_si128(_mm256_cvtpd_ps(v)), high, over), lanes);
 }
 [[gnu::cold, gnu::noinline]] inline __m128i fa_rare(__m128 a, __m128 b) {
     return with_largest(vfnan(_mm_add_ps(a, b)), _mm_castps_si128(a), vset(0x3F800000u), _mm_castps_si128(b), 1, 1);
@@ -149,8 +153,43 @@ SLY4_SPU_INLINE __m128i spu_fi(__m128i a, __m128i b) {
     const __m128i r = _mm_castps_si128(_mm_fnmadd_ps(step, y, base));  // rounds once
     return vftz(_mm_or_si128(_mm_and_si128(b, vset(0xFF800000u)), _mm_and_si128(r, vset(0x007FFFFFu))));
 }
-SPU_SEM(frest, SpuReg r; for (int i = 3; i >= 0; --i) r.u32(i) = spu_frest(std::bit_cast<u32>(ftz(RA.f32(i)))); RT = r)
-SPU_SEM(frsqest, SpuReg r; for (int i = 3; i >= 0; --i) r.u32(i) = spu_frsqest(std::bit_cast<u32>(ftz(RA.f32(i)))); RT = r)
+// The same four at a time: bytes 0 to 2 of the 16 entries in three vectors, for vpshufb.
+struct alignas(16) SpuEstimateBytes {
+    u8 b[3][16];
+};
+consteval SpuEstimateBytes estimate_bytes(const u32 (&t)[16]) {
+    SpuEstimateBytes r{};
+    for (int k = 0; k < 3; ++k)
+        for (int i = 0; i < 16; ++i) r.b[k][i] = u8(t[i] >> (8 * k));
+    return r;
+}
+inline constexpr SpuEstimateBytes kRestBytes = estimate_bytes(kSpuEstimates.rest), kRsqestEvenBytes = estimate_bytes(kSpuEstimates.rsqest_even),
+                                  kRsqestOddBytes = estimate_bytes(kSpuEstimates.rsqest_odd);
+SLY4_SPU_INLINE __m128i estimate_entry(const SpuEstimateBytes& t, __m128i index) {
+    const auto part = [&](int k) { return _mm_shuffle_epi8(_mm_load_si128(reinterpret_cast<const __m128i*>(t.b[k])), index); };
+    return _mm_or_si128(part(0), _mm_or_si128(_mm_slli_epi32(part(1), 8), _mm_slli_epi32(part(2), 16)));
+}
+SLY4_SPU_INLINE __m128i estimate_index(__m128i a) {  // 0x80 in the upper bytes: no entry there
+    return _mm_or_si128(_mm_and_si128(_mm_srli_epi32(a, 19), vset(15)), vset(0x80808000u));
+}
+SLY4_SPU_INLINE __m128i vfrest(__m128i a) {
+    const __m128i exponent = _mm_and_si128(a, vset(0x7F800000u)), largest = vset(0x7F800000u);
+    const __m128i power = _mm_sub_epi32(vset(253u << 23), exponent);  // not above 0: too small, and so a NaN
+    const __m128i r = _mm_and_si128(_mm_or_si128(power, estimate_entry(kRestBytes, estimate_index(a))), _mm_cmpgt_epi32(power, _mm_setzero_si128()));
+    const __m128i nan = _mm_cmpgt_epi32(_mm_and_si128(a, vset(0x7FFFFFFFu)), largest);
+    return _mm_or_si128(blend(r, largest, _mm_cmpeq_epi32(exponent, _mm_setzero_si128())), _mm_andnot_si128(nan, _mm_and_si128(a, vset(0x80000000u))));
+}
+SLY4_SPU_INLINE __m128i vfrsqest(__m128i v) {
+    const __m128i largest = vset(0x7F800000u), size = _mm_and_si128(v, vset(0x7FFFFFFFu)), exponent = _mm_and_si128(v, largest);
+    const __m128i a = blend(size, vset(0x7FC00000u), _mm_cmpgt_epi32(size, largest)), index = estimate_index(a);
+    const __m128i power = _mm_slli_epi32(_mm_sub_epi32(vset(190), _mm_srli_epi32(_mm_add_epi32(_mm_srli_epi32(a, 23), vset(1)), 1)), 23);
+    // An even exponent field is an odd power of two.
+    const __m128i entry = _mm_castps_si128(_mm_blendv_ps(_mm_castsi128_ps(estimate_entry(kRsqestOddBytes, index)),
+                                                         _mm_castsi128_ps(estimate_entry(kRsqestEvenBytes, index)), _mm_castsi128_ps(_mm_slli_epi32(a, 8))));
+    return blend(_mm_or_si128(power, entry), largest, _mm_cmpeq_epi32(exponent, _mm_setzero_si128()));
+}
+SPU_SEM(frest, set_vq(RT, vfrest(vq(RA))))
+SPU_SEM(frsqest, set_vq(RT, vfrsqest(vq(RA))))
 SPU_SEM(fi, set_vq(RT, spu_fi(vftz(vq(RA)), vq(RB))))
 
 // RRR fused forms: C = A * B (+/-) T.
@@ -162,19 +201,30 @@ SPU_FMA(fnms, _mm_xor_ps(_mm_fmsub_ps(x, y, z), _mm_castsi128_ps(vset(0x80000000
 #undef SPU_FMA
 
 // Comparisons on the bits: sign and magnitude ordered as integers, zero and denormals
-// (exponent 0) all equal to 0.
+// (exponent 0) all equal to 0. The host's comparison gives the same for everything but its NaNs,
+// which are ordinary large numbers here.
 SLY4_SPU_INLINE __m128i xf_mag(__m128i v) { return _mm_andnot_si128(exp_zero(v), _mm_and_si128(v, vset(0x7FFFFFFFu))); }
 SLY4_SPU_INLINE __m128i xf_key(__m128i v) {
     const __m128i s = _mm_srai_epi32(v, 31);
     return _mm_sub_epi32(_mm_xor_si128(xf_mag(v), s), s);
 }
-SPU_SEM(fceq, set_vq(RT, _mm_cmpeq_epi32(xf_key(vq(RA)), xf_key(vq(RB)))))
-SPU_SEM(fcgt, set_vq(RT, _mm_cmpgt_epi32(xf_key(vq(RA)), xf_key(vq(RB)))))
-SPU_SEM(fcmeq, set_vq(RT, _mm_cmpeq_epi32(xf_mag(vq(RA)), xf_mag(vq(RB)))))
-SPU_SEM(fcmgt, set_vq(RT, _mm_cmpgt_epi32(xf_mag(vq(RA)), xf_mag(vq(RB)))))
+[[gnu::cold, gnu::noinline]] inline __m128i fceq_rare(__m128i a, __m128i b) { return _mm_cmpeq_epi32(xf_key(a), xf_key(b)); }
+[[gnu::cold, gnu::noinline]] inline __m128i fcgt_rare(__m128i a, __m128i b) { return _mm_cmpgt_epi32(xf_key(a), xf_key(b)); }
+SLY4_SPU_INLINE bool any_nan(__m128 a, __m128 b) { return __builtin_expect(_mm_movemask_ps(_mm_cmpunord_ps(a, b)), 0) != 0; }
+SLY4_SPU_INLINE __m128i vfceq(__m128 a, __m128 b) {
+    return any_nan(a, b) ? fceq_rare(_mm_castps_si128(a), _mm_castps_si128(b)) : _mm_castps_si128(_mm_cmpeq_ps(a, b));
+}
+SLY4_SPU_INLINE __m128i vfcgt(__m128 a, __m128 b) {
+    return any_nan(a, b) ? fcgt_rare(_mm_castps_si128(a), _mm_castps_si128(b)) : _mm_castps_si128(_mm_cmpgt_ps(a, b));
+}
+SLY4_SPU_INLINE __m128 vfabs(const SpuReg& r) { return _mm_and_ps(vf(r), _mm_castsi128_ps(vset(0x7FFFFFFFu))); }
+SPU_SEM(fceq, set_vq(RT, vfceq(vf(RA), vf(RB))))
+SPU_SEM(fcgt, set_vq(RT, vfcgt(vf(RA), vf(RB))))
+SPU_SEM(fcmeq, set_vq(RT, vfceq(vfabs(RA), vfabs(RB))))
+SPU_SEM(fcmgt, set_vq(RT, vfcgt(vfabs(RA), vfabs(RB))))
 
 // Conversions with a power-of-two scale: cflts/cfltu multiply by 2^(173 - u8) and
-// saturate, csflt/cuflt divide by 2^(155 - u8).
+// saturate, csflt/cuflt divide by 2^(155 - u8). SpuFloatMode makes the denormals zero.
 
 SLY4_SPU_INLINE u32 to_s32_sat(double v) {
     if (std::isnan(v)) return v < 0 ? 0x80000000u : 0x7FFFFFFFu;
@@ -206,13 +256,13 @@ SLY4_SPU_INLINE __m128 vfrom_u32(__m128i v) {  // both halves are exact, so the 
 #define SPU_CONVERT(name, exponent, vector, ...) SPU_SEM(name, const int e = (exponent); \
     if (scale_fits(e)) { set_vq(RT, vector); return SpuStep::Ok; } \
     SpuReg r; for (int i = 3; i >= 0; --i) __VA_ARGS__; RT = r)
-SPU_CONVERT(cflts, 173 - int(in.u8()), vto_s32_sat(_mm_mul_ps(_mm_castsi128_ps(vftz(vq(RA))), vpow2(e))),
+SPU_CONVERT(cflts, 173 - int(in.u8()), vto_s32_sat(_mm_mul_ps(vf(RA), vpow2(e))),
             r.u32(i) = to_s32_sat(double(ftz(RA.f32(i))) * pow2(e)))
-SPU_CONVERT(cfltu, 173 - int(in.u8()), vto_u32_sat(_mm_mul_ps(_mm_castsi128_ps(vftz(vq(RA))), vpow2(e))),
+SPU_CONVERT(cfltu, 173 - int(in.u8()), vto_u32_sat(_mm_mul_ps(vf(RA), vpow2(e))),
             r.u32(i) = to_u32_sat(double(ftz(RA.f32(i))) * pow2(e)))
-SPU_CONVERT(csflt, int(in.u8()) - 155, vftz(_mm_castps_si128(_mm_mul_ps(_mm_cvtepi32_ps(vq(RA)), vpow2(e)))),
+SPU_CONVERT(csflt, int(in.u8()) - 155, _mm_castps_si128(_mm_mul_ps(_mm_cvtepi32_ps(vq(RA)), vpow2(e))),
             r.f32(i) = ftz(float(double(s32(RA.u32(i))) * pow2(e))))
-SPU_CONVERT(cuflt, int(in.u8()) - 155, vftz(_mm_castps_si128(_mm_mul_ps(vfrom_u32(vq(RA)), vpow2(e)))),
+SPU_CONVERT(cuflt, int(in.u8()) - 155, _mm_castps_si128(_mm_mul_ps(vfrom_u32(vq(RA)), vpow2(e))),
             r.f32(i) = ftz(float(double(RA.u32(i)) * pow2(e))))
 #undef SPU_CONVERT
 
