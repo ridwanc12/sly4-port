@@ -1,7 +1,8 @@
-"""prof.py LOG [LINES]: sums the samples of --ppu-profile per function (needs llvm-nm in PATH)."""
-import bisect, re, subprocess, sys
+"""prof.py LOG [LINES]: sums the samples of --ppu-profile per function (needs llvm-nm in PATH).
+EXE=NAME in the environment: the program that wrote the log, default sly4_play.exe."""
+import bisect, os, re, subprocess, sys
 
-EXE = "build/rel/sly4_play.exe"
+EXE = "build/rel/" + os.environ.get("EXE", "sly4_play.exe")
 BASE = 0x140000000
 
 lines = int(sys.argv[2]) if len(sys.argv) > 2 else 40
