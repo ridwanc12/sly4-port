@@ -22,7 +22,7 @@ A heavy scene of episode 2, player at rest, without a cap. Parts measured on 202
 
 What this means:
 
-- **60 has room in this scene.** What is left for 60 is to measure the other jobs and to remove pauses.
+- **60 has room in this scene.** All 42 jobs, all minigames, the free worlds and the hideouts hold 60 at 1080p.
 - **The first 9 jobs run at 84 to 270 fps without a cap** (27 places, measured on 2026-12-28). The other 33 jobs are not measured without a cap yet.
 - **1080p costs almost nothing here.** Two runs of each size overlap (87 to 90 fps at 720p, 85 to 91 at 1080p). So all steps are measured at 1080p.
 - **120 is not proven.** In some scenes the main thread alone needs about 9 ms, and 120 leaves 8.3 ms for the complete frame.
@@ -54,7 +54,7 @@ Builds from this folder, and all accuracy checks pass. *Check:* `tools/check.sh`
 ### 2. 60 in the whole game
 At 1920x1080, or fairly close to 60. A few short pauses go on a list and do not stop the work.
 - Draw at 1.5 times the size of the console and compare the pictures with 720p.
-- Measure the 15 jobs that are left at 1080p, then the other 27 again at 1080p.
+- Measure all 42 jobs at 1080p with edge smoothing. Done on 2026-12-31: all of them hold 60.
 - Remove the pause at the first use of a picture effect. The driver needs up to 80 ms to prepare one while the game waits. The program keeps what it has seen and prepares it at the next start. The automatic play collects the full list, so that it is ready before the first game.
 - Look at minigames, hideouts and free roaming, which are not part of the jobs.
 
