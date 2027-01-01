@@ -28,7 +28,7 @@ struct Vertex {
 template <class M>
 SLY4_SPU_INLINE Vertex move_vertex(const Bone* const (&bone)[4], F4 weights, F4 p) {
     Vertex v;
-    const auto step = [&]<int K>() {
+    const auto step = [&]<int K>() __attribute__((always_inline)) {
         const F4 w = _mm_permute_ps(weights, K * 0x55);
         v.r01 = M::fma(bone[K]->r01, both(w), K ? v.r01 : _mm256_setzero_ps());
         v.r2 = M::fma(bone[K]->r2, w, K ? v.r2 : _mm_setzero_ps());
@@ -141,7 +141,7 @@ SLY4_SPU_INLINE __m128i low_halves(F4 a, F4 b) {
 // Writes both edges, each over the last one if that was not kept.
 template <class M>
 SLY4_SPU_INLINE uint8_t* put_edges(uint8_t* to, F8 a, F8 b, uint32_t kept) {
-    const auto put = [&](F4 from, F4 until, uint32_t mask) {
+    const auto put = [&](F4 from, F4 until, uint32_t mask) __attribute__((always_inline)) {
         _mm_storeu_si128(reinterpret_cast<__m128i*>(to), low_halves(from, until));
         to += (mask & 15) == 15 ? 16 : 0;
     };
@@ -221,7 +221,7 @@ SLY4_SPU_CC SpuStep shadow_edges(uint8_t* ls, SPUContext& x, uint64_t n, uint32_
         for (uint32_t k = 0; k < 20; k += 10) {
             uint32_t a[8];
             corners.addresses(p + k, a);
-            const auto corner = [&](int c) { return floats(_mm256_inserti128_si256(_mm256_castsi128_si256(load16(ls + a[c])), load16(ls + a[c + 4]), 1)); };
+            const auto corner = [&](int c) __attribute__((always_inline)) { return floats(_mm256_inserti128_si256(_mm256_castsi128_si256(load16(ls + a[c])), load16(ls + a[c + 4]), 1)); };
             to = edges(to, {corner(0), corner(1), corner(2), corner(3)}, light, scale);
         }
     for (int k = 0; k < 4; k += 2) {

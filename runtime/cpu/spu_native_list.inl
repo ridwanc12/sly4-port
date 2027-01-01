@@ -7,3 +7,7 @@
 {"cull_small", 0x00D6D9BC, 0x2AC, 0x45BFA739C66BA413ull, cull_small, {46}},
 {"shadow_vertices", 0x00CE54E8, 0xD68, 0x64F8EC6EC90353B8ull, shadow_vertices, {45}},
 {"shadow_edges", 0x00CE6660, 0x6C8, 0x9CA801497E73F0D3ull, shadow_edges, {12, 14, 30, 31, 34, 37, 38, 39, 52, 53, 56, 57, 69}},
+{"unpack_directions", 0x00D69B48, 0xCC, 0xFC0F8F872F9985E2ull, unpack_directions, {}},
+{"pack_vertices", 0x00D6CFD0, 0x10C, 0x369EBEC304198FDEull, pack_vertices, {}},
+{"unpack_normal", 0x00D6E7BC, 0x6C, 0x7ADC7EA02F2529EBull, unpack_normal, {}},
+{"unpack_tangent", 0x00D6E908, 0x64, 0x21C9CC63B795FB74ull, unpack_tangent, {}},

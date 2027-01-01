@@ -518,6 +518,138 @@ SLY4_SPU_CC SpuStep cull_small(uint8_t* ls, SPUContext& x, uint64_t n, uint32_t 
     SPU_NATIVE_GO(at + 0x95E8 - 0x933C);
 }
 
+// ---------------------------------------------------------------- packed directions
+// A vertex has three directions, each in a word of 11, 11 and 10 bits. Every one goes to a stream of
+// its own as four floats, two vertices at a time. The program is two steps ahead: the registers hold
+// the results of the first pair and the input of the second.
+SLY4_SPU_INLINE __m128i direction_bytes(char w) {
+    // Bytes 2 and 3, 1 and 2, 0 and 1 of the word at w become the upper halves of the first three lanes.
+    return _mm_setr_epi8(-1, -1, char(w + 3), char(w + 2), -1, -1, char(w + 2), char(w + 1), -1, -1, char(w + 1), w, -1, -1, -1, -1);
+}
+SLY4_SPU_CC SpuStep unpack_directions(uint8_t* ls, SPUContext& x, uint64_t n, uint32_t at) {
+    const auto r = [&](int i) { return x.gpr[i].pref(); };
+    const uint32_t pairs = (0u - r(16)) / 32, in = r(15);
+    const uint32_t to[3] = {r(12) + r(16), r(30) + r(16), r(29) + r(16)};
+    if (!pairs || pairs > kMostVertices || (r(16) & 31) || r(20) != r(16) || r(28) != r(12) + 16 || r(25) != r(30) + 16 || r(23) != r(29) + 16 ||
+        !inside(in, 24 * pairs + 16) || !holds(x.gpr[19], 5, 2, 0, 0) || !holds(x.gpr[18], 0xFFE00000, 0xFFE00000, 0xFFC00000, 0) ||
+        !holds(x.gpr[27], 0x02038080, 0x01028080, 0x00018080, 0x80808080) || !holds(x.gpr[26], 0x06078080, 0x05068080, 0x04058080, 0x80808080) ||
+        !holds(x.gpr[32], 0x0A0B8080, 0x090A8080, 0x08098080, 0x80808080) || !holds(x.gpr[33], 0x0E0F8080, 0x0D0E8080, 0x0C0D8080, 0x80808080) ||
+        !holds(x.gpr[31], 0x00010203, 0x04050607, 0x08090A0B, 0x0C0D0E0F))
+        SPU_NATIVE_DECLINE;
+    for (int i = 0; i < 3; ++i)
+        if (!fits(to[i], 32 * pairs) || overlap(to[i], 32 * pairs, in, 24 * pairs + 16) || overlap(to[i], 32 * pairs, to[(i + 1) % 3], 32 * pairs))
+            SPU_NATIVE_DECLINE;
+    const F8 scale = _mm256_mul_ps(_mm256_castsi256_ps(twice(x.gpr[24])), _mm256_set1_ps(0x1p-31f)), bias = _mm256_castsi256_ps(twice(x.gpr[22]));
+    const I8 shift = _mm256_setr_epi32(5, 2, 0, 0, 5, 2, 0, 0), mask = twice(x.gpr[18]);
+    const I8 pick[3] = {_mm256_broadcastsi128_si256(direction_bytes(0)), _mm256_broadcastsi128_si256(direction_bytes(4)),
+                        _mm256_broadcastsi128_si256(direction_bytes(8))};
+    const auto unpack = [&](I8 two, uint32_t i) __attribute__((always_inline)) {
+        const auto one = [&](uint32_t stream, I8 order) __attribute__((always_inline)) {
+            const F8 v = _mm256_cvtepi32_ps(_mm256_and_si256(_mm256_sllv_epi32(_mm256_shuffle_epi8(two, order), shift), mask));
+            store2(ls, stream + 32 * i, _mm256_fmadd_ps(v, scale, bias));
+        };
+        one(to[0], pick[0]);
+        one(to[1], pick[1]);
+        one(to[2], pick[2]);
+    };
+    static constexpr uint8_t kReady[3][2] = {{14, 13}, {3, 10}, {8, 7}};
+    for (int k = 0; k < 3; ++k)
+        for (int j = 0; j < 2; ++j) ls_write_quad(ls, to[k] + 16 * j, x.gpr[kReady[k][j]]);
+    if (pairs > 1) {
+        uint8_t ahead[32];
+        ls_write_quad(ahead, 0, x.gpr[21]);
+        ls_write_quad(ahead, 16, x.gpr[17]);
+        const auto at16 = [&](int i) { return _mm_loadu_si128(reinterpret_cast<const __m128i*>(ahead + i)); };
+        unpack(_mm256_inserti128_si256(_mm256_castsi128_si256(at16(0)), at16(12), 1), 1);
+    }
+    for (uint32_t i = 2; i < pairs; ++i) {
+        const auto* p = reinterpret_cast<const __m128i*>(ls + in + 24 * (i - 2));
+        const auto* q = reinterpret_cast<const __m128i*>(ls + in + 24 * (i - 2) + 12);
+        unpack(_mm256_inserti128_si256(_mm256_castsi128_si256(_mm_loadu_si128(p)), _mm_loadu_si128(q), 1), i);
+    }
+    for (const uint32_t a : to) written(x, a, 32 * pairs);
+    SPU_NATIVE_GO(at + 0xCC);
+}
+
+// The same for one stream of such words. `ready` is the result for the first pair, `last` the fourth number
+// where the program sets it, and $9 holds the next words.
+struct OneStream {
+    uint8_t ready[2], shift, mask;
+    bool last;
+};
+SLY4_SPU_INLINE bool unpack_one(uint8_t* ls, SPUContext& x, OneStream k) {
+    const auto r = [&](int i) { return x.gpr[i].pref(); };
+    const uint32_t pairs = (0u - r(47)) / 32, in = r(17), to = r(8) + r(47);
+    if (!pairs || pairs > kMostVertices || (r(47) & 31) || r(10) != r(8) + 16 || !inside(in, 8 * pairs + 16) || !fits(to, 32 * pairs) ||
+        overlap(to, 32 * pairs, in, 8 * pairs + 16) || !holds(x.gpr[k.shift], 5, 2, 0, 0) || !holds(x.gpr[k.mask], 0xFFE00000, 0xFFE00000, 0xFFC00000, 0) ||
+        !holds(x.gpr[18], 0x02038080, 0x01028080, 0x00018080, 0x80808080) || !holds(x.gpr[16], 0x06078080, 0x05068080, 0x04058080, 0x80808080) ||
+        !holds(x.gpr[15], 0x00010203, 0x04050607, 0x08090A0B, 0x0C0D0E0F) || !holds(x.gpr[46], 0x03030303) || (k.last && !holds(x.gpr[22], 0, 0, 0, ~0u)))
+        return false;
+    const F8 scale = _mm256_mul_ps(_mm256_castsi256_ps(twice(x.gpr[26])), _mm256_set1_ps(0x1p-31f)), bias = _mm256_castsi256_ps(twice(x.gpr[25]));
+    const F8 last = _mm256_castsi256_ps(twice(x.gpr[11]));
+    const I8 shift = _mm256_setr_epi32(5, 2, 0, 0, 5, 2, 0, 0), mask = twice(x.gpr[k.mask]);
+    const I8 pick = _mm256_inserti128_si256(_mm256_castsi128_si256(direction_bytes(0)), direction_bytes(4), 1);
+    const auto put = [&](uint32_t i, F8 v) __attribute__((always_inline)) { store2(ls, to + 32 * i, k.last ? _mm256_blend_ps(v, last, 0x88) : v); };
+    const auto unpack = [&](uint32_t i, __m128i two) __attribute__((always_inline)) {
+        const I8 v = _mm256_shuffle_epi8(_mm256_broadcastsi128_si256(two), pick);
+        put(i, _mm256_fmadd_ps(_mm256_cvtepi32_ps(_mm256_and_si256(_mm256_sllv_epi32(v, shift), mask)), scale, bias));
+    };
+    const I8 first = _mm256_set_m128i(_mm_shuffle_epi32(vq(x.gpr[k.ready[1]]), 0x1B), _mm_shuffle_epi32(vq(x.gpr[k.ready[0]]), 0x1B));
+    put(0, _mm256_castsi256_ps(first));
+    if (pairs > 1) {
+        uint8_t ahead[16];
+        ls_write_quad(ahead, 0, x.gpr[9]);
+        unpack(1, _mm_loadl_epi64(reinterpret_cast<const __m128i*>(ahead)));
+    }
+    for (uint32_t i = 2; i < pairs; ++i) unpack(i, _mm_loadl_epi64(reinterpret_cast<const __m128i*>(ls + in + 8 * (i - 2))));
+    written(x, to, 32 * pairs);
+    return true;
+}
+SLY4_SPU_CC SpuStep unpack_normal(uint8_t* ls, SPUContext& x, uint64_t n, uint32_t at) {
+    if (!unpack_one(ls, x, {{19, 12}, 21, 20, true})) SPU_NATIVE_DECLINE;
+    SPU_NATIVE_GO(at + 0xD50);
+}
+SLY4_SPU_CC SpuStep unpack_tangent(uint8_t* ls, SPUContext& x, uint64_t n, uint32_t at) {
+    if (!unpack_one(ls, x, {{12, 4}, 20, 19, false})) SPU_NATIVE_DECLINE;
+    SPU_NATIVE_GO(at + 0xC04);
+}
+
+// The way back: the position and three directions of a vertex in 24 bytes. The program is three pairs of
+// vertices ahead with its input, which is still in place, so this reads it again.
+SLY4_SPU_CC SpuStep pack_vertices(uint8_t* ls, SPUContext& x, uint64_t n, uint32_t at) {
+    const auto r = [&](int i) { return x.gpr[i].pref(); };
+    const uint32_t pairs = (0u - r(16)) / 48, out = r(49) + r(16), position = r(23) - 96;
+    const uint32_t from[3] = {r(22) - 96, r(21) - 96, r(14) - 96};
+    if (!pairs || pairs > kMostVertices || (0u - r(16)) % 48 || r(43) != r(49) + 16 || r(45) != r(49) + 32 || !fits(out, 48 * pairs) ||
+        !fits(position, 32 * pairs) || overlap(position, 32 * pairs, out, 48 * pairs) || !holds(x.gpr[20], ~0u - 4, ~0u - 1, 0, 0) ||
+        !holds(x.gpr[34], 0x003FF800) || !holds(x.gpr[35], 0x08090001, 0x18191011, 0x08090001, 0x18191011))
+        SPU_NATIVE_DECLINE;
+    for (const uint32_t a : from)
+        if (!fits(a, 32 * pairs) || overlap(a, 32 * pairs, out, 48 * pairs)) SPU_NATIVE_DECLINE;
+    const F8 whole = _mm256_set1_ps(0x1p31f);
+    const F8 scale = _mm256_mul_ps(_mm256_castsi256_ps(twice(x.gpr[30])), whole), bias = _mm256_mul_ps(_mm256_castsi256_ps(twice(x.gpr[29])), whole);
+    const I8 shift = _mm256_setr_epi32(21, 10, 0, 32, 21, 10, 0, 32), mask = _mm256_setr_epi32(~0, 0x003FF800, int(0xFFC00000), 0, ~0, 0x003FF800, int(0xFFC00000), 0);
+    const auto bits = [&](uint32_t a) __attribute__((always_inline)) {  // each component at its place in the word
+        const F8 in = floats(_mm256_loadu_si256(reinterpret_cast<const I8*>(ls + a)));
+        F8 v = _mm256_fmadd_ps(scale, in, bias);
+        if (nan_in(v, v)) [[unlikely]] v = Exact::fma(scale, in, bias);
+        const I8 most = _mm256_castps_si256(_mm256_cmp_ps(v, whole, _CMP_NLT_UQ));
+        return _mm256_and_si256(_mm256_srlv_epi32(_mm256_blendv_epi8(_mm256_cvttps_epi32(v), _mm256_set1_epi32(0x7FFFFFFF), most), shift), mask);
+    };
+    for (uint32_t i = 0; i < pairs; ++i) {
+        uint8_t* to = ls + out + 48 * i;
+        const I8 words = swap32(_mm256_hadd_epi32(_mm256_hadd_epi32(bits(from[0] + 32 * i), bits(from[1] + 32 * i)), _mm256_hadd_epi32(bits(from[2] + 32 * i), _mm256_setzero_si256())));
+        const __m128i first = _mm256_castsi256_si128(words), second = _mm256_extracti128_si256(words, 1);
+        _mm_storeu_si128(reinterpret_cast<__m128i*>(to), raw(ls, position + 32 * i));
+        _mm_storeu_si128(reinterpret_cast<__m128i*>(to + 12), first);
+        _mm_storeu_si128(reinterpret_cast<__m128i*>(to + 24), raw(ls, position + 32 * i + 16));
+        _mm_storel_epi64(reinterpret_cast<__m128i*>(to + 36), second);
+        _mm_storeu_si32(to + 44, _mm_shuffle_epi32(second, 2));
+    }
+    written(x, out, 48 * pairs);
+    SPU_NATIVE_GO(at + 0x2F0);
+}
+
 }  // namespace
 
 const std::vector<SpuNative>& spu_natives() {
