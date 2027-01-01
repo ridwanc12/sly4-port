@@ -20,6 +20,7 @@ add_executable(sly4_tests
     test_save_check.cpp
     test_save_list.cpp
     test_trophies.cpp
+    test_frame_rate.cpp
     ../app/pad_input.cpp
     ../app/settings.cpp
 )

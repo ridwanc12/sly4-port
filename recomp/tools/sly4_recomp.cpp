@@ -244,7 +244,7 @@ int cmd_emit(int argc, char** argv) {
     opt.out_dir = out_dir;
     opt.functions_per_file = per_file;
     opt.name = name;
-    if (name.empty()) opt.replaceable = {0x0050BA00};  // see runtime/kernel/game_fixes.cpp
+    if (name.empty()) opt.replaceable = {0x004A83A0, 0x004A8458, 0x004A8528, 0x004A8618, 0x004A8720, 0x0050BA00};  // see runtime/kernel/frame_rate.cpp and game_fixes.cpp
     if (sample) {  // deterministic sample of code functions (stubs are reached indirectly)
         std::vector<uint32_t> code;
         for (const auto& [e, f] : prog.functions)

@@ -67,6 +67,7 @@ add_library(sly4_kernel STATIC
     kernel/dev_tools.cpp
     kernel/boss_trace.cpp
     kernel/edge_smoothing.cpp
+    kernel/frame_rate.cpp
     kernel/game_fixes.cpp
     kernel/goal_trace.cpp
     kernel/player_trace.cpp

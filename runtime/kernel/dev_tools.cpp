@@ -35,8 +35,6 @@ namespace {
 constexpr GuestAddr kEpisodeManager = 0xF64C20;  // pointer
 constexpr GuestAddr kGame = 0xF65CA0;            // pointer
 constexpr GuestAddr kFrameTime = 0x11DE098;       // float, seconds: the step of the current frame
-constexpr GuestAddr kRefreshRate = 0x010C5A34;  // float: the game divides the VBlanks a frame took by it
-constexpr GuestAddr kHighestRate = 0x010B7AA4;  // integer, 60: the step of the game logic is never shorter than 1 / this
 constexpr GuestAddr kRefreshesPerFrame = 0x010F0E68;  // 2 in film scenes, which the game runs at 30 fps
 constexpr GuestAddr kStartJob = 0x2E0930;        // (manager, job, goal, hub, hideout, 0, 0, 0, 1)
 constexpr GuestAddr kTeleportToGoal = 0x2E0498;  // (manager, goal, 1, 0)
@@ -455,27 +453,26 @@ bool dev_timeline(const std::string& spec) {
     return !g_record.file.empty();
 }
 
-// Every frame at a place: seconds since its start, the step of the frame, position, physics state and movement of the player.
+// Every frame at a place: seconds since its start, the step of the frame, position, physics state and movement of the player, direction and position of the camera.
 std::FILE* g_motion = nullptr;
 void log_motion(GuestMemory& m, uint32_t game, double t) {
     const uint32_t player = rd(m, game + kPlayer);
     if (g_place_since < 0 || !player || !m.is_committed(player, 0x1A0)) return;
     const uint32_t physics = rd(m, player + 0x18C), layers = rd(m, player + 8);
     if (!physics || !layers || !m.is_committed(physics, 0x1A4)) return;
-    std::fprintf(g_motion, "%.5f,%.6f,%.4f,%.4f,%.4f,%u,%08x\n", t - g_place_since, double(m.read<float>(kFrameTime)),
-                 double(m.read<float>(player + 0x90)), double(m.read<float>(player + 0x94)), double(m.read<float>(player + 0x98)),
-                 rd(m, physics + 0x1A0) >> 28 & 7, rd(m, layers));
+    std::fprintf(g_motion, "%s,%.5f,%.6f", g_place.name.c_str(), t - g_place_since, double(m.read<float>(kFrameTime)));
+    for (const uint32_t at : {0x90u, 0x94u, 0x98u}) std::fprintf(g_motion, ",%.4f", double(m.read<float>(player + at)));
+    std::fprintf(g_motion, ",%u,%08x", rd(m, physics + 0x1A0) >> 28 & 7, rd(m, layers));
+    constexpr uint32_t kCamera = 0x1281E0;  // pointer to the camera manager, with the matrix of the picture: three directions, then the position
+    const uint32_t camera = rd(m, game + kCamera) + 0x60;
+    for (const uint32_t at : {0x20u, 0x24u, 0x28u, 0x30u, 0x34u, 0x38u}) std::fprintf(g_motion, ",%.4f", m.is_committed(camera, 0x40) ? double(m.read<float>(camera + at)) : 0.0);
+    std::fputc('\n', g_motion);
 }
 
 bool dev_motion_log(const std::string& file) { return (g_motion = std::fopen(file.c_str(), "w")) != nullptr; }
 
 void dev_tick(PPUContext& c, GuestMemory& m) {
-    static const float refresh = m.read<float>(kRefreshRate);
-    if (vblank_hz() != 60) m.write<float>(kRefreshRate, float(vblank_hz())), m.write<uint32_t>(kHighestRate, 1000);
     if (!g_log && !g_motion && g_warps.empty() && g_bench.after < 0 && g_record.after < 0) return;
-    static bool told = false;
-    if (!told) SLY4_INFO("dev: refresh rate %g, now %g", double(refresh), vblank_hz());
-    told = true;
     const double t = now();
     static double fps_from = t, worst = 0, last = t, game_time = 0;
     static int frames = 0;

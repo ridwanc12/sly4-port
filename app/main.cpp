@@ -82,6 +82,7 @@
 #include "gpu/vulkan_context.h"
 #include "kernel/boss_trace.h"
 #include "kernel/edge_smoothing.h"
+#include "kernel/frame_rate.h"
 #include "kernel/game_fixes.h"
 #include "kernel/goal_trace.h"
 #include "kernel/player_trace.h"
@@ -667,6 +668,7 @@ bool start_game(const Args& args, sly4::GuestMemory& mem, const sly4::LoadedImag
     sly4::edge_smoothing_start(mem);
     sly4::rt::hooks().fault = on_guest_fault;
     sly4::install_game_fixes();
+    sly4::install_frame_rate();
     SetUnhandledExceptionFilter(on_unhandled);
     HANDLE h = CreateThread(nullptr, 256u << 20, game_thread, nullptr, STACK_SIZE_PARAM_IS_A_RESERVATION, nullptr);
     if (!h) return false;

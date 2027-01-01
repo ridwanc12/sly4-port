@@ -50,6 +50,7 @@ constexpr uint32_t kJobSize = 536;
 std::string g_path;
 FILE* g_file = nullptr;
 int g_frame = 0, g_told = -1, g_every = 0;
+int g_tick = 0, g_new_ticks = 1, g_last_tick = 0;  // ticks of 1/60 s: the same as frames up to 60 fps
 int g_updated = -1;  // the frame of the last update of a top goal
 uint32_t g_random = 0x2545F491;
 float g_step = 0;
@@ -198,7 +199,7 @@ int g_button_scene_at = -100;  // the last frame in which the clock of such a sc
 void button_scene(PPUContext& c, GuestMemory& m) {
     const uint32_t clock = uint32_t(c.gpr[3]) + kSceneClock, before = rd(m, clock);
     g_button_scene(c, m);
-    if (rd(m, clock) != before) g_button_scene_at = g_frame;
+    if (rd(m, clock) != before) g_button_scene_at = g_tick;
 }
 
 struct Walk {
@@ -215,8 +216,9 @@ struct Walk {
     uint32_t wanted = 0;  // the job that a marker starts now
 };
 Walk g_walk;
-int g_queue_since = 0;  // the frame of the last change of the cutscene queue
-constexpr int kCutsceneFrames = 20, kSceneFrames = 60 * 420, kFilmFrames = 30 * 90;
+int g_queue_since = 0;  // the tick of the last change of the cutscene queue
+constexpr int kCutsceneFrames = 20, kSceneFrames = 60 * 420;
+constexpr double kFilmSeconds = 90;
 
 double seconds() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 
@@ -287,7 +289,7 @@ void walk(PPUContext& c, GuestMemory& m, uint32_t game) {
     const double real = seconds();
     t += std::min(real - std::exchange(last, real), kLongestFrame);
     if (g_walk.job < 0) return;
-    if (g_walk.started && g_queue && g_frame - g_queue_since > (g_walk.scenes ? kSceneFrames : kCutsceneFrames)) end_cutscenes(m, game);
+    if (g_walk.started && g_queue && g_tick - g_queue_since > (g_walk.scenes ? kSceneFrames : kCutsceneFrames)) end_cutscenes(m, game);
     const uint32_t manager = rd(m, kEpisodeManager), jobs = rd(m, manager + 28);
     const auto start_job = [&](bool first) {
         if (!g_walk.story) return dev_start_job(c, m, g_walk.job);
@@ -355,16 +357,15 @@ void walk(PPUContext& c, GuestMemory& m, uint32_t game) {
     }
     if (active >= 0) g_walk.reached = std::max(g_walk.reached, active);
     // Films run at 30 frames per second, but so does some play, and that would never end by itself.
-    static int slow_frames = 0;
-    slow_frames = !g_queue && rd(m, kRefreshesPerFrame) > 1 ? slow_frames + 1 : 0;
-    const bool scene = g_walk.scenes && (g_queue || (slow_frames && slow_frames < kFilmFrames));
-    const bool buttons = g_walk.parts && g_frame - g_button_scene_at < 10 && g_walk.buttons < kLongestButtonScene;
-    g_walk.buttons += buttons;
-    if (g_updated == g_frame - 1) g_walk.busy += !scene && !buttons, g_walk.since = t;
+    static double slow = 0;
+    slow = !g_queue && rd(m, kRefreshesPerFrame) > 1 ? slow + double(std::bit_cast<float>(rd(m, kFrameTime))) : 0;
+    const bool scene = g_walk.scenes && (g_queue || (slow > 0 && slow < kFilmSeconds));
+    const bool buttons = g_walk.parts && g_tick - g_button_scene_at < 10 && g_walk.buttons < kLongestButtonScene;
+    g_walk.buttons += buttons ? g_new_ticks : 0;
+    if (g_updated == g_frame - 1) g_walk.busy += scene || buttons ? 0 : g_new_ticks, g_walk.since = t;
     if (g_walk.scenes && g_queue) g_walk.since = t;
-    if (g_walk.first_goal > 0 && active >= 0 && active < g_walk.first_goal && uint32_t(g_walk.first_goal) < n && g_walk.busy == 60) {
+    if (g_walk.first_goal > 0 && active >= 0 && active < g_walk.first_goal && uint32_t(g_walk.first_goal) < n && g_walk.busy >= 60) {
         SLY4_INFO("walk: %.1f s begins at goal %d", t - start, g_walk.first_goal);
-        ++g_walk.busy;
         dev_go_to_goal(c, m, rd(m, list + uint32_t(std::exchange(g_walk.first_goal, 0)) * 4));
         return;
     }
@@ -382,25 +383,25 @@ void walk(PPUContext& c, GuestMemory& m, uint32_t game) {
     static int failed_before = -1;
     if (failed >= 0 && failed != failed_before) ++g_walk.failures[failed];
     failed_before = failed;
-    if (held > 0 && --held == 0) set_pad_state(PadState{}, PadSource::Script);
+    if (held > 0 && (held = std::max(held - g_new_ticks, 0)) == 0) set_pad_state(PadState{}, PadSource::Script);
     static bool shaken = false;
     if (held == 0 && (buttons || shaken)) {
         PadState pad;
         pad.has_motion = buttons;
-        pad.gravity[1] = g_frame % 30 < 6 ? 4.5f : 1.0f;  // g
+        pad.gravity[1] = g_tick % 30 < 6 ? 4.5f : 1.0f;  // g
         set_pad_state(pad, PadSource::Script);
         shaken = buttons;
     }
-    if (failed >= 0 && active < 0 && --wait <= 0) {
+    if (failed >= 0 && active < 0 && (wait -= g_new_ticks) <= 0) {
         push(0, 0x40, 30);
     }
     // A message box holds the game until Cross, a movie until Start.
     static int paused = 0;
-    paused = rb(m, game + 0x1F) ? paused + 1 : 0;
-    if (paused > 20 && --wait <= 0) {
+    paused = rb(m, game + 0x1F) ? paused + g_new_ticks : 0;
+    if (paused > 20 && (wait -= g_new_ticks) <= 0) {
         if (paused > 200 && paused / 40 % 2) push(0x08, 0, 40);
         else push(0, 0x40, 20);
-    } else if (g_queue && t - g_walk.queued > 4 && --wait <= 0) {
+    } else if (g_queue && t - g_walk.queued > 4 && (wait -= g_new_ticks) <= 0) {
         const uint32_t entry = rd(m, rd(m, game + 0x12820C)), script = rd(m, entry + 0x1C);
         SLY4_INFO("walk: %.1f s cutscene stays: game %08x %08x entry %08x script %x flags %08x state %x", t - start, rd(m, game + 0x1C),
                   rd(m, game + 0x20), rd(m, entry + 0x30), script, rd(m, script + 0x88), rd(m, script + 4));
@@ -526,6 +527,8 @@ void goal_trace_tick(PPUContext& c, GuestMemory& m) {
             g_timer = rt::replace_function(rd(m, rd(m, rd(m, node + 0x10) + 0x10)), timer);
     ++g_frame;
     g_time += std::bit_cast<float>(rd(m, kFrameTime));
+    if (vblank_hz() > 60) g_new_ticks = std::min(int(g_time * 60) - std::exchange(g_last_tick, int(g_time * 60)), 6);
+    g_tick += g_new_ticks;
     const uint32_t manager = rd(m, kEpisodeManager), game = rd(m, kGame);
     if (!manager || !game) return;
     const uint32_t job = rd(m, manager + 0x28), level = rd(m, game + 0x128114);
@@ -536,7 +539,7 @@ void goal_trace_tick(PPUContext& c, GuestMemory& m) {
         std::fprintf(line('J'), "%x %08x\n", job, level);
     }
     const uint32_t queue = m.is_committed(game + 0x128214, 2) ? m.read<uint16_t>(game + 0x128214) : 0;
-    if (queue != g_queue) std::fprintf(line('Q'), "%u\n", g_queue = queue), g_queue_since = g_frame;
+    if (queue != g_queue) std::fprintf(line('Q'), "%u\n", g_queue = queue), g_queue_since = g_tick;
     const uint32_t list = rd(m, game + 0x10C0), n = m.is_committed(game + 0x10C8, 2) ? m.read<uint16_t>(game + 0x10C8) : 0;
     std::set<uint32_t> alive;
     for (uint32_t i = 0; list && i < n && n <= 400; ++i) look(m, rd(m, list + i * 4), std::to_string(i), alive, 0);
