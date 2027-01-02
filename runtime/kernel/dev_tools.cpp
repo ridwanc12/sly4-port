@@ -482,16 +482,17 @@ double place_clock(GuestMemory& m) {
     return time += double(m.read<float>(kFrameTime));
 }
 
-// Ten times in a second of game time: each object of the level that moved since its last line.
+// Ten times in a second of game time, or as often as the option says: each object of the level that moved since its last line.
 std::FILE* g_objects = nullptr;
+double g_objects_hz = 10;
 void log_objects(GuestMemory& m, double time) {
     constexpr uint32_t kObjects = 0x01013B34, kName = 0xA8, kFlags = 0xAC, kInUse = 1u << 18, kPosition = 0x90;
     static std::string place;
     static int sample = 0;
     static std::unordered_map<uint32_t, std::array<float, 3>> last;
     if (place != g_place_of_clock) place = g_place_of_clock, sample = 0, last.clear();
-    if (time * 10 < sample) return;
-    sample = int(time * 10) + 1;
+    if (time * g_objects_hz < sample) return;
+    sample = int(time * g_objects_hz) + 1;
     const uint32_t list = rd(m, kObjects), count = m.read<uint16_t>(kObjects + 8);
     if (!list || !count || !m.is_committed(list, count * 4)) return;
     for (uint32_t i = 0; i < count; ++i) {
@@ -521,7 +522,11 @@ void ask_for_pictures(double time) {
 }
 
 void dev_pictures(double seconds) { g_picture_every = seconds; }
-bool dev_object_log(const std::string& file) { return (g_objects = std::fopen(file.c_str(), "w")) != nullptr; }
+bool dev_object_log(const std::string& spec) {  // FILE[,TIMES]
+    const size_t comma = spec.find(',');
+    if (comma != std::string::npos) g_objects_hz = std::atof(spec.c_str() + comma + 1);
+    return g_objects_hz > 0 && (g_objects = std::fopen(spec.substr(0, comma).c_str(), "w"));
+}
 
 void dev_tick(PPUContext& c, GuestMemory& m) {
     if (!g_log && !g_motion && !g_objects && g_picture_every <= 0 && g_warps.empty() && g_bench.after < 0 && g_record.after < 0) return;

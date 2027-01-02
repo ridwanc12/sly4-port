@@ -23,7 +23,7 @@ bool dev_bench(const std::string& spec);     // "AFTER,SECONDS"
 bool dev_timeline(const std::string& spec);  // "AFTER,SECONDS,FILE"
 bool dev_motion_log(const std::string& file);  // the movement of the player in every frame, for tools/play/motion.py
 void dev_pictures(double seconds);  // a picture each time so much game time has passed at a place of --warp
-bool dev_object_log(const std::string& file);  // the movement of all objects of the level, for tools/play/objects.py
+bool dev_object_log(const std::string& spec);  // FILE[,TIMES]: the movement of all objects of the level, TIMES in a second, for tools/play/objects.py
 double dev_place_time();  // seconds since the measurement at a place began, or -1
 bool dev_profile_now();  // --ppu-profile samples only the time --bench measures, or the whole run without it
 // Calls a function of the game that has no descriptor. The arguments go to r3, r4 ...
