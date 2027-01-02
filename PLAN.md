@@ -90,7 +90,7 @@ The results come from other games and other PCs. They do not add up. Killzone we
 
 ## A higher speed must not change the game
 
-The game was made for at most 60 frames per second, and it ran at 30 to 60 on the PS3. Its logic takes the real length of a frame almost everywhere. The places that do not were found in three ways: by reading each formula that makes a new value from the old one and a constant, by running the same key presses at 30, 60, 120 and without a cap, and by a search of the whole memory in all 68 jobs for values that grow with the number of frames (`--rate-scan`, `tools/play/ratescan.py`). All corrections are in `runtime/kernel/frame_rate.cpp` and do nothing at 60:
+The game was made for at most 60 frames per second, and it ran at 30 to 60 on the PS3. Its logic takes the real length of a frame almost everywhere. The places that do not were found in four ways: by reading each formula that makes a new value from the old one and a constant, by running the same key presses at 30, 60, 120 and without a cap, by a search of the whole memory in all 68 jobs for values that grow with the number of frames (`--rate-scan`, `tools/play/ratescan.py`), and by programs that follow each value through the code: one finds values that come from themselves and a fixed factor, another records which code pushes bodies in consecutive frames (`--push-log`). All corrections are in `runtime/kernel/frame_rate.cpp` and do nothing at 60:
 
 | What counted frames | Effect at 120 | Now |
 |---|---|---|
@@ -99,10 +99,12 @@ The game was made for at most 60 frames per second, and it ran at 30 to 60 on th
 | Steps in ping-pong, turn of the costume viewer | double speed | scaled with the length of the frame |
 | A fixed number makes up for the damping of the camera body, right for 60 only | the camera turned 6 % too fast | the number for the real length of the frame |
 | Code without a step at hand advances the state machine of an object by 0.0167 s (59 of 88 calls, four of them in the main loop) | these objects ran at double speed | the real step, if it is shorter |
-| A value keeps a fixed part in each frame: memory of touched walls, direction and ground of large enemies, objects on a path, shakes and brakes in minigames (11 constants) | the value settled in half the time | the same part for each 1/60 s |
+| A value keeps a fixed part in each frame: memory of touched walls, direction and ground of large enemies, distance of enemies to each other, objects on a path, cameras, shakes and brakes in minigames (24 constants, 4 calls that blend two places or turns, one camera and one minigame with their own correction) | the value settled in half the time | the same part for each 1/60 s |
 | A turn by a part of the way in each frame, with the part stored in the object | twice as fast | the same part for each 1/60 s |
 | Fixed steps of 1/60 s: legs of large enemies, menus while the game stands still, particles after a collision | double speed | scaled with the length of the frame |
 | The springs and dampings of a rope count the part steps of its movement, not their length | ropes hang about a quarter less | the strength for the real length of a part step, the sag is within 3 % for most ropes and 7 % for the longest |
+| A body that attracts others pushes each of them in every frame (a minigame) | pulled twice as hard | the push for the real length of the frame |
+| The physics pushes a body out of the ground with a speed that depends on the number of steps, and nothing holds the body of the character during a film | the body floated up and the character was 0.9 m in the air after the film | the body goes back to its place when the film ends |
 | The progress of a roller uses a target that is one step away | 41 % longer | the step of a frame at 60, used in part |
 
 The random generator was checked too: 256 draws in 168 functions. In play, the functions that draw once in each frame are emitters that multiply with the length of the frame, the noise of lamps and picture filters, and a choice from a list. No event of the game has a fixed chance in each frame that matters, the largest difference is a wait of two frames before a choice.

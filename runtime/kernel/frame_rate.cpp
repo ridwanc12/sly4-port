@@ -1,6 +1,7 @@
 #include "kernel/frame_rate.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <iterator>
 #include <unordered_set>
@@ -22,6 +23,9 @@ constexpr uint32_t kFrameTime = 0x011DE098;    // float, seconds: the step of th
 // The part of a frame at 60 that a step has.
 float part_of_60(float step) { return std::clamp(step * 60, 0.0f, 1.0f); }
 
+// The part of the way to a target for this frame, when a frame of 1/60 s goes the part of_60.
+float part_of_way(GuestMemory& m, float of_60) { return 1 - std::pow(1 - of_60, part_of_60(m.read<float>(kFrameTime))); }
+
 // A number of the game that is right for 60 only.
 struct PerFrame {
     enum Kind {
@@ -37,6 +41,9 @@ struct PerFrame {
         const float now = m.read<float>(at);
         if (now != written) original = now;
         m.write<float>(at, written = change(original, with));
+    }
+    void restore(GuestMemory& m) {
+        write(m, [](float was, float) { return was; }, 0);
     }
     void fit(GuestMemory& m, float part) {
         write(m, kind == Added  ? [](float was, float p) { return was * p; }
@@ -55,6 +62,14 @@ PerFrame g_per_frame[] = {
     {0x00165DAC, PerFrame::Kept},  // directions in which the player touched a wall
     {0x00189F04, PerFrame::Kept}, {0x00189F08, PerFrame::Approached},  // direction of the walker
     {0x001867CC, PerFrame::Approached}, {0x0018BC80, PerFrame::Approached},  // ground below the walker and its turn
+    {0x00189B14, PerFrame::Kept}, {0x00189B18, PerFrame::Approached},  // direction of two more walkers
+    {0x0018AD60, PerFrame::Kept}, {0x0018AD64, PerFrame::Approached},
+    {0x0019111C, PerFrame::Approached},  // an enemy gets upright again
+    {0x00195424, PerFrame::Kept}, {0x00195428, PerFrame::Approached},  // direction of an enemy that keeps away from others
+    {0x0003DC88, PerFrame::Kept}, {0x0003DC8C, PerFrame::Approached},  // tilt of an object on the ground
+    {0x00109870, PerFrame::Approached},  // place that the camera looks at, between the player and a target
+    {0x002AF608, PerFrame::Approached},  // points of a chain that follow a path
+    {0x003E0298, PerFrame::Approached}, {0x00417EB0, PerFrame::Approached},  // cameras of two minigames
     {0x00283880, PerFrame::Kept}, {0x00283884, PerFrame::Approached},  // distances of objects on a path to their neighbours
     {0x003ECD44, PerFrame::Kept},  // minigames: shake of the bars, brakes of the ship, push in a fight
     {0x00411D24, PerFrame::Kept}, {0x0041262C, PerFrame::Kept},
@@ -210,6 +225,90 @@ void move_body(PPUContext& c, GuestMemory& m) {
     g_move_body(c, m);
 }
 
+// Blends of two places and of two turns. These calls give a part that is fixed for each frame.
+constexpr uint32_t kBlend[] = {0x00735C20, 0x0074BDF8};  // (part, result, from, to)
+constexpr uint32_t kBlendsOf60[] = {0x171024, 0x171098, 0x281080, 0x281974};
+rt::GenFn g_blend[std::size(kBlend)] = {};
+
+template <size_t I>
+void blend(PPUContext& c, GuestMemory& m) {
+    if (vblank_hz() > 60 && std::ranges::count(kBlendsOf60, uint32_t(c.lr) - 4)) c.set_f(1, part_of_way(m, float(c.f(1))));
+    g_blend[I](c, m);
+}
+
+// In one of its states a camera goes a tenth of the way to a fixed place in each frame.
+constexpr uint32_t kFixedCamera = 0x00112CC8;  // (camera, -, result)
+rt::GenFn g_fixed_camera = nullptr;
+
+void fixed_camera(PPUContext& c, GuestMemory& m) {
+    const uint32_t camera = uint32_t(c.gpr[3]), result = uint32_t(c.gpr[5]) + 0x30;
+    if (vblank_hz() <= 60 || !m.read<uint8_t>(camera + 0x50)) return g_fixed_camera(c, m);
+    const uint32_t at = m.read<uint32_t>(camera + 4) + 0x90;
+    const std::array<float, 3> from = {m.read<float>(at), m.read<float>(at + 4), m.read<float>(at + 8)};
+    g_fixed_camera(c, m);
+    const float share = part_of_way(m, 0.1f) / 0.1f;
+    for (uint32_t i = 0; i < 3; ++i) m.write<float>(result + i * 4, from[i] + (m.read<float>(result + i * 4) - from[i]) * share);
+}
+
+// A minigame keeps 0.9 of a value in each frame and adds 0.1 of its target. The code uses the same 0.1 for other things.
+constexpr uint32_t kGlide = 0x003F4198;  // (game, -)
+constexpr uint32_t kGlideTarget = 0x9C, kGlideValue = 0xA0;
+rt::GenFn g_glide = nullptr;
+
+void glide(PPUContext& c, GuestMemory& m) {
+    if (vblank_hz() <= 60) return g_glide(c, m);
+    const uint32_t at = uint32_t(c.gpr[3]) + kGlideValue;
+    const float was = m.read<float>(at), to = m.read<float>(uint32_t(c.gpr[3]) + kGlideTarget);
+    const float given = to + (was - to) * (1 - part_of_way(m, 0.1f)) / 0.9f;
+    m.write<float>(at, given);
+    g_glide(c, m);
+    if (m.read<float>(at) == given) m.write<float>(at, was);  // not used in this frame
+}
+
+// Switches the movement of a character by the physics on or off, it is off in a film. Off puts the body to its object, but the physics still pushes the
+// body out of the ground, faster with shorter steps. So it left the ground for good, and the character was in the air after the film.
+constexpr uint32_t kSwitchBody = 0x0026D7B0;  // (character, on)
+constexpr uint32_t kIsOn = 0x10, kBodyOwner = 0x20, kBody = 0x10, kBodyPlace = 0x120, kPlace = 0x1E0, kUp = 0x210, kHalfHeight = 0x1D0;
+constexpr float kLeftGround = 0.02f;  // m
+rt::GenFn g_switch_body = nullptr;
+
+bool has_left_its_place(GuestMemory& m, uint32_t character) {
+    const uint32_t owner = m.read<uint32_t>(character + kBodyOwner), body = owner ? m.read<uint32_t>(owner + kBody) : 0;
+    if (!body) return false;
+    float way[3];
+    for (uint32_t i = 0; i < 3; ++i) {
+        const float middle = m.read<float>(character + kPlace + i * 4) + m.read<float>(character + kUp + i * 4) * m.read<float>(character + kHalfHeight);
+        way[i] = m.read<float>(body + kBodyPlace + i * 4) - middle;
+    }
+    return std::hypot(way[0], way[1], way[2]) > kLeftGround;
+}
+
+void switch_body(PPUContext& c, GuestMemory& m) {
+    const uint64_t character = c.gpr[3], on = c.gpr[4];
+    if (vblank_hz() > 60 && uint8_t(on) && !m.read<uint8_t>(uint32_t(character) + kIsOn) && has_left_its_place(m, uint32_t(character))) {
+        c.gpr[4] = 0;
+        g_switch_body(c, m);
+        c.gpr[3] = character;
+        c.gpr[4] = on;
+    }
+    g_switch_body(c, m);
+}
+
+// A body that attracts others pushes each of them in every frame, and a push has no step.
+constexpr uint32_t kPush = 0x00922CF0;  // (motion of a body, push)
+constexpr uint32_t kAttract = 0x002B0B10, kAttractEnd = 0x002B1628;
+rt::GenFn g_push = nullptr;
+
+void push(PPUContext& c, GuestMemory& m) {
+    const uint32_t from = uint32_t(c.lr) - 4, at = uint32_t(c.gpr[4]) & ~15u;
+    if (vblank_hz() <= 60 || from < kAttract || from >= kAttractEnd) return g_push(c, m);
+    const float part = part_of_60(m.read<float>(kFrameTime));
+    std::array<float, 3> whole;
+    for (uint32_t i = 0; i < 3; ++i) whole[i] = m.read<float>(at + i * 4), m.write<float>(at + i * 4, whole[i] * part);
+    g_push(c, m);
+    for (uint32_t i = 0; i < 3; ++i) m.write<float>(at + i * 4, whole[i]);
+}
+
 }  // namespace
 
 float smoothing_kept(GuestMemory& m, float kept, float seconds, bool swapped) {
@@ -236,21 +335,29 @@ void install_frame_rate() {
     g_coast = rt::replace_function(kCoast, coast);
     g_pull_eye = rt::replace_function(kPullEye, pull_eye);
     g_move_body = rt::replace_function(kMoveBody, move_body);
+    g_push = rt::replace_function(kPush, push);
+    g_switch_body = rt::replace_function(kSwitchBody, switch_body);
+    g_blend[0] = replace(kBlend[0], blend<0>);
+    g_blend[1] = replace(kBlend[1], blend<1>);
+    g_fixed_camera = rt::replace_function(kFixedCamera, fixed_camera);
+    g_glide = rt::replace_function(kGlide, glide);
     g_move_rope = replace(kMoveRope, move_rope);
     g_move_rope_on_spu = replace(kMoveRopeOnSpu, move_rope_on_spu);
 }
 
 void frame_rate_tick(GuestMemory& m) {
-    if (vblank_hz() == 60) return;
+    static bool was_fast = false, open = false;
+    const bool fast = vblank_hz() > 60;
     m.write<float>(kRefreshRate, float(vblank_hz()));
-    if (vblank_hz() < 60) return;
-    m.write<uint32_t>(kHighestRate, 1000);
+    if (!fast && !was_fast) return;
+    m.write<uint32_t>(kHighestRate, fast ? 1000 : 60);
     // Some of the values are beside the code, which is read only.
-    static bool open = false;
     if (!std::exchange(open, true))
         for (const PerFrame& v : g_per_frame) m.protect(v.at & ~0xFFFu, 0x1000, Protection::ReadWrite);
     const float part = part_of_60(m.read<float>(kFrameTime));
-    for (PerFrame& v : g_per_frame) v.fit(m, part);
+    for (PerFrame& v : g_per_frame) fast ? v.fit(m, part) : v.restore(m);
+    if (!fast) g_eye_turn.restore(m);
+    was_fast = fast;
 }
 
 }  // namespace sly4
