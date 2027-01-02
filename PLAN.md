@@ -111,15 +111,15 @@ The height of a jump depended on the length of the first frame too, because the 
 
 A speed above 60 is offered only if all these checks pass. Until then it stays off in the program. `tools/play/motion.sh` compares the movement, `tools/play/goaltimes.py` the scenes and goals.
 
-| What can break | Check against 60 |
-|---|---|
-| Movement and physics | The same recorded input gives the same distance, speed, jump height and fall time |
-| Timers and scripts | Goal timers, doors, patrols and waves take the same number of seconds |
-| Button input | Short presses, double jumps and quick button scenes accept the same time window |
-| Enemies and bosses | Sight, attacks and damage over time are the same for each second |
-| Minigames | The same input gives the same result |
-| Film scenes, animation and sound | Same length, and the sound stays in step. Films run at 30 by design |
-| Progress | The automatic play finishes every goal that it finishes at 60 |
+| What can break | Check against 60 | Result so far at 120 |
+|---|---|---|
+| Movement and physics | The same recorded input gives the same distance, speed, jump height and fall time | the same, jumps 2.02 m at both |
+| Timers and scripts | Goal timers, doors, patrols and waves take the same number of seconds | the goals of jobs 0 to 11 take the same time within 0.25 s, one goal of job 4 has to run again with the corrected tool. The other jobs are open |
+| Button input | Short presses, double jumps and quick button scenes accept the same time window | open |
+| Enemies and bosses | Sight, attacks and damage over time are the same for each second | the first boss fight is the same: each state within 0.05 s, each hit within 0.08 s. The paths of other enemies are open |
+| Minigames | The same input gives the same result | in pictures most are the same. Open: 64 is 3 to 5 % slower along a wall for a second, and in 65 fewer objects move |
+| Film scenes, animation and sound | Same length, and the sound stays in step. Films run at 30 by design | open |
+| Progress | The automatic play finishes every goal that it finishes at 60 | jobs 0 to 11 |
 
 Each fault gets one of two answers. The place that counts frames gets the real time, or the logic stays at 60 and only the picture is shown more often. If the faults do not end, the whole game logic stays at 60 and the program makes the pictures in between, which costs some input delay.
 
