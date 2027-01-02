@@ -438,8 +438,8 @@ void start_watch(sly4::GuestMemory& mem, const std::string& spec) {
 }
 
 // --watch-write: arms the write watchpoint once the page exists; each write is logged with
-// the guest thread, its LR and the host instruction (resolve with nm: generated functions
-// are named after their guest address).
+// the guest thread, its LR, the calls that led there and the host instruction (resolve with nm:
+// generated functions are named after their guest address).
 std::atomic<double> g_watch_after{0};  // in ms
 std::atomic<bool> g_watch_at_place{false};
 
@@ -450,8 +450,15 @@ void on_watched_write(uint32_t at, const void* host_pc) {
     if ((g_watch_at_place ? sly4::dev_place_time() * 1000 : ms) < g_watch_after || shown++ >= 200) return;
     const sly4::PpuThread* t = sly4::current_thread();
     HMODULE exe = GetModuleHandleW(nullptr);
-    SLY4_INFO("watch-write %9.3f ms: 0x%08X (was %g) by %s, LR 0x%08llX, host RVA 0x%llX", ms, at, double(g_mem->read<float>(at & ~3u)),
-              t ? t->name.c_str() : "(host thread)", t ? static_cast<unsigned long long>(t->ctx.lr) : 0ull,
+    char calls[96] = "";
+    uint32_t frame = t ? uint32_t(t->ctx.gpr[1]) : 0;
+    for (int i = 0, n = 0; i < 8 && frame && g_mem->is_committed(frame, 8); ++i) {  // a frame of the stack begins with the address of the one before
+        frame = uint32_t(g_mem->read<uint64_t>(frame));
+        if (!frame || !g_mem->is_committed(frame, 24)) break;
+        n += std::snprintf(calls + n, sizeof(calls) - n, " %X", uint32_t(g_mem->read<uint64_t>(frame + 16)));
+    }
+    SLY4_INFO("watch-write %9.3f ms: 0x%08X (was %g) by %s, LR 0x%08llX, calls%s, host RVA 0x%llX", ms, at, double(g_mem->read<float>(at & ~3u)),
+              t ? t->name.c_str() : "(host thread)", t ? static_cast<unsigned long long>(t->ctx.lr) : 0ull, calls,
               static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(host_pc) - reinterpret_cast<uintptr_t>(exe)));
 }
 
