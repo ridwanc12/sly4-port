@@ -1,5 +1,5 @@
 {
- "now": "The proof that the game plays the same above 60 goes on. A closer search found more places that count frames, among them cameras, enemies, a minigame and a film that left the character in the air. They are repaired. A comparison of all jobs at eight speeds is running now.",
+ "now": "The proof that the game plays the same above 60 goes on. Every place in the game that stores a number was searched, and the last places that count frames are repaired. A comparison of all jobs at eight speeds is running now, the first half of the jobs is recorded.",
  "goals": {
   "done": "716 of 716",
   "note": "The test starts and completes them. Most are not solved the way a player does it."
@@ -213,6 +213,10 @@
   }
  ],
  "log": [
+  [
+   "2027-01-02",
+   "Above 60 fps, the character brakes at walls as at 60 (it stopped too fast before), and loose objects in one minigame are pulled with the right force. The path of a run now changes evenly from 30 to 165 fps, without a jump at 60."
+  ],
   [
    "2027-01-02",
    "Above 60 fps, more cameras and enemies follow their targets as fast as at 60, and the character stands on the ground after a film (it was up to a metre too high). Nothing changes at 60."
