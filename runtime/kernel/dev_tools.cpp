@@ -473,6 +473,47 @@ void log_motion(GuestMemory& m, uint32_t game, double t) {
 
 bool dev_motion_log(const std::string& file) { return (g_motion = std::fopen(file.c_str(), "w")) != nullptr; }
 
+// Every frame at a place: chosen words of the memory. "0xA>0x10*3" are three words from the address in 0xA plus 0x10.
+struct Probe {
+    std::vector<uint32_t> way;
+    uint32_t count = 1;
+};
+std::FILE* g_probe = nullptr;
+std::vector<Probe> g_probes;
+void log_probes(GuestMemory& m, double t) {
+    if (g_place_since < 0) return;
+    std::fprintf(g_probe, "%s,%.5f", g_place.name.c_str(), t - g_place_since);
+    for (const Probe& p : g_probes) {
+        uint32_t at = p.way[0];
+        for (size_t i = 1; i < p.way.size(); ++i) at = (m.is_committed(at, 4) ? rd(m, at) : 0) + p.way[i];
+        for (uint32_t i = 0; i < p.count; ++i) {
+            const uint32_t word = m.is_committed(at + i * 4, 4) ? rd(m, at + i * 4) : 0;
+            const float value = std::bit_cast<float>(word);
+            const bool decimal = word == 0 || (std::abs(value) > 1e-6f && std::abs(value) < 1e7f);
+            decimal ? std::fprintf(g_probe, ",%.5g", double(value)) : std::fprintf(g_probe, ",x%08x", word);
+        }
+    }
+    std::fputc('\n', g_probe);
+}
+
+bool dev_probe(const std::string& spec) {  // FILE,WAY[*WORDS],...
+    size_t comma = spec.find(',');
+    if (comma == std::string::npos) return false;
+    const std::string file = spec.substr(0, comma);
+    while (comma != std::string::npos) {
+        const char* text = spec.c_str() + comma + 1;
+        char* end = nullptr;
+        Probe p;
+        p.way.push_back(uint32_t(std::strtoul(text, &end, 0)));
+        while (*end == '>') p.way.push_back(uint32_t(std::strtoul(end + 1, &end, 0)));
+        if (*end == '*') p.count = uint32_t(std::strtoul(end + 1, &end, 0));
+        if (end == text || (*end != ',' && *end != 0)) return false;
+        g_probes.push_back(std::move(p));
+        comma = spec.find(',', comma + 1);
+    }
+    return (g_probe = std::fopen(file.c_str(), "w")) != nullptr;
+}
+
 // Game time since the measurement at a place began, or -1. Once for each frame.
 std::string g_place_of_clock;
 double place_clock(GuestMemory& m) {
@@ -556,6 +597,7 @@ void dev_tick(PPUContext& c, GuestMemory& m) {
     if (!jobs || !count || count > 500) return;
     if (g_log) log_player(m, game, t);
     if (g_motion) log_motion(m, game, t);
+    if (g_probe) log_probes(m, t);
     if (const double time = g_objects || g_picture_every > 0 ? place_clock(m) : -1; time >= 0) {
         if (g_objects) log_objects(m, time);
         if (g_picture_every > 0) ask_for_pictures(time);

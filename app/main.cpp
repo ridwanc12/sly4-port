@@ -37,7 +37,7 @@
 // app/pad_input.h); F1 opens the settings.
 //   sly4.exe ... --watch 0xADDR       logs every change of the 128-byte guest line at ADDR (debugging)
 //   sly4.exe ... --watch-line 0xADDR[,0xADDR...]  logs every atomic/DMA write to those lines, with who and what (debugging)
-//   sly4.exe ... --watch-write 0xADDR[,size[,AFTER]]  logs the first 200 writes (plain stores too) to those bytes, from AFTER seconds on: thread, LR, host code (debugging)
+//   sly4.exe ... --watch-write 0xADDR[,size[,AFTER]]  logs the first 200 writes (plain stores too) to those bytes, from AFTER seconds on (p5 = 5 s after a place began). 0xA>0x10: the address is the word at 0xA plus 0x10. Logs thread, LR, host code (debugging)
 //   sly4.exe ... --dump-frames dir[,N[,F]]  writes every Nth displayed frame (default 60) as PNG, from flip F on. "sS" for N: every S seconds of game time at a place
 //   sly4.exe ... --data <dir>        where /dev_hdd0 and /dev_hdd1 live (default %LOCALAPPDATA%\sly4-port)
 //   sly4.exe ... --dump-imports f.csv  writes module,nid,name,slot of every import
@@ -54,7 +54,7 @@
 //   sly4.exe ... --timeline AFTER,SECONDS,FILE   what each thread does (core/timeline.h, tools/play/timeline.py)
 //   sly4.exe ... --goal-walk FIRST[:GOAL],LAST[,UPDATES[,SCENES[,STORY[,PARTS]]]] with --goal-trace FILE   goes through the goals of jobs (kernel/goal_trace.h)
 //   sly4.exe ... --cover FILE        which blocks of the game's code ran (build option SLY4_GEN_COVER, tools/play/cover.py)
-//   sly4.exe ... --goal-log, --goal-events, --player-trace, --player-calls, --boss-trace, --motion-log FILE, --object-log FILE, --rate-scan FILE   records for the tests in tools/play
+//   sly4.exe ... --goal-log, --goal-events, --player-trace, --player-calls, --boss-trace, --motion-log FILE, --object-log FILE, --rate-scan FILE, --push-log FILE, --probe FILE,0xADDR,...   records for the tests in tools/play
 #ifdef _WIN32
 #undef _WIN32_WINNT
 #define _WIN32_WINNT 0x0A00  // SetProcessInformation
@@ -245,6 +245,12 @@ bool parse_args(int argc, char** argv, Args& out) {
         } else if (std::strcmp(argv[i], "--motion-log") == 0) {
             std::string file;
             ok = value(file) && sly4::dev_motion_log(file);
+        } else if (std::strcmp(argv[i], "--probe") == 0) {
+            std::string spec;
+            ok = value(spec) && sly4::dev_probe(spec);
+        } else if (std::strcmp(argv[i], "--push-log") == 0) {
+            std::string file;
+            ok = value(file) && sly4::push_log(file);
         } else if (std::strcmp(argv[i], "--object-log") == 0) {
             std::string file;
             ok = value(file) && sly4::dev_object_log(file);
@@ -435,25 +441,34 @@ void start_watch(sly4::GuestMemory& mem, const std::string& spec) {
 // the guest thread, its LR and the host instruction (resolve with nm: generated functions
 // are named after their guest address).
 std::atomic<double> g_watch_after{0};  // in ms
+std::atomic<bool> g_watch_at_place{false};
 
 void on_watched_write(uint32_t at, const void* host_pc) {
     static std::atomic<int> shown{0};
     static const auto t0 = std::chrono::steady_clock::now();
     const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
-    if (ms < g_watch_after || shown++ >= 200) return;
+    if ((g_watch_at_place ? sly4::dev_place_time() * 1000 : ms) < g_watch_after || shown++ >= 200) return;
     const sly4::PpuThread* t = sly4::current_thread();
     HMODULE exe = GetModuleHandleW(nullptr);
-    SLY4_INFO("watch-write %9.3f ms: 0x%08X by %s, LR 0x%08llX, host RVA 0x%llX", ms, at,
+    SLY4_INFO("watch-write %9.3f ms: 0x%08X (was %g) by %s, LR 0x%08llX, host RVA 0x%llX", ms, at, double(g_mem->read<float>(at & ~3u)),
               t ? t->name.c_str() : "(host thread)", t ? static_cast<unsigned long long>(t->ctx.lr) : 0ull,
               static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(host_pc) - reinterpret_cast<uintptr_t>(exe)));
 }
 
 void start_watch_write(sly4::GuestMemory& mem, const std::string& spec) {
     char* end = nullptr;
-    const uint32_t addr = uint32_t(std::strtoul(spec.c_str(), &end, 0));
+    std::vector<uint32_t> way = {uint32_t(std::strtoul(spec.c_str(), &end, 0))};
+    while (*end == '>') way.push_back(uint32_t(std::strtoul(end + 1, &end, 0)));
     const uint32_t size = *end == ',' ? uint32_t(std::strtoul(end + 1, &end, 0)) : 4;
-    if (*end == ',') g_watch_after = std::atof(end + 1) * 1000;
-    std::thread([&mem, addr, size] {
+    if (*end == ',') {
+        g_watch_at_place = end[1] == 'p';
+        g_watch_after = std::atof(end + 1 + g_watch_at_place) * 1000;
+    }
+    std::thread([&mem, way, size] {
+        uint32_t addr = way[0];
+        if (way.size() > 1)
+            while (!game_over() && (g_watch_at_place ? sly4::dev_place_time() * 1000 : 0) < g_watch_after) sly4::host_sleep_us(500);
+        for (size_t i = 1; i < way.size(); ++i) addr = (mem.is_committed(addr, 4) ? mem.read<uint32_t>(addr) : 0) + way[i];
         while (!game_over() && !mem.is_committed(addr, 1)) sly4::host_sleep_us(1000);
         if (!game_over() && sly4::watch_writes(addr, size, on_watched_write))
             SLY4_INFO("watch-write: 0x%08X +0x%X is set", addr, size);

@@ -21,6 +21,7 @@ bool dev_warp(const std::string& spec);
 // gets control in the last job of --warp, then ends the run.
 bool dev_bench(const std::string& spec);     // "AFTER,SECONDS"
 bool dev_timeline(const std::string& spec);  // "AFTER,SECONDS,FILE"
+bool dev_probe(const std::string& spec);  // FILE,0xA>0x10*3,...: words of the memory in every frame, here three from the address in 0xA plus 0x10
 bool dev_motion_log(const std::string& file);  // the movement of the player in every frame, for tools/play/motion.py
 void dev_pictures(double seconds);  // a picture each time so much game time has passed at a place of --warp
 bool dev_object_log(const std::string& spec);  // FILE[,TIMES]: the movement of all objects of the level, TIMES in a second, for tools/play/objects.py

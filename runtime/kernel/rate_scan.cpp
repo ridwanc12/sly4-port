@@ -7,10 +7,13 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <map>
+#include <mutex>
 #include <thread>
 #include <vector>
 
 #include "core/log.h"
+#include "cpu/ppu_hook.h"
 #include "kernel/dev_tools.h"
 
 #include <windows.h>
@@ -156,7 +159,57 @@ void report(GuestMemory& m) {
     std::fflush(g_file);
 }
 
+// Changes of the speed of bodies, by the code that asks for them. The physics engine has no step for them.
+constexpr std::array<uint32_t, 4> kChanges = {0x00922CF0, 0x0092453C, 0x009229A0, 0x00922BFC};  // push, push at a point, set the speed, set the turn
+struct Changer {
+    uint32_t calls = 0, row = 0, longest = 0, last_frame = 0;
+};
+std::string g_push_file;
+std::mutex g_push_lock;
+std::map<std::array<uint32_t, 5>, Changer> g_changers;  // function, code that calls it, its caller and the one before, body
+std::array<rt::GenFn, kChanges.size()> g_change{};
+std::atomic<uint32_t> g_push_frame = 0;
+
+template <size_t I>
+void change(PPUContext& c, GuestMemory& m) {
+    {
+        // Each frame of the stack begins with the address of the one before, which holds the way back of its function at 16.
+        const uint32_t frame_1 = uint32_t(m.read<uint64_t>(uint32_t(c.gpr[1]))), frame_2 = uint32_t(m.read<uint64_t>(frame_1));
+        const uint32_t from_1 = uint32_t(m.read<uint64_t>(frame_1 + 16)) - 4, from_2 = uint32_t(m.read<uint64_t>(frame_2 + 16)) - 4;
+        std::lock_guard<std::mutex> lk(g_push_lock);
+        Changer& one = g_changers[{kChanges[I], uint32_t(c.lr) - 4, from_1, from_2, uint32_t(c.gpr[3])}];
+        const uint32_t frame = g_push_frame;
+        if (one.calls++ == 0 || frame != one.last_frame) one.row = one.calls > 1 && frame == one.last_frame + 1 ? one.row + 1 : 1;
+        one.longest = std::max(one.longest, one.row);
+        one.last_frame = frame;
+    }
+    g_change[I](c, m);
+}
+
+void push_log_tick() {
+    if (g_push_frame++ == 0) {
+        g_change = {rt::replace_function(kChanges[0], change<0>), rt::replace_function(kChanges[1], change<1>), rt::replace_function(kChanges[2], change<2>), rt::replace_function(kChanges[3], change<3>)};
+        return;
+    }
+    if (g_push_frame % 500) return;
+    struct Sum {
+        uint32_t bodies = 0, calls = 0, longest = 0;
+    };
+    std::map<std::array<uint32_t, 4>, Sum> sums;
+    std::lock_guard<std::mutex> lk(g_push_lock);
+    for (const auto& [key, one] : g_changers) {
+        Sum& s = sums[{key[0], key[1], key[2], key[3]}];
+        ++s.bodies, s.calls += one.calls, s.longest = std::max(s.longest, one.longest);
+    }
+    if (std::FILE* f = std::fopen(g_push_file.c_str(), "w")) {
+        for (const auto& [key, s] : sums) std::fprintf(f, "%x %x %x %x bodies %u calls %u frames in a row %u\n", key[0], key[1], key[2], key[3], s.bodies, s.calls, s.longest);
+        std::fclose(f);
+    }
+}
+
 }  // namespace
+
+bool push_log(const std::string& file) { return !(g_push_file = file).empty(); }
 
 bool rate_scan(const std::string& spec) {
     const size_t comma = spec.find(',');
@@ -165,6 +218,7 @@ bool rate_scan(const std::string& spec) {
 }
 
 void rate_scan_tick(GuestMemory& m) {
+    if (!g_push_file.empty()) push_log_tick();
     if (!g_file) return;
     const double t = dev_place_time();
     if (t < 0) g_group = -1, g_done = false;
