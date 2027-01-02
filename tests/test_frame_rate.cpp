@@ -1,5 +1,6 @@
 #include "check.h"
 #include "kernel/frame_rate.h"
+#include "kernel/hle.h"
 #include "memory/guest_memory.h"
 
 #include <cmath>
@@ -52,4 +53,23 @@ TEST(smoothing_at_60_is_the_table_of_the_game) {
     CHECK(smoothing_kept(m, 0.875f, 1.0f / 60, false) == 0.875f);
     CHECK(smoothing_kept(m, 0.5f, 2.0f / 60, false) == 0.25f);
     CHECK(smoothing_kept(m, 0.999f, 1.0f / 60, false) == 0.999f);
+}
+
+TEST(loose_bodies_are_pushed_60_times_in_a_second) {
+    GuestMemory m;
+    m.reserve();
+    m.commit(0x00010000, 0x00B00000, Protection::ReadWrite);
+    m.commit(0x01000000, 0x00200000, Protection::ReadWrite);
+    for (const double rate : {120.0, 144.0, 165.0, 240.0, 1000.0}) {
+        set_vblank_hz(rate);
+        m.write<float>(kFrameTime, float(1 / rate));
+        int pushes = 0;
+        for (int i = 0; i < int(rate) * 10; ++i) frame_rate_tick(m), pushes += pushes_in_this_frame();
+        CHECK(std::abs(pushes - 600) <= 1);
+    }
+    set_vblank_hz(60);
+    for (int i = 0; i < 3; ++i) {
+        frame_rate_tick(m);
+        CHECK(pushes_in_this_frame());
+    }
 }

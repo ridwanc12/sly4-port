@@ -90,7 +90,7 @@ The results come from other games and other PCs. They do not add up. Killzone we
 
 ## A higher speed must not change the game
 
-The game was made for at most 60 frames per second, and it ran at 30 to 60 on the PS3. Its logic takes the real length of a frame almost everywhere. The places that do not were found in four ways: by reading each formula that makes a new value from the old one and a constant, by running the same key presses at 30, 60, 120 and without a cap, by a search of the whole memory in all 68 jobs for values that grow with the number of frames (`--rate-scan`, `tools/play/ratescan.py`), and by programs that follow each value through the code: one finds values that come from themselves and a fixed factor, another records which code pushes bodies in consecutive frames (`--push-log`). All corrections are in `runtime/kernel/frame_rate.cpp` and do nothing at 60:
+The game was made for at most 60 frames per second, and it ran at 30 to 60 on the PS3. Its logic takes the real length of a frame almost everywhere. The places that do not were found in four ways: by reading each formula that makes a new value from the old one and a constant, by running the same key presses at 30, 60, 120 and without a cap, by a search of the whole memory in all 68 jobs for values that grow with the number of frames (`--rate-scan`, `tools/play/ratescan.py`), and by programs that follow each value through the code: one finds values that come from themselves and a fixed factor, one reads the formula at each of the 53,000 places that store a decimal number, another records which code pushes bodies in consecutive frames (`--push-log`). All corrections are in `runtime/kernel/frame_rate.cpp` and do nothing at 60:
 
 | What counted frames | Effect at 120 | Now |
 |---|---|---|
@@ -103,7 +103,10 @@ The game was made for at most 60 frames per second, and it ran at 30 to 60 on th
 | A turn by a part of the way in each frame, with the part stored in the object | twice as fast | the same part for each 1/60 s |
 | Fixed steps of 1/60 s: legs of large enemies, menus while the game stands still, particles after a collision | double speed | scaled with the length of the frame |
 | The springs and dampings of a rope count the part steps of its movement, not their length | ropes hang about a quarter less | the strength for the real length of a part step, the sag is within 3 % for most ropes and 7 % for the longest |
-| A body that attracts others pushes each of them in every frame (a minigame) | pulled twice as hard | the push for the real length of the frame |
+| A body that attracts others pushes each of them in every frame, and breaks the loose ones that are near (a minigame) | loose bodies were pulled twice as hard, and broke sooner | both happen 60 times in a second for loose bodies. Characters get every push, because their speed is set again in each frame |
+| The physics may change the speed of a character by at most 0.5 m/s in each frame | walls and other bodies brake a character twice as fast | the limit for the real length of the frame |
+| The cost of an ability while its button is held | twice the cost | scaled with the length of the frame |
+| Three cameras of minigames, an object that goes to its place, three rings | twice as fast | the part for the real length of the frame |
 | The physics pushes a body out of the ground with a speed that depends on the number of steps, and nothing holds the body of the character during a film | the body floated up and the character was 0.9 m in the air after the film | the body goes back to its place when the film ends |
 | The progress of a roller uses a target that is one step away | 41 % longer | the step of a frame at 60, used in part |
 
@@ -115,12 +118,12 @@ A speed above 60 is offered only if all these checks pass. Until then it stays o
 
 | What can break | Check against 60 | Result so far at 120 |
 |---|---|---|
-| Movement and physics | The same recorded input gives the same distance, speed, jump height and fall time | the same, jumps 2.02 m at both |
+| Movement and physics | The same recorded input gives the same distance, speed, jump height and fall time | the same: jumps 2.02 m at both, the same brake at walls (13.0 and 12.9 m/s in a second), and the path of a run changes evenly from 30 to 165 without a step at 60 |
 | Timers and scripts | Goal timers, doors, patrols and waves take the same number of seconds | the goals of jobs 0 to 11 take the same time within 0.25 s, one goal of job 4 has to run again with the corrected tool. The other jobs are open |
 | Button input | Short presses, double jumps and quick button scenes accept the same time window | open |
 | Enemies and bosses | Sight, attacks and damage over time are the same for each second | the first boss fight is the same: each state within 0.05 s, each hit within 0.08 s. The paths of other enemies are open |
-| Minigames | The same input gives the same result | in pictures most are the same. Open: 64 is 3 to 5 % slower along a wall for a second, and in 65 fewer objects move |
-| Film scenes, animation and sound | Same length, and the sound stays in step. Films run at 30 by design | open |
+| Minigames | The same input gives the same result | in pictures most are the same. 64 and 65 are the same in numbers too, 66 is under test with its corrections |
+| Film scenes, animation and sound | Same length, and the sound stays in step. Films run at 30 by design | two long films have the same length, sound and place of the character at the end. The others are open |
 | Progress | The automatic play finishes every goal that it finishes at 60 | jobs 0 to 11 |
 
 Each fault gets one of two answers. The place that counts frames gets the real time, or the logic stays at 60 and only the picture is shown more often. If the faults do not end, the whole game logic stays at 60 and the program makes the pictures in between, which costs some input delay.

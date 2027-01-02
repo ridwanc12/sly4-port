@@ -4,6 +4,7 @@
 #include <array>
 #include <cmath>
 #include <iterator>
+#include <unordered_map>
 #include <unordered_set>
 #include <utility>
 
@@ -59,6 +60,10 @@ PerFrame g_per_frame[] = {
     {0x00185D00},  // 1/60 s: step of the legs of a walker with more than two
     {0x0047C2D4},  // 1/60 s: step of the menus while the game stands still
     {0x00505CAC},  // 1/60 s: the way after a collision of a particle
+    {0x0105C608},  // most that the physics changes the speed of a character
+    {0x0017337C},  // most way of an object in one of its states
+    {0x0018A560},  // cost of an ability while the button is held
+    {0x003E070C},  // minigame: distance of the camera from several characters
     {0x00165DAC, PerFrame::Kept},  // directions in which the player touched a wall
     {0x00189F04, PerFrame::Kept}, {0x00189F08, PerFrame::Approached},  // direction of the walker
     {0x001867CC, PerFrame::Approached}, {0x0018BC80, PerFrame::Approached},  // ground below the walker and its turn
@@ -73,7 +78,8 @@ PerFrame g_per_frame[] = {
     {0x00283880, PerFrame::Kept}, {0x00283884, PerFrame::Approached},  // distances of objects on a path to their neighbours
     {0x003ECD44, PerFrame::Kept},  // minigames: shake of the bars, brakes of the ship, push in a fight
     {0x00411D24, PerFrame::Kept}, {0x0041262C, PerFrame::Kept},
-    {0x010890A8, PerFrame::Approached},
+    {0x010890A8, PerFrame::Approached}, {0x003E071C, PerFrame::Approached}, {0x01085AA0, PerFrame::Approached},  // cameras of minigames
+    {0x010418A8, PerFrame::Approached}, {0x00039668, PerFrame::Approached},  // turn of an object and the way of another to its place
 };
 
 // Smoothing: a value keeps a part of its distance to the target after each frame of 1/60 s. The game counts whole frames, at least one and at most
@@ -207,13 +213,29 @@ void move_rope_on_spu(PPUContext& c, GuestMemory& m) {
 constexpr uint32_t kMoveBody = 0x00269860;  // (step, body)
 constexpr uint32_t kBodyState = 0x1A0;      // bits 28 to 30: 2 in the air, bit 23: takes a new speed
 constexpr uint32_t kNewSpeedUp = 0x2A4, kBodyGravity = 0x294, kBodyGravityPart = 0xC0, kGravityScale = 0x01057358;
+constexpr uint32_t kBodyOwner = 0x20, kBody = 0x10;
 rt::GenFn g_move_body = nullptr;
+
+uint32_t physics_body(GuestMemory& m, uint32_t character) {
+    const uint32_t owner = m.read<uint32_t>(character + kBodyOwner);
+    return owner ? m.read<uint32_t>(owner + kBody) : 0;
+}
+
+std::unordered_map<uint32_t, uint32_t> g_moved;  // body of a character, last frame in which its speed was set
+uint32_t g_frame = 0;
+
+bool is_of_character(uint32_t body) {
+    const auto it = g_moved.find(body);
+    return it != g_moved.end() && g_frame - it->second <= 1;
+}
 
 void move_body(PPUContext& c, GuestMemory& m) {
     static std::unordered_set<uint32_t> launched;  // in the last step, because some moves set the speed in each step
     const float step = float(c.f(1));
     const uint32_t body = uint32_t(c.gpr[3]);
     if (vblank_hz() > 60 && step > 0 && step < 1.0f / 60) {
+        if (g_moved.size() > 1000) g_moved.clear();
+        g_moved[physics_body(m, body)] = g_frame;
         const uint32_t state = m.read<uint32_t>(body + kBodyState);
         const float up = m.read<float>(body + kNewSpeedUp);
         if ((state >> 28 & 7) != 2 || !(state >> 23 & 1) || !(up > 0)) launched.erase(body);
@@ -268,12 +290,12 @@ void glide(PPUContext& c, GuestMemory& m) {
 // Switches the movement of a character by the physics on or off, it is off in a film. Off puts the body to its object, but the physics still pushes the
 // body out of the ground, faster with shorter steps. So it left the ground for good, and the character was in the air after the film.
 constexpr uint32_t kSwitchBody = 0x0026D7B0;  // (character, on)
-constexpr uint32_t kIsOn = 0x10, kBodyOwner = 0x20, kBody = 0x10, kBodyPlace = 0x120, kPlace = 0x1E0, kUp = 0x210, kHalfHeight = 0x1D0;
+constexpr uint32_t kIsOn = 0x10, kBodyPlace = 0x120, kPlace = 0x1E0, kUp = 0x210, kHalfHeight = 0x1D0;
 constexpr float kLeftGround = 0.02f;  // m
 rt::GenFn g_switch_body = nullptr;
 
 bool has_left_its_place(GuestMemory& m, uint32_t character) {
-    const uint32_t owner = m.read<uint32_t>(character + kBodyOwner), body = owner ? m.read<uint32_t>(owner + kBody) : 0;
+    const uint32_t body = physics_body(m, character);
     if (!body) return false;
     float way[3];
     for (uint32_t i = 0; i < 3; ++i) {
@@ -294,22 +316,51 @@ void switch_body(PPUContext& c, GuestMemory& m) {
     g_switch_body(c, m);
 }
 
-// A body that attracts others pushes each of them in every frame, and a push has no step.
+// A body that attracts others pushes each of them in every frame, and a push has no step. It breaks a loose one that is nearer than 1 m. A loose body keeps the speed. Near the middle one push changes
+// it by 27 m/s, so loose bodies shake there by whole steps, and smaller pushes are not the same: both happen 60 times in a second. The speed of
+// a character is set again in each frame, so a push lasts for one frame only: a character gets all of them.
 constexpr uint32_t kPush = 0x00922CF0;  // (motion of a body, push)
-constexpr uint32_t kAttract = 0x002B0B10, kAttractEnd = 0x002B1628;
+constexpr uint32_t kAttract = 0x002B0B10, kAttractEnd = 0x002B1628, kMotion = 0xE0;
 rt::GenFn g_push = nullptr;
+double g_since_push = 0;  // in frames at 60
+bool g_push_now = true;
 
 void push(PPUContext& c, GuestMemory& m) {
-    const uint32_t from = uint32_t(c.lr) - 4, at = uint32_t(c.gpr[4]) & ~15u;
-    if (vblank_hz() <= 60 || from < kAttract || from >= kAttractEnd) return g_push(c, m);
-    const float part = part_of_60(m.read<float>(kFrameTime));
-    std::array<float, 3> whole;
-    for (uint32_t i = 0; i < 3; ++i) whole[i] = m.read<float>(at + i * 4), m.write<float>(at + i * 4, whole[i] * part);
-    g_push(c, m);
-    for (uint32_t i = 0; i < 3; ++i) m.write<float>(at + i * 4, whole[i]);
+    const uint32_t from = uint32_t(c.lr) - 4;
+    if (g_push_now || from < kAttract || from >= kAttractEnd || is_of_character(uint32_t(c.gpr[3]) - kMotion)) g_push(c, m);
+}
+
+constexpr uint32_t kIsBroken = 0x007377D8, kBeforeBreak = 0x002B0FAC;  // (object) -> 1 when it is broken already, and the call before a break
+constexpr uint32_t kObjectFlags = 0xC0, kAlive = 0x500;
+rt::GenFn g_is_broken = nullptr;
+
+void is_broken(PPUContext& c, GuestMemory& m) {
+    if (!g_push_now && uint32_t(c.lr) - 4 == kBeforeBreak && !(m.read<uint32_t>(uint32_t(c.gpr[3]) + kObjectFlags) & kAlive)) c.gpr[3] = 1;
+    else g_is_broken(c, m);
+}
+
+void next_push(float part) {  // once in each frame
+    g_push_now = (g_since_push += part) > 0.999;
+    if (g_push_now) g_since_push = std::max(g_since_push - 1, 0.0);
+}
+
+// Three rings go a part of the way to their angles in each frame. The parts are in the description of the object.
+constexpr uint32_t kTurnRings = 0x001E79A8;  // (step, object)
+constexpr uint32_t kDescription = 0xD8, kRingParts = 0x180;
+rt::GenFn g_turn_rings = nullptr;
+
+void turn_rings(PPUContext& c, GuestMemory& m) {
+    if (vblank_hz() <= 60) return g_turn_rings(c, m);
+    const uint32_t at = m.read<uint32_t>(uint32_t(c.gpr[3]) + kDescription) + kRingParts;
+    std::array<float, 3> parts;
+    for (uint32_t i = 0; i < 3; ++i) parts[i] = m.read<float>(at + i * 4), m.write<float>(at + i * 4, part_of_way(m, parts[i]));
+    g_turn_rings(c, m);
+    for (uint32_t i = 0; i < 3; ++i) m.write<float>(at + i * 4, parts[i]);
 }
 
 }  // namespace
+
+bool pushes_in_this_frame() { return g_push_now; }
 
 float smoothing_kept(GuestMemory& m, float kept, float seconds, bool swapped) {
     const float step = m.read<float>(kFrameTime), part = step > 0 ? part_of_60(step) : 60 / float(vblank_hz());
@@ -336,6 +387,8 @@ void install_frame_rate() {
     g_pull_eye = rt::replace_function(kPullEye, pull_eye);
     g_move_body = rt::replace_function(kMoveBody, move_body);
     g_push = rt::replace_function(kPush, push);
+    g_is_broken = rt::replace_function(kIsBroken, is_broken);
+    g_turn_rings = rt::replace_function(kTurnRings, turn_rings);
     g_switch_body = rt::replace_function(kSwitchBody, switch_body);
     g_blend[0] = replace(kBlend[0], blend<0>);
     g_blend[1] = replace(kBlend[1], blend<1>);
@@ -356,6 +409,8 @@ void frame_rate_tick(GuestMemory& m) {
         for (const PerFrame& v : g_per_frame) m.protect(v.at & ~0xFFFu, 0x1000, Protection::ReadWrite);
     const float part = part_of_60(m.read<float>(kFrameTime));
     for (PerFrame& v : g_per_frame) fast ? v.fit(m, part) : v.restore(m);
+    next_push(fast ? part : 1);
+    ++g_frame;
     if (!fast) g_eye_turn.restore(m);
     was_fast = fast;
 }

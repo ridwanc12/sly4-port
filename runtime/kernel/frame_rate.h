@@ -13,4 +13,7 @@ void frame_rate_tick(GuestMemory& m);  // once in each frame, on the main thread
 // swapped: the caller gives 1 - step as the part and a fixed time in seconds.
 float smoothing_kept(GuestMemory& m, float kept, float seconds, bool swapped);
 
+// A body that attracts others pushes the loose ones in this frame: 60 times in a second, at 60 in each frame.
+bool pushes_in_this_frame();
+
 }  // namespace sly4
