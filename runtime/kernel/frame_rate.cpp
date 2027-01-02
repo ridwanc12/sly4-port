@@ -20,12 +20,17 @@ namespace {
 constexpr uint32_t kRefreshRate = 0x010C5A34;  // float: the game divides the VBlanks a frame took by it
 constexpr uint32_t kHighestRate = 0x010B7AA4;  // integer, 60: the step of the game logic is never shorter than 1 / this
 constexpr uint32_t kFrameTime = 0x011DE098;    // float, seconds: the step of the current frame
+constexpr uint32_t kRefreshesPerFrame = 0x010F0E68;  // integer: 1, and 2 in films
 
 // The part of a frame at 60 that a step has.
 float part_of_60(float step) { return std::clamp(step * 60, 0.0f, 1.0f); }
 
-// The part of the way to a target for this frame, when a frame of 1/60 s goes the part of_60.
-float part_of_way(GuestMemory& m, float of_60) { return 1 - std::pow(1 - of_60, part_of_60(m.read<float>(kFrameTime))); }
+// The length of a frame in the original: 1/60 s, and 1/30 s in films and while a level begins. Work that happens once in a frame counts these frames.
+float g_usual_step = 1.0f / 60;
+float part_of_frame(float step) { return std::clamp(step / g_usual_step, 0.0f, 1.0f); }
+
+// The part of the way to a target for this frame, when a frame of the original goes the part of_frame.
+float part_of_way(GuestMemory& m, float of_frame) { return 1 - std::pow(1 - of_frame, part_of_frame(m.read<float>(kFrameTime))); }
 
 // A number of the game that is right for 60 only.
 struct PerFrame {
@@ -128,7 +133,7 @@ rt::GenFn g_pull_eye = nullptr;
 
 void pull_eye(PPUContext& c, GuestMemory& m) {
     if (vblank_hz() > 60)
-        g_eye_turn.write(m, [](float was, float step) { return was * (1 - kEyeDamping / 60) / (1 - kEyeDamping * step); }, std::min(float(c.f(1)), 1.0f / 60));
+        g_eye_turn.write(m, [](float was, float step) { return was * (1 - kEyeDamping * g_usual_step) / (1 - kEyeDamping * step); }, std::min(float(c.f(1)), g_usual_step));
     g_pull_eye(c, m);
 }
 
@@ -140,7 +145,7 @@ rt::GenFn g_brake_to = nullptr;
 
 void brake_to(PPUContext& c, GuestMemory& m) {
     if (vblank_hz() <= 60 || uint32_t(c.lr) - 4 != kRollerProgress) return g_brake_to(c, m);
-    const float from = float(c.f(1)), to = float(c.f(2)), step = float(c.f(3)), part = part_of_60(step);
+    const float from = float(c.f(1)), to = float(c.f(2)), step = float(c.f(3)), part = part_of_frame(step);
     if (part <= 0) return g_brake_to(c, m);
     c.set_f(2, from + (to - from) / part);
     c.set_f(3, step / part);
@@ -148,13 +153,13 @@ void brake_to(PPUContext& c, GuestMemory& m) {
     c.set_f(1, from + (float(c.f(1)) - from) * part);
 }
 
-// Advances the state machine of an object. Code that has no step at hand gives one frame at 60, in the main loop too.
+// Advances the state machine of an object. Code that has no step at hand gives 1/60 s in each frame, in the main loop too.
 constexpr uint32_t kAdvanceStates = 0x004CF790;  // (object, step)
 constexpr float kOneFrame = 0.0167f;
 rt::GenFn g_advance_states = nullptr;
 
 void advance_states(PPUContext& c, GuestMemory& m) {
-    if (vblank_hz() > 60 && float(c.f(1)) == kOneFrame) c.set_f(1, std::min(kOneFrame, m.read<float>(kFrameTime)));
+    if (vblank_hz() > 60 && float(c.f(1)) == kOneFrame) c.set_f(1, kOneFrame * part_of_frame(m.read<float>(kFrameTime)));
     g_advance_states(c, m);
 }
 
@@ -167,7 +172,7 @@ void turn(PPUContext& c, GuestMemory& m) {
     if (vblank_hz() <= 60) return g_turn(c, m);
     const uint32_t at = uint32_t(c.gpr[3]) + kTurnPart;
     const float was = m.read<float>(at);
-    m.write<float>(at, 1 - std::pow(1 - was, part_of_60(float(c.f(1)))));
+    m.write<float>(at, 1 - std::pow(1 - was, part_of_frame(float(c.f(1)))));
     g_turn(c, m);
     m.write<float>(at, was);
 }
@@ -180,7 +185,7 @@ rt::GenFn g_coast = nullptr;
 void coast(PPUContext& c, GuestMemory& m) {
     if (vblank_hz() <= 60) return g_coast(c, m);
     const uint32_t game = uint32_t(c.gpr[3]);
-    const float part = part_of_60(m.read<float>(uint32_t(c.gpr[4]) + 4));
+    const float part = part_of_frame(m.read<float>(uint32_t(c.gpr[4]) + 4));
     float was[std::size(kSpeeds)];
     for (size_t i = 0; i < std::size(kSpeeds); ++i) was[i] = m.read<float>(game + kSpeeds[i]);
     g_coast(c, m);
@@ -316,18 +321,26 @@ void switch_body(PPUContext& c, GuestMemory& m) {
     g_switch_body(c, m);
 }
 
+// Some work happens once in a frame and has no step. Above 60 it happens in some of the frames only, 60 times in a second, and 30
+// times in films.
+double g_since_beat = 0;  // in frames at 60
+bool g_beat = true;
+
+void next_beat(float part) {  // once in each frame
+    g_beat = (g_since_beat += part) > 0.999;
+    if (g_beat) g_since_beat = std::max(g_since_beat - 1, 0.0);
+}
+
 // A body that attracts others pushes each of them in every frame, and a push has no step. It breaks a loose one that is nearer than 1 m. A loose body keeps the speed. Near the middle one push changes
 // it by 27 m/s, so loose bodies shake there by whole steps, and smaller pushes are not the same: both happen 60 times in a second. The speed of
 // a character is set again in each frame, so a push lasts for one frame only: a character gets all of them.
 constexpr uint32_t kPush = 0x00922CF0;  // (motion of a body, push)
 constexpr uint32_t kAttract = 0x002B0B10, kAttractEnd = 0x002B1628, kMotion = 0xE0;
 rt::GenFn g_push = nullptr;
-double g_since_push = 0;  // in frames at 60
-bool g_push_now = true;
 
 void push(PPUContext& c, GuestMemory& m) {
     const uint32_t from = uint32_t(c.lr) - 4;
-    if (g_push_now || from < kAttract || from >= kAttractEnd || is_of_character(uint32_t(c.gpr[3]) - kMotion)) g_push(c, m);
+    if (g_beat || from < kAttract || from >= kAttractEnd || is_of_character(uint32_t(c.gpr[3]) - kMotion)) g_push(c, m);
 }
 
 constexpr uint32_t kIsBroken = 0x007377D8, kBeforeBreak = 0x002B0FAC;  // (object) -> 1 when it is broken already, and the call before a break
@@ -335,13 +348,17 @@ constexpr uint32_t kObjectFlags = 0xC0, kAlive = 0x500;
 rt::GenFn g_is_broken = nullptr;
 
 void is_broken(PPUContext& c, GuestMemory& m) {
-    if (!g_push_now && uint32_t(c.lr) - 4 == kBeforeBreak && !(m.read<uint32_t>(uint32_t(c.gpr[3]) + kObjectFlags) & kAlive)) c.gpr[3] = 1;
+    if (!g_beat && uint32_t(c.lr) - 4 == kBeforeBreak && !(m.read<uint32_t>(uint32_t(c.gpr[3]) + kObjectFlags) & kAlive)) c.gpr[3] = 1;
     else g_is_broken(c, m);
 }
 
-void next_push(float part) {  // once in each frame
-    g_push_now = (g_since_push += part) > 0.999;
-    if (g_push_now) g_since_push = std::max(g_since_push - 1, 0.0);
+// Each group of places for enemies gets one try in every frame, until it has enough of them. Before a film a level had twice as many at 120.
+constexpr uint32_t kPickPlace = 0x00453A88, kPickInFrame = 0x004540B8;  // (group, -) -> place or 0, and the call of the manager in each frame
+rt::GenFn g_pick_place = nullptr;
+
+void pick_place(PPUContext& c, GuestMemory& m) {
+    if (!g_beat && uint32_t(c.lr) - 4 == kPickInFrame) c.gpr[3] = 0;
+    else g_pick_place(c, m);
 }
 
 // Three rings go a part of the way to their angles in each frame. The parts are in the description of the object.
@@ -360,7 +377,7 @@ void turn_rings(PPUContext& c, GuestMemory& m) {
 
 }  // namespace
 
-bool pushes_in_this_frame() { return g_push_now; }
+bool is_beat() { return g_beat; }
 
 float smoothing_kept(GuestMemory& m, float kept, float seconds, bool swapped) {
     const float step = m.read<float>(kFrameTime), part = step > 0 ? part_of_60(step) : 60 / float(vblank_hz());
@@ -382,6 +399,7 @@ void install_frame_rate() {
     for (int i = 0; i < kSmoothings; ++i) g_smoothing[i] = replace(kSmoothing[i], kWith[i]);
     g_brake_to = replace(kBrakeTo, brake_to);
     g_advance_states = replace(kAdvanceStates, advance_states);
+    g_pick_place = replace(kPickPlace, pick_place);
     g_turn = replace(kTurn, turn);
     g_coast = rt::replace_function(kCoast, coast);
     g_pull_eye = rt::replace_function(kPullEye, pull_eye);
@@ -407,9 +425,10 @@ void frame_rate_tick(GuestMemory& m) {
     // Some of the values are beside the code, which is read only.
     if (!std::exchange(open, true))
         for (const PerFrame& v : g_per_frame) m.protect(v.at & ~0xFFFu, 0x1000, Protection::ReadWrite);
-    const float part = part_of_60(m.read<float>(kFrameTime));
+    g_usual_step = float(std::clamp(m.read<uint32_t>(kRefreshesPerFrame), 1u, 2u)) / 60;
+    const float part = part_of_frame(m.read<float>(kFrameTime));
     for (PerFrame& v : g_per_frame) fast ? v.fit(m, part) : v.restore(m);
-    next_push(fast ? part : 1);
+    next_beat(fast ? part : 1);
     ++g_frame;
     if (!fast) g_eye_turn.restore(m);
     was_fast = fast;

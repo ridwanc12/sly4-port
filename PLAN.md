@@ -104,11 +104,14 @@ The game was made for at most 60 frames per second, and it ran at 30 to 60 on th
 | Fixed steps of 1/60 s: legs of large enemies, menus while the game stands still, particles after a collision | double speed | scaled with the length of the frame |
 | The springs and dampings of a rope count the part steps of its movement, not their length | ropes hang about a quarter less | the strength for the real length of a part step, the sag is within 3 % for most ropes and 7 % for the longest |
 | A body that attracts others pushes each of them in every frame, and breaks the loose ones that are near (a minigame) | loose bodies were pulled twice as hard, and broke sooner | both happen 60 times in a second for loose bodies. Characters get every push, because their speed is set again in each frame |
+| Each group of places for enemies gets one try in every frame, until it has enough of them | a level of episode 4 began with twice as many enemies | one try for each frame of the original |
 | The physics may change the speed of a character by at most 0.5 m/s in each frame | walls and other bodies brake a character twice as fast | the limit for the real length of the frame |
 | The cost of an ability while its button is held | twice the cost | scaled with the length of the frame |
 | Three cameras of minigames, an object that goes to its place, three rings | twice as fast | the part for the real length of the frame |
 | The physics pushes a body out of the ground with a speed that depends on the number of steps, and nothing holds the body of the character during a film | the body floated up and the character was 0.9 m in the air after the film | the body goes back to its place when the film ends |
 | The progress of a roller uses a target that is one step away | 41 % longer | the step of a frame at 60, used in part |
+
+The original shows films, and the first second of a level after a film, at 30 pictures a second and all else at 60. So a correction of this table for work that happens once in a frame counts frames of 1/30 s there and of 1/60 s in play.
 
 The random generator was checked too: 256 draws in 168 functions. In play, the functions that draw once in each frame are emitters that multiply with the length of the frame, the noise of lamps and picture filters, and a choice from a list. No event of the game has a fixed chance in each frame that matters, the largest difference is a wait of two frames before a choice.
 

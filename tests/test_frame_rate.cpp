@@ -9,7 +9,7 @@ using namespace sly4;
 
 namespace {
 
-constexpr uint32_t kFrameTime = 0x011DE098, kTable = 0x00AEB804;
+constexpr uint32_t kFrameTime = 0x011DE098, kRefreshesPerFrame = 0x010F0E68, kTable = 0x00AEB804;
 
 // The table of the game: part ^ frames for 400 parts and 1 to 6 frames.
 void fill(GuestMemory& m) {
@@ -55,21 +55,24 @@ TEST(smoothing_at_60_is_the_table_of_the_game) {
     CHECK(smoothing_kept(m, 0.999f, 1.0f / 60, false) == 0.999f);
 }
 
-TEST(loose_bodies_are_pushed_60_times_in_a_second) {
+TEST(work_without_a_step_happens_60_times_in_a_second_and_30_times_in_a_film) {
     GuestMemory m;
     m.reserve();
     m.commit(0x00010000, 0x00B00000, Protection::ReadWrite);
     m.commit(0x01000000, 0x00200000, Protection::ReadWrite);
-    for (const double rate : {120.0, 144.0, 165.0, 240.0, 1000.0}) {
-        set_vblank_hz(rate);
-        m.write<float>(kFrameTime, float(1 / rate));
-        int pushes = 0;
-        for (int i = 0; i < int(rate) * 10; ++i) frame_rate_tick(m), pushes += pushes_in_this_frame();
-        CHECK(std::abs(pushes - 600) <= 1);
-    }
+    for (const bool film : {false, true})
+        for (const double rate : {120.0, 144.0, 165.0, 240.0, 1000.0}) {
+            set_vblank_hz(rate);
+            m.write<uint32_t>(kRefreshesPerFrame, film ? 2 : 1);
+            m.write<float>(kFrameTime, float(1 / rate));
+            int beats = 0;
+            for (int i = 0; i < int(rate) * 10; ++i) frame_rate_tick(m), beats += is_beat();
+            CHECK(std::abs(beats - (film ? 300 : 600)) <= 1);
+        }
+    m.write<uint32_t>(kRefreshesPerFrame, 1);
     set_vblank_hz(60);
     for (int i = 0; i < 3; ++i) {
         frame_rate_tick(m);
-        CHECK(pushes_in_this_frame());
+        CHECK(is_beat());
     }
 }
