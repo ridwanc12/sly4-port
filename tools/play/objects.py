@@ -72,7 +72,7 @@ def main():
             for hz in others:
                 if hz != '60b':
                     suspects += [(d, k[1], hz, length(moving[k], end), length(found[hz][k], end)) for k, d in far[hz].items() if d > FAR and far['60b'].get(k, 9) < NEAR]
-        print(line + f'| {len(suspects)}')
+        print(line + f"| {len(suspects) if '60b' in others else 'needs 60b'}")
         for d, k, hz, a, b in sorted(suspects, reverse=True)[:None if verbose else 4]:
             print(f'             {k} at {hz}: up to {d:.2f} m apart, path {a:.1f} m and {b:.1f} m')
 
