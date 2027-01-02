@@ -1,5 +1,5 @@
 {
- "now": "The proof that the game plays the same above 60 is almost complete. Eleven faults are found and repaired. An automatic play of all 42 jobs at 60 and at 120 fps is running now and compares every scene, goal and timer.",
+ "now": "The proof that the game plays the same above 60 goes on. A closer search found more places that count frames, among them cameras, enemies, a minigame and a film that left the character in the air. They are repaired. A comparison of all jobs at eight speeds is running now.",
  "goals": {
   "done": "716 of 716",
   "note": "The test starts and completes them. Most are not solved the way a player does it."
@@ -213,6 +213,10 @@
   }
  ],
  "log": [
+  [
+   "2027-01-02",
+   "Above 60 fps, more cameras and enemies follow their targets as fast as at 60, and the character stands on the ground after a film (it was up to a metre too high). Nothing changes at 60."
+  ],
   [
    "2027-01-01",
    "Jumps are as high at 120 fps as at 60 (they were 2 % lower), and ropes hang the same (they hung about a quarter less). Nothing changes at 60."
